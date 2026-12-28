@@ -6,8 +6,8 @@ import json
 import os
 
 from . import patterns
-from .protocol import build_payload, find_badge, upload
-from .timeline import frames_show, plan_show, show_messages
+from .protocol import find_badge, upload
+from .timeline import frames_show, plan_show, show_payload
 
 DEFAULT_SPEED = {"random": 3, "gun": 3, "sand": 6, "timeline": 4}
 
@@ -75,7 +75,7 @@ def main() -> None:
 
     try:
         plan = plan_show(show)
-        payload = build_payload(show_messages(show, plan))
+        payload = show_payload(show, plan)
     except ValueError as e:
         raise SystemExit(str(e))
     frames, parts = plan["frames"], plan["parts"]

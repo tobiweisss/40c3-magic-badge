@@ -21,7 +21,7 @@ A show is a timeline plus playback settings; `show_messages` splits it into badg
 messages (at most 42 frames each). In M1-8 mode the badge plays every message once and
 moves on without a pause, so the split is invisible.
 
-    {"speed": 4, "blink": false, "marquee": false, "messages": "auto", "timeline": {...}}
+    {"speed": 4, "brightness": 100, "blink": false, "marquee": false, "messages": "auto", "timeline": {...}}
 
 With "messages": "manual", a clip with "new_message": true starts a new badge message and
 nothing else is split; each message may then hold at most 42 frames.
@@ -34,7 +34,7 @@ from .font import render_text
 from .patterns import life_step, sand_step
 from .protocol import (
     FRAME_W, H, MAX_ANIMATION_FRAMES, MAX_BYTES, MAX_MESSAGES, MODES, W, Grid,
-    Message, frames_to_strip, grid_to_bitmap,
+    Message, build_payload, frames_to_strip, grid_to_bitmap,
 )  # fmt: skip
 
 MAX_CLIPS = 40
@@ -441,6 +441,11 @@ def show_messages(show: dict, plan: dict | None = None) -> list[Message]:
             m.blink, m.marquee = blink, marquee  # scrolling texts use the badge's own border
         messages.append(m)
     return messages
+
+
+def show_payload(show: dict, plan: dict | None = None) -> bytes:
+    """The complete upload for a show; raises ValueError if it does not fit."""
+    return build_payload(show_messages(show, plan), _int(show, "brightness", 100, 0, 100))
 
 
 def frames_show(frames: list[Grid], speed: int) -> dict:

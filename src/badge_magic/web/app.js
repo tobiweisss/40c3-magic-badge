@@ -8,7 +8,8 @@ const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 
 const W = 44, H = 11;
 const STORAGE_KEY = 'badge-studio-project-v1';
-const ADDRESS_KEY = 'badge-studio-address';
+const ADDRESS_KEY = 'badge-studio-address'; // the Bluetooth badge that was used last
+const CONNECTION_KEY = 'badge-studio-connection'; // auto | usb | ble
 const MAX_UNDO = 100;
 const SCROLL_PPS = [4, 6, 8, 11, 15, 20, 26, 32]; // rough px/s of the badge's own scroll effects
 const CLIP_INFO = {
@@ -136,7 +137,7 @@ function newClip(type) {
   return {...base, frames: 6};
 }
 function newShow(clips, loop = null, speed = 4) {
-  return {speed, blink: false, marquee: false, messages: 'auto', timeline: {clips, loop}};
+  return {speed, brightness: 100, blink: false, marquee: false, messages: 'auto', timeline: {clips, loop}};
 }
 function randomGrid(density, seed) {
   const rng = mulberry32(seed);
@@ -193,11 +194,12 @@ function clipFromJSON(c) {
   return clip;
 }
 function showToJSON(s = show()) {
-  return {speed: s.speed, blink: s.blink, marquee: s.marquee, messages: s.messages,
+  return {speed: s.speed, brightness: s.brightness, blink: s.blink, marquee: s.marquee, messages: s.messages,
     timeline: {clips: s.timeline.clips.map(clipToJSON), loop: s.timeline.loop}};
 }
 function showFromJSON(o = {}) {
   const s = newShow([], o.timeline?.loop || null, Math.min(8, Math.max(1, Number(o.speed) || 4)));
+  s.brightness = INFO.brightness.includes(o.brightness) ? o.brightness : 100;
   s.blink = !!o.blink; s.marquee = !!o.marquee;
   s.messages = o.messages === 'manual' ? 'manual' : 'auto';
   s.timeline.clips = (o.timeline?.clips || []).map(clipFromJSON).filter(Boolean).slice(0, 40);
@@ -351,10 +353,12 @@ function drawLeds(canvas, g) {
   }
   const spr = ledSprite(state.project.ledColor, Math.ceil(pitch));
   ctx.globalCompositeOperation = 'lighter';
+  ctx.globalAlpha = 0.4 + 0.6 * show().brightness / 100;
   for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
     if (g[y][x]) ctx.drawImage(spr, x * pitch - pitch / 2, y * pitch - pitch / 2, pitch * 2, pitch * 2);
   }
   ctx.globalCompositeOperation = 'source-over';
+  ctx.globalAlpha = 1;
 }
 function drawThumb(canvas, g, scale = 2) {
   const w = gw(g);
@@ -1021,6 +1025,7 @@ function renderInspector() {
   const s = show();
   $('#showSpeed').value = s.speed;
   $('#speedLabel').textContent = `${s.speed} (${fps()} frames/s)`;
+  $('#showBrightness').value = s.brightness;
   $('#showBlink').checked = s.blink;
   $('#showMarquee').checked = s.marquee;
   $('#showMessages').value = s.messages;
@@ -1099,6 +1104,8 @@ function setupInspector() {
 
   $('#showSpeed').addEventListener('pointerdown', () => pushUndo());
   $('#showSpeed').addEventListener('input', e => { show().speed = Number(e.target.value); pv.t0 = performance.now(); changed({compile: false}); });
+  INFO.brightness.forEach(b => $('#showBrightness').add(new Option(`${b} %`, b)));
+  $('#showBrightness').addEventListener('change', e => { pushUndo(); show().brightness = Number(e.target.value); changed({compile: false}); });
   $('#showBlink').addEventListener('change', e => edit(() => { show().blink = e.target.checked; }));
   $('#showMarquee').addEventListener('change', e => edit(() => { show().marquee = e.target.checked; }));
   $('#showMessages').addEventListener('change', e => edit(() => { show().messages = e.target.value; }));
@@ -1211,44 +1218,56 @@ function showStatus(msg, kind = '', autoHideMs = 0) {
   clearTimeout(showStatus.t);
   if (autoHideMs) showStatus.t = setTimeout(() => { bar.hidden = true; }, autoHideMs);
 }
+const savedAddress = () => localStorage.getItem(ADDRESS_KEY) || '';
+const connection = () => localStorage.getItem(CONNECTION_KEY) || 'auto';
+function setConnection(kind, address) {
+  localStorage.setItem(CONNECTION_KEY, kind);
+  if (address) localStorage.setItem(ADDRESS_KEY, address);
+  else if (address === '') localStorage.removeItem(ADDRESS_KEY);
+}
 function renderDevices(devices = []) {
-  const sel = $('#deviceSelect'), saved = localStorage.getItem(ADDRESS_KEY) || '';
+  const sel = $('#deviceSelect'), saved = savedAddress(), known = new Set();
   sel.textContent = '';
-  const opts = [['', 'Auto: find the badge on upload']], known = new Set();
-  devices.forEach(d => { known.add(d.address); opts.push([d.address, `${d.name || 'Badge'} · ${d.address} · ${d.rssi} dBm`]); });
-  if (saved && !known.has(saved)) opts.push([saved, `Saved badge · ${saved}`]);
-  opts.push(['__manual', 'Enter address…']);
+  const opts = [['auto', 'Auto: USB if plugged in, else Bluetooth'], ['usb', 'USB']];
+  devices.forEach(d => { known.add(d.address); opts.push([`ble ${d.address}`, `Bluetooth: ${d.name || 'Badge'} · ${d.address} · ${d.rssi} dBm`]); });
+  if (saved && !known.has(saved)) opts.push([`ble ${saved}`, `Bluetooth: saved badge · ${saved}`]);
+  opts.push(['ble', 'Bluetooth: first badge found'], ['manual', 'Bluetooth: enter address…']);
   for (const [v, t] of opts) sel.add(new Option(t, v));
-  sel.value = saved;
+  sel.value = connection() === 'ble' && saved ? `ble ${saved}` : connection();
 }
 function setupDevice() {
   renderDevices();
   $('#deviceSelect').addEventListener('change', e => {
-    let v = e.target.value;
-    if (v === '__manual') {
-      v = (prompt('Badge Bluetooth address (e.g. AA:BB:CC:DD:EE:FF):', localStorage.getItem(ADDRESS_KEY) || '') || '').trim().toUpperCase();
-      if (v && !/^([0-9A-F]{2}:){5}[0-9A-F]{2}$/.test(v)) { alert('That does not look like a Bluetooth address.'); v = ''; }
-    }
-    if (v) localStorage.setItem(ADDRESS_KEY, v); else localStorage.removeItem(ADDRESS_KEY);
+    const [kind, address = ''] = e.target.value.split(' ');
+    if (kind === 'manual') {
+      const v = (prompt('Badge Bluetooth address (e.g. AA:BB:CC:DD:EE:FF):', savedAddress()) || '').trim().toUpperCase();
+      if (/^([0-9A-F]{2}:){5}[0-9A-F]{2}$/.test(v)) setConnection('ble', v);
+      else if (v) alert('That does not look like a Bluetooth address.');
+    } else if (kind === 'ble') setConnection('ble', address); // "first badge found" forgets the saved one
+    else setConnection(kind);
     renderDevices();
   });
   $('#scanBtn').addEventListener('click', async () => {
     const btn = $('#scanBtn');
     btn.disabled = true;
-    showStatus('Scanning for 6 s… press the button on the badge so it becomes visible.');
+    showStatus('Searching for 6 s… For Bluetooth, press the button on the badge so it becomes visible.');
     try {
       const res = await fetch('/api/scan');
-      const devices = await res.json();
-      if (!res.ok) throw new Error(devices.detail || res.statusText);
-      if (devices.length && !localStorage.getItem(ADDRESS_KEY)) localStorage.setItem(ADDRESS_KEY, devices[0].address);
-      renderDevices(devices);
-      showStatus(devices.length ? `Found ${devices.length} badge${devices.length > 1 ? 's' : ''}.` : 'No badge found. Press its button and scan again.', devices.length ? 'ok' : 'error', devices.length ? 3000 : 0);
-    } catch (err) { showStatus(`Scan failed: ${err.message}`, 'error'); } finally { btn.disabled = false; }
+      if (!res.ok) throw new Error(res.statusText);
+      const found = await res.json(), n = found.bluetooth.length;
+      if (n && !savedAddress()) localStorage.setItem(ADDRESS_KEY, found.bluetooth[0].address);
+      renderDevices(found.bluetooth);
+      const parts = [];
+      if (found.usb) parts.push('a badge on USB');
+      if (n) parts.push(`${n} badge${n > 1 ? 's' : ''} over Bluetooth`);
+      if (parts.length) showStatus(`Found ${parts.join(' and ')}.`, 'ok', 4000);
+      else showStatus(found.bluetoothError || 'No badge found. Plug it in via USB, or press its button and search again.', 'error');
+    } catch (err) { showStatus(`Search failed: ${err.message}`, 'error'); } finally { btn.disabled = false; }
   });
 }
 
 
-const up = {ws: null, timer: null};
+const up = {ws: null, timer: null, usb: false};
 function uploadStep(step, failed = false) {
   const order = ['wait', 'send', 'done'], idx = order.indexOf(step);
   $$('.steps li').forEach(li => {
@@ -1284,16 +1303,17 @@ async function upload() {
     : show().messages === 'manual'
       ? `The show was stored as ${n} badge messages. Press the badge button to switch between them, or until it briefly shows "M1-8" to play them all in a row.`
       : `The show was stored as ${n} badge messages. Press the badge button until it briefly shows "M1-8": then it plays the whole show in a row.`;
+  $('#waitText').textContent = 'Looking for the badge…';
   uploadStep('wait');
 
   const proto = location.protocol === 'https:' ? 'wss' : 'ws';
   const ws = (up.ws = new WebSocket(`${proto}://${location.host}/api/ws`));
-  ws.onopen = () => ws.send(JSON.stringify({type: 'upload', address: localStorage.getItem(ADDRESS_KEY) || null, show: showToJSON()}));
+  ws.onopen = () => ws.send(JSON.stringify({type: 'upload', connection: connection(), address: savedAddress() || null, show: showToJSON()}));
   ws.onmessage = ev => {
     const m = JSON.parse(ev.data);
     if (m.type === 'waiting') {
       let left = m.seconds;
-      const intro = m.reason ? `${m.reason} Wait until the badge shows its normal display, then press the button. (Attempt ${m.round} of 3)` : 'Hold it until the Bluetooth symbol appears.';
+      const intro = m.reason ? `${m.reason} Wait until the badge shows its normal display, then press the button. (Attempt ${m.round} of 3)` : 'Press the button on your badge until the Bluetooth symbol appears.';
       uploadStep('wait');
       $('#uploadFill').style.width = '0';
       const tick = () => { $('#waitText').textContent = `${intro} Waiting for the badge… ${left--} s`; };
@@ -1302,14 +1322,15 @@ async function upload() {
       up.timer = setInterval(() => { if (left >= 0) tick(); }, 1000);
     } else if (m.type === 'connecting') {
       clearInterval(up.timer);
-      $('#waitText').textContent = `Badge found (${m.address}).`;
-      if (!localStorage.getItem(ADDRESS_KEY)) { localStorage.setItem(ADDRESS_KEY, m.address); renderDevices(); }
+      up.usb = m.via === 'usb';
+      $('#waitText').textContent = up.usb ? 'Badge found on USB.' : `Badge found (${m.address}).`;
+      if (!up.usb && !savedAddress()) { localStorage.setItem(ADDRESS_KEY, m.address); renderDevices(); }
       uploadStep('send');
-      $('#sendText').textContent = 'Connecting… keep the badge close to the computer.';
+      $('#sendText').textContent = up.usb ? 'Connecting…' : 'Connecting… keep the badge close to the computer.';
     } else if (m.type === 'progress') {
       uploadStep('send');
       $('#uploadFill').style.width = `${(m.sent / m.total) * 100}%`;
-      $('#sendText').textContent = `${Math.round((m.sent / m.total) * 100)} % · about ${Math.ceil(((m.total - m.sent) / 16) * 0.13)} s left`;
+      $('#sendText').textContent = `${Math.round((m.sent / m.total) * 100)} % · about ${Math.ceil((m.total - m.sent) * (up.usb ? 0.1 / 64 : 0.13 / 16))} s left`;
     } else if (m.type === 'done') {
       $('#uploadFill').style.width = '100%';
       uploadStep('done'); uploadFinished('done');

@@ -28,6 +28,9 @@ MODES = {
     "animation": 5, "snowflake": 6, "picture": 7, "laser": 8,
 }  # fmt: skip
 
+# Percent -> header byte. The badge has one brightness for all messages.
+BRIGHTNESS = {25: 0x30, 50: 0x20, 75: 0x10, 100: 0x00}
+
 # Approximate animation fps per speed 1..8 for 48 px frames (lednamebadge docs).
 ANIMATION_FPS = (1.2, 1.3, 2.0, 2.4, 2.8, 4.5, 7.5, 15.0)
 
@@ -75,11 +78,14 @@ class Message:
     marquee: bool = False
 
 
-def build_payload(messages: list[Message]) -> bytes:
+def build_payload(messages: list[Message], brightness: int = 100) -> bytes:
     if not 1 <= len(messages) <= MAX_MESSAGES:
         raise ValueError(f"need 1..{MAX_MESSAGES} messages")
     h = bytearray(64)
     h[0:4] = b"wang"
+    if brightness not in BRIGHTNESS:
+        raise ValueError(f"brightness must be one of {', '.join(map(str, BRIGHTNESS))}")
+    h[5] = BRIGHTNESS[brightness]
     for i, m in enumerate(messages):
         if not 1 <= m.speed <= 8:
             raise ValueError("speed must be 1..8")

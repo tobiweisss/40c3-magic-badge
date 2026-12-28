@@ -13,7 +13,7 @@
     <div class="device">
       <span class="muted">Badge</span>
       <select id="deviceSelect" title="Which badge to upload to"></select>
-      <button id="scanBtn" class="ghost" title="Search for badges nearby (press the badge button first)">Search</button>
+      <button id="scanBtn" class="ghost" title="Search for badges on USB and nearby (for Bluetooth, press the badge button first)">Search</button>
     </div>
     <div class="memory" title="Badge memory used by the whole show">
       <span class="muted">Memory</span>
@@ -138,6 +138,9 @@
         <label class="field">Speed <span id="speedLabel" class="muted"></span>
           <input type="range" id="showSpeed" min="1" max="8" step="1">
         </label>
+        <label class="field">Brightness <span class="muted">(whole badge)</span>
+          <select id="showBrightness"></select>
+        </label>
         <div class="row">
           <label class="check"><input type="checkbox" id="showBlink"> Blink</label>
           <label class="check"><input type="checkbox" id="showMarquee"> Marquee border</label>
@@ -212,8 +215,8 @@
       <h2 id="uploadTitle">Upload to badge</h2>
       <ol class="steps">
         <li data-step="wait"><span class="step-icon"></span>
-          <div><b>Press the button on your badge</b><br>
-          <span class="muted" id="waitText">Hold it until the Bluetooth symbol appears. Waiting for the badge…</span></div></li>
+          <div><b>Find the badge</b><br>
+          <span class="muted" id="waitText">Looking for the badge…</span></div></li>
         <li data-step="send"><span class="step-icon"></span>
           <div><b>Sending</b><br><span class="muted" id="sendText">Keep the badge close to the computer.</span>
           <div class="upload-progress"><div id="uploadFill"></div></div></div></li>

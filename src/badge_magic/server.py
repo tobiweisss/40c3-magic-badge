@@ -6,6 +6,7 @@ Run with `uv run badge-web`, then open http://127.0.0.1:8000
 import argparse
 import asyncio
 import logging
+import threading
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -17,10 +18,11 @@ from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from . import timeline as tl
+from . import usb
 from .font import CAP_TOP, FONT, SPACING
 from .protocol import (
-    ANIMATION_FPS, FRAME_W, H, MAX_ANIMATION_FRAMES, MAX_BYTES, MAX_MESSAGES, MODES, SERVICE_UUID, W,
-    build_payload, find_badge, upload,
+    ANIMATION_FPS, BRIGHTNESS, FRAME_W, H, MAX_ANIMATION_FRAMES, MAX_BYTES, MAX_MESSAGES, MODES, SERVICE_UUID, W,
+    find_badge, upload,
 )  # fmt: skip
 
 WEB_DIR = Path(__file__).resolve().parent / "web"
@@ -57,6 +59,7 @@ def info():
         "maxAnimationFrames": MAX_ANIMATION_FRAMES,
         "modes": MODES,
         "animationFps": ANIMATION_FPS,
+        "brightness": sorted(BRIGHTNESS),
         "transitions": tl.TRANSITIONS,
         "transitionFrames": tl.DEFAULT_TRANSITION_FRAMES,
         "font": {
@@ -67,19 +70,30 @@ def info():
     }
 
 
+async def find_usb():
+    """The badge connected by USB, or None (also if USB cannot be used at all)."""
+    try:
+        return await asyncio.to_thread(usb.find)
+    except Exception as e:
+        log.warning("USB search failed: %s", e)
+        return None
+
+
 @app.get("/api/scan")
 async def scan(timeout: float = 6.0):
+    """Badges in reach: whether one is connected by USB, and those that are visible over Bluetooth."""
+    result = {"usb": await find_usb() is not None, "bluetooth": [], "bluetoothError": None}
     try:
         found = await BleakScanner.discover(timeout=min(timeout, 20), return_adv=True)
     except Exception as e:
         log.warning("scan failed: %s", e)
-        raise HTTPException(503, f"Bluetooth is not available ({e}). Is it switched on?") from e
+        return result | {"bluetoothError": f"Bluetooth is not available ({e}). Is it switched on?"}
     devices = [
         {"address": d.address, "name": d.name or ad.local_name, "rssi": ad.rssi}
         for d, ad in found.values()
         if (d.name or "").upper().startswith("LSLED") or SERVICE_UUID in ad.service_uuids
     ]
-    return sorted(devices, key=lambda d: -(d["rssi"] or -999))
+    return result | {"bluetooth": sorted(devices, key=lambda d: -(d["rssi"] or -999))}
 
 
 def make_payload(show: dict) -> bytes:
@@ -89,7 +103,7 @@ def make_payload(show: dict) -> bytes:
         size = f"{part['length']} frames" if part["kind"] == "animation" else f"{part['width']} px wide"
         log.info("message %d: %s mode=%d speed=%d blink=%s marquee=%s %s",
                  i, part["kind"], m.mode, m.speed, m.blink, m.marquee, size)
-    return build_payload(messages)
+    return tl.show_payload(show, plan)
 
 
 @app.post("/api/render")
@@ -115,7 +129,8 @@ def text_image(body: dict):
 
 @app.websocket("/api/ws")
 async def ws_upload(ws: WebSocket):
-    """Client sends {"type": "upload", "address": str|None, "show": {...}}; {"type": "cancel"} aborts."""
+    """Client sends {"type": "upload", "connection": "auto"|"usb"|"ble", "address": str|None, "show": {...}};
+    {"type": "cancel"} aborts. "auto" uses USB if the badge is plugged in, else Bluetooth."""
     # Browsers let any website open a WebSocket to this server, but they say which one it is.
     origin = ws.headers.get("origin")
     if origin and urlsplit(origin).netloc != ws.headers.get("host"):
@@ -144,7 +159,10 @@ async def _handle_upload(ws: WebSocket, req: dict) -> None:
         except Exception:
             pass  # client is gone; the upload itself may still finish
 
+    connection = req.get("connection", "auto")
     try:
+        if connection not in ("auto", "usb", "ble"):
+            raise ValueError(f"unknown connection {connection!r}")
         payload = make_payload(req.get("show"))
     except (ValueError, KeyError, TypeError) as e:
         return await send("error", message=str(e))
@@ -152,6 +170,15 @@ async def _handle_upload(ws: WebSocket, req: dict) -> None:
         return await send("error", message="Another upload is still running. Wait a moment and try again.")
 
     async with upload_lock:
+        if connection != "ble":
+            device = await find_usb()
+            if device is not None:
+                return await _upload_usb(payload, device, send)
+            if connection == "usb":
+                return await send(
+                    "error", message="No badge found on USB. Connect it with a USB data cable and click Try again."
+                )
+
         address = req.get("address") or None
         loop = asyncio.get_running_loop()
 
@@ -183,7 +210,7 @@ async def _handle_upload(ws: WebSocket, req: dict) -> None:
                     "until the Bluetooth symbol appears, then click Upload again.",
                 )
             log.info("round %d: found %s, connecting", rnd, device.address)
-            await send("connecting", address=device.address)
+            await send("connecting", via="ble", address=device.address)
             try:
                 await upload(payload, device, progress, attempts=1)
             except asyncio.CancelledError:
@@ -200,6 +227,29 @@ async def _handle_upload(ws: WebSocket, req: dict) -> None:
             message=f"The badge dropped the connection {UPLOAD_ROUNDS} times. Move it closer to the "
             "computer, press its button and click Try again.",
         )
+
+
+async def _upload_usb(payload: bytes, device, send) -> None:
+    log.info("found the badge on USB")
+    await send("connecting", via="usb")
+    loop, stop = asyncio.get_running_loop(), threading.Event()
+
+    def progress(sent: int, total: int):  # called from the upload thread
+        asyncio.run_coroutine_threadsafe(send("progress", sent=sent, total=total), loop)
+
+    job = asyncio.create_task(asyncio.to_thread(usb.upload, payload, device, progress, stop))
+    try:
+        await asyncio.shield(job)
+    except asyncio.CancelledError:
+        stop.set()
+        await asyncio.gather(job, return_exceptions=True)  # keep the lock until the badge is free again
+        log.info("upload cancelled")
+        return await send("cancelled")
+    except Exception as e:
+        log.warning("USB upload failed: %s", e)
+        return await send("error", message=str(e))
+    log.info("uploaded %d bytes over USB", len(payload))
+    await send("done", bytes=len(payload))
 
 
 app.mount("/static", StaticFiles(directory=WEB_DIR), name="static")

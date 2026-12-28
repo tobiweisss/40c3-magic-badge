@@ -11,6 +11,9 @@ def client():
     return TestClient(server.app, base_url="http://127.0.0.1:8000")
 
 
+LOCAL = {"host": "127.0.0.1:8000"}  # the test client would call WebSocket hosts "testserver"
+
+
 def test_render(client):
     plan = client.post("/api/render", json={"show": SHOW}).json()
     assert len(plan["frames"]) == 6 and plan["problems"] == []
@@ -36,15 +39,76 @@ def test_scan_without_bluetooth(client, monkeypatch):
         raise FileNotFoundError("no D-Bus")
 
     monkeypatch.setattr(server.BleakScanner, "discover", fail)
-    answer = client.get("/api/scan")
-    assert answer.status_code == 503 and "Bluetooth" in answer.json()["detail"]
+    monkeypatch.setattr(server.usb, "find", lambda: object())
+    found = client.get("/api/scan").json()
+    assert found["usb"] and found["bluetooth"] == [] and "no D-Bus" in found["bluetoothError"]
 
 
 def test_other_websites_cannot_upload(client):
-    with pytest.raises(WebSocketDisconnect), client.websocket_connect("/api/ws", headers={"origin": "http://evil.example"}):
-        pass
+    for headers in (LOCAL | {"origin": "http://evil.example"}, {"host": "evil.example"}):
+        with pytest.raises(WebSocketDisconnect), client.websocket_connect("/api/ws", headers=headers):
+            pass
     assert client.get("/", headers={"host": "evil.example"}).status_code == 400
-    headers = {"origin": "http://127.0.0.1:8000", "host": "127.0.0.1:8000"}
-    with client.websocket_connect("/api/ws", headers=headers) as ws:
+    with client.websocket_connect("/api/ws", headers=LOCAL | {"origin": "http://127.0.0.1:8000"}) as ws:
         ws.send_json({"type": "upload", "show": None})
         assert ws.receive_json()["type"] == "error"
+
+
+def upload(client, connection):
+    """Upload the show and return the messages until the end, without the progress."""
+    messages = []
+    with client.websocket_connect("/api/ws", headers=LOCAL) as ws:
+        ws.send_json({"type": "upload", "connection": connection, "show": SHOW})
+        while not messages or messages[-1]["type"] not in ("done", "error", "cancelled"):
+            message = ws.receive_json()
+            if message["type"] != "progress":
+                messages.append(message)
+    return messages
+
+
+def test_auto_prefers_usb(client, monkeypatch):
+    sent = []
+    monkeypatch.setattr(server.usb, "find", lambda: "device")
+    monkeypatch.setattr(server.usb, "upload", lambda payload, device, progress, stop: sent.append((payload, device)))
+    messages = upload(client, "auto")
+    assert [m["type"] for m in messages] == ["connecting", "done"] and messages[0]["via"] == "usb"
+    assert sent[0][1] == "device" and sent[0][0][64:] == server.make_payload(SHOW)[64:]
+
+
+def test_auto_falls_back_to_bluetooth(client, monkeypatch):
+    async def nothing(**_):
+        return None
+
+    monkeypatch.setattr(server.usb, "find", lambda: None)
+    monkeypatch.setattr(server, "find_badge", nothing)
+    assert [m["type"] for m in upload(client, "auto")] == ["waiting", "error"]
+    assert "USB" in upload(client, "usb")[0]["message"]
+    monkeypatch.setattr(server.usb, "find", lambda: 1 / 0)  # must not matter for Bluetooth
+    assert [m["type"] for m in upload(client, "ble")] == ["waiting", "error"]
+
+
+def test_usb_problems_are_explained(client, monkeypatch):
+    def fail(*_):
+        raise RuntimeError("no permission")
+
+    monkeypatch.setattr(server.usb, "find", lambda: "device")
+    monkeypatch.setattr(server.usb, "upload", fail)
+    assert upload(client, "usb")[-1] == {"type": "error", "message": "no permission"}
+
+
+def test_cancel_stops_the_usb_transfer(client, monkeypatch):
+    stopped = []
+
+    def slow(payload, device, progress, stop):
+        progress(64, len(payload))
+        stopped.append(stop.wait(5))
+        raise server.usb.Cancelled
+
+    monkeypatch.setattr(server.usb, "find", lambda: "device")
+    monkeypatch.setattr(server.usb, "upload", slow)
+    with client.websocket_connect("/api/ws", headers=LOCAL) as ws:
+        ws.send_json({"type": "upload", "show": SHOW})
+        assert [ws.receive_json()["type"] for _ in range(2)] == ["connecting", "progress"]
+        ws.send_json({"type": "cancel"})
+        assert ws.receive_json()["type"] == "cancelled"
+    assert stopped == [True] and not server.upload_lock.locked()

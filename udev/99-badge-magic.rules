@@ -1,0 +1,4 @@
+# Lets the logged-in desktop user write to the LED badge (USB 0416:5020) without root. See README.md.
+# systemd grants access to devices tagged "uaccess" in 73-seat-late.rules. This file is read after that one,
+# so the tag alone would come too late when the badge is plugged in: RUN grants the access directly.
+SUBSYSTEM=="usb", ATTR{idVendor}=="0416", ATTR{idProduct}=="5020", MODE="0660", TAG+="uaccess", RUN{builtin}+="uaccess"
