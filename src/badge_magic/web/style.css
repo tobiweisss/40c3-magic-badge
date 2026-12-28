@@ -55,7 +55,7 @@ button:disabled { opacity: .45; cursor: not-allowed; }
 button.active { background: var(--accent-soft); border-color: var(--accent); }
 button.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 600; }
 button.primary:hover:not(:disabled) { filter: brightness(1.1); background: var(--accent); }
-button.ghost, .button.ghost { background: transparent; }
+button.ghost:not(.active), .button.ghost { background: transparent; }
 button.small { padding: 3px 8px; font-size: 12.5px; }
 button.danger { color: var(--danger); }
 select, input[type=text], input[type=number] { padding: 6px 8px; min-width: 0; }
@@ -285,7 +285,8 @@ input[type=checkbox] { accent-color: var(--accent); }
   border-bottom: 3px solid var(--seg, transparent);
 }
 .film canvas { width: 66px; height: 17px; image-rendering: pixelated; background: #000; border-radius: 2px; }
-.film.playing { background: var(--panel-2); color: var(--text); }
+.film.selected { background: var(--accent-soft); color: var(--text); }
+.film.playing { background: #59606f; color: var(--text); }
 .film.over { opacity: .35; }
 
 /* inspector */

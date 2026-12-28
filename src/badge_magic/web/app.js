@@ -143,7 +143,7 @@ const state = {
   sel: {kind: 'clip', index: 0}, // clip | transition | loop
   drawFrame: 0,
   tool: 'pen', stamp: null, stampLabel: '',
-  onion: true, playing: true, pausedFrame: null,
+  onion: true, playing: true, pausedFrame: null, rehearse: false, // rehearse: play only the selected part
   clipboard: null, history: {undo: [], redo: []}, uploading: false,
 };
 const emptyPlan = () => ({frames: [], segments: [], parts: [], bytes: 64, maxFrames: INFO.maxAnimationFrames, problems: [], error: null});
@@ -450,6 +450,39 @@ function rebuildPlaylist() {
   }
   playlist = {items, total: t};
 }
+/** The selected clip or transition as an item of a playlist, or null if it has no frames. */
+function selectedItem() {
+  const {kind, index} = state.sel;
+  if (kind === 'clip' && isTicker(clips()[index])) {
+    const it = playlist.items.find(x => x.kind === 'ticker' && x.index === index);
+    return it ? {...it, t0: 0} : null;
+  }
+  const seg = segmentFor(kind, index)[0];
+  return seg?.length ? {kind: 'animation', start: seg.start, length: seg.length, dur: seg.length / fps(), t0: 0} : null;
+}
+/** What the preview plays: the show, or only the selected part. */
+function nowPlaying() {
+  const it = state.rehearse && selectedItem();
+  return it ? {items: [it], total: it.dur} : playlist;
+}
+/** Continue the preview at a frame (or at a scrolling text). */
+function seek(frame, ticker = -1) {
+  const it = nowPlaying().items.find(x => (x.kind === 'ticker' ? x.index === ticker : frame >= x.start && frame < x.start + x.length));
+  const at = !it ? 0 : it.t0 + (it.kind === 'ticker' ? 0 : (frame - it.start) / fps() + 0.001);
+  pv.t0 = performance.now() - at * 1000;
+  if (!state.playing && frame >= 0) state.pausedFrame = frame;
+  pv.lastKey = '';
+}
+function seekSelection() {
+  const it = selectedItem();
+  if (it) seek(it.kind === 'ticker' ? -1 : it.start, it.kind === 'ticker' ? it.index : -1);
+}
+function toggleRehearse() {
+  state.rehearse = !state.rehearse;
+  if (state.rehearse && !state.playing) state.playing = true;
+  seekSelection();
+  updatePreviewInfo();
+}
 /** The badge's own scroll effect, approximated. */
 function tickerFrame(c, t) {
   const img = c.image, iw = gw(img), step = Math.floor(t * SCROLL_PPS[c.speed - 1]);
@@ -466,14 +499,14 @@ function applyMarquee(g, t) {
   return out;
 }
 function previewTick(now) {
-  const s = show(), t = (now - pv.t0) / 1000, frames = plan?.frames || [];
+  const s = show(), t = Math.max(0, now - pv.t0) / 1000, frames = plan?.frames || [], list = nowPlaying();
   let g = blank(), idx = -1, tickerIdx = -1;
   if (!state.playing) {
     idx = Math.min(state.pausedFrame ?? 0, frames.length - 1);
     if (idx >= 0) g = frames[idx];
-  } else if (playlist.total > 0) {
-    const tt = t % playlist.total;
-    const it = playlist.items.find(x => tt < x.t0 + x.dur) || playlist.items[playlist.items.length - 1];
+  } else if (list.total > 0) {
+    const tt = t % list.total;
+    const it = list.items.find(x => tt < x.t0 + x.dur) || list.items[list.items.length - 1];
     if (it.kind === 'ticker') { g = tickerFrame(it.clip, tt - it.t0); tickerIdx = it.index; }
     else { idx = it.start + Math.min(it.length - 1, Math.floor((tt - it.t0) * fps())); g = frames[idx] || blank(); }
   }
@@ -492,18 +525,23 @@ function previewTick(now) {
 function updatePreviewInfo() {
   const n = plan?.frames.length || 0, m = plan?.parts.length || 0;
   let txt = `${n} frame${n === 1 ? '' : 's'} · ${m} badge message${m === 1 ? '' : 's'} · ${fps()} fps · loop ${playlist.total.toFixed(1)} s`;
+  const part = state.rehearse && selectedItem();
   if (!state.playing) txt = `Paused at frame ${(state.pausedFrame ?? 0) + 1} · ${txt}`;
+  else if (part) txt = `Looping ${part.kind === 'ticker' ? 'the scrolling text' : `frames ${part.start + 1}–${part.start + part.length}`} (${part.dur.toFixed(1)} s) · ${txt}`;
   if (playlist.items.some(x => x.kind === 'ticker')) txt += ' · scrolling speed approximated';
   $('#previewInfo').textContent = txt;
   $('#playBtn').textContent = state.playing ? '❚❚ Pause' : '▶ Play';
+  $('#rehearseBtn').classList.toggle('active', state.rehearse);
+  $('#rehearseBtn').setAttribute('aria-pressed', state.rehearse);
 }
 function togglePlay(forceFrame) {
   if (forceFrame !== undefined) { state.playing = false; state.pausedFrame = forceFrame; }
   else {
     state.playing = !state.playing;
-    if (!state.playing) state.pausedFrame = pv.idx;
+    if (state.playing) seek(state.pausedFrame ?? 0); // go on from there
+    else state.pausedFrame = pv.idx;
   }
-  pv.t0 = performance.now(); pv.lastKey = '';
+  pv.lastKey = '';
   updatePreviewInfo();
 }
 
@@ -592,14 +630,15 @@ function renderTimeline() {
   }).join('');
 
   // filmstrip: every frame as the badge plays it, plus one tile per scrolling text
-  const film = $('#filmstrip'), segs = plan?.segments || [];
+  const film = $('#filmstrip'), segs = plan?.segments || [], scrolled = film.scrollLeft;
+  const selected = (kind, index) => (kind === state.sel.kind && index === state.sel.index ? ' selected' : '');
   film.textContent = '';
   parts.forEach((p, k) => {
     if (p.kind === 'ticker') {
       const c = list[p.index];
       if (!isTicker(c)) return;
       const el = document.createElement('div');
-      el.className = 'film ticker-film msg-start';
+      el.className = 'film ticker-film msg-start' + selected('clip', p.index);
       el.dataset.ticker = p.index;
       el.dataset.m = `M${k + 1}`;
       el.style.setProperty('--seg', CLIP_INFO.ticker.color);
@@ -612,7 +651,7 @@ function renderTimeline() {
     for (let i = p.start; i < p.start + p.length; i++) {
       const seg = segs.find(x => i >= x.start && i < x.start + x.length);
       const el = document.createElement('div');
-      el.className = 'film' + (i === p.start ? ' msg-start' : '') + (i - p.start >= INFO.maxAnimationFrames ? ' over' : '');
+      el.className = 'film' + (i === p.start ? ' msg-start' : '') + (i - p.start >= INFO.maxAnimationFrames ? ' over' : '') + (seg ? selected(seg.kind, seg.index) : '');
       el.dataset.i = i;
       if (i === p.start) el.dataset.m = `M${k + 1}`;
       const clipType = seg?.kind === 'clip' ? list[seg.index]?.type : null; // segments may lag behind edits
@@ -623,6 +662,13 @@ function renderTimeline() {
       film.append(el);
     }
   });
+  film.scrollLeft = scrolled;
+  const marked = $$('.selected', film), key = `${state.sel.kind} ${state.sel.index}`;
+  if (marked.length && film.dataset.shown !== key) { // scroll to a new selection
+    film.dataset.shown = key;
+    const box = film.getBoundingClientRect(), left = marked[0].getBoundingClientRect().left, right = marked.at(-1).getBoundingClientRect().right;
+    if (left < box.left || right > box.right) film.scrollLeft += left - box.left - 12;
+  }
   pv.lastKey = '';
 }
 
@@ -767,7 +813,10 @@ function select(sel, keepPreview = false) {
   state.sel = sel;
   if (!keepPreview) state.drawFrame = 0;
   fixSelection();
-  renderTimeline(); renderEditorPanel(); renderInspector();
+  // The filmstrip scrolls to the selection and the preview jumps to it, unless a frame was clicked there.
+  $('#filmstrip').dataset.shown = keepPreview ? `${state.sel.kind} ${state.sel.index}` : '';
+  if (!keepPreview) seekSelection();
+  renderTimeline(); renderEditorPanel(); renderInspector(); updatePreviewInfo();
 }
 
 /* ================================================================ editor */
@@ -1331,6 +1380,7 @@ function setupKeys() {
     else if (e.key === 'Delete' && e.shiftKey && drawing) OPS.delFrame();
     else if (e.key === 'Delete') OPS.clear();
     else if (k === ' ') togglePlay();
+    else if (k === 'o') toggleRehearse();
     else if (drawing && (k === ',' || e.key === 'ArrowLeft')) selectDrawFrame(state.drawFrame - 1);
     else if (drawing && (k === '.' || e.key === 'ArrowRight')) selectDrawFrame(state.drawFrame + 1);
     else if (drawing && k === 'n') OPS.addFrame();
@@ -1529,6 +1579,7 @@ async function boot() {
   plan = null;
   setupTimeline(); setupEditor(); setupInspector(); setupExtras(); setupColor(); setupDevice(); setupUpload(); setupKeys();
   $('#playBtn').addEventListener('click', () => togglePlay());
+  $('#rehearseBtn').addEventListener('click', toggleRehearse);
   $('#statusClose').addEventListener('click', () => { $('#statusBar').hidden = true; });
   window.addEventListener('resize', () => { renderEditor(); pv.lastKey = ''; });
   setTool('pen');
