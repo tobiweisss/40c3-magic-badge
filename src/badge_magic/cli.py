@@ -4,10 +4,13 @@ import argparse
 import asyncio
 import os
 
+import json
+
 from . import patterns
+from .timeline import compile_timeline
 from .protocol import Message, build_payload, find_badge, max_frames, upload
 
-DEFAULT_SPEED = {"random": 3, "gun": 3, "sand": 6}
+DEFAULT_SPEED = {"random": 3, "gun": 3, "sand": 6, "timeline": 4}
 
 
 def preview(frames) -> None:
@@ -34,7 +37,8 @@ async def send(payload: bytes, address: str | None) -> None:
 
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--pattern", choices=["random", "gun", "sand"], default="random")
+    p.add_argument("--pattern", choices=["random", "gun", "sand", "timeline"], default="random")
+    p.add_argument("--timeline", help="timeline JSON file (pattern timeline), e.g. exported from the web app")
     p.add_argument("--speed", type=int, choices=range(1, 9), help="1..8 (default per pattern)")
     p.add_argument("--frames", type=int, default=40, help="max generations (random, at most 42)")
     p.add_argument("--density", type=float, default=0.3, help="initial fill ratio (random)")
@@ -51,7 +55,12 @@ def main() -> None:
     args = p.parse_args()
     speed = args.speed or DEFAULT_SPEED[args.pattern]
 
-    if args.pattern == "gun":
+    if args.pattern == "timeline":
+        if not args.timeline:
+            raise SystemExit("--pattern timeline needs --timeline FILE")
+        with open(args.timeline) as f:
+            frames, _ = compile_timeline(json.load(f))
+    elif args.pattern == "gun":
         frames = patterns.glider_gun()
     elif args.pattern == "sand":
         frames = patterns.sand_text(args.text, speed, args.hold, rewind=args.rewind, seed=args.seed)

@@ -16,7 +16,12 @@ Do more with a [Badge Magic](https://badgemagic.fossasia.com) LED name badge (11
 uv run badge-web
 ```
 
-Open <http://127.0.0.1:8000>. Add messages (text, text → sand, Game of Life, drawing), draw or generate frames, then click **Upload to badge** and press the badge button when asked.
+Open <http://127.0.0.1:8000>. An animation is a **timeline of clips** joined by **transitions**:
+
+- **Clips:** text (still, scroll in, scroll through, typewriter), drawing (your own frames), Game of Life (from your own start picture or the previous clip), pause
+- **Transitions:** cut, wipe, push, dissolve, sand, morph, life, blinds, iris, flash, plus an optional loop transition back to the start
+
+Templates (text → sand, Game of Life, glider gun) get you started. For long texts there is a separate *scrolling text* message that uses the badge's own scroll effect. Click **Upload to badge** and press the badge button when asked.
 
 ### Command line
 
@@ -25,6 +30,7 @@ uv run badge --pattern gun                     # Gosper glider gun, seamless loo
 uv run badge --pattern random --density 0.15 --seed 1
 uv run badge --pattern sand --text "Hello" --hold 5
 uv run badge --pattern sand --dry-run          # preview in the terminal, no upload
+uv run badge --pattern timeline --timeline badge-timeline.json   # exported from the web app (Extras)
 ```
 
 Press the badge button right before running a command. To skip the scan and always use your badge:
@@ -47,6 +53,7 @@ src/badge_magic/
   protocol.py   badge data format and paced BLE upload
   font.py       7 px bitmap font
   patterns.py   Game of Life, glider gun, falling sand
+  timeline.py   clips + transitions -> frames (shared by web app and CLI)
   cli.py        `badge` command
   server.py     `badge-web` backend (FastAPI)
   web/          Badge Studio frontend (plain HTML/CSS/JS, no build step)

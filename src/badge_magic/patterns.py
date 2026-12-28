@@ -20,22 +20,32 @@ def empty() -> Grid:
 
 
 def life_step(grid: Grid, wrap: bool = True) -> Grid:
-    """One generation; torus if wrap, else dead cells beyond the border."""
+    """One generation; torus if wrap, else dead cells beyond the border.
+
+    Counts neighbours only around live cells, so sparse patterns on big grids are fast.
+    """
     h, w = len(grid), len(grid[0])
-    new = [[0] * w for _ in range(h)]
-    for y in range(h):
-        for x in range(w):
-            n = 0
+    counts: dict[tuple[int, int], int] = {}
+    live = set()
+    for y, row in enumerate(grid):
+        for x, v in enumerate(row):
+            if not v:
+                continue
+            live.add((x, y))
             for dy in (-1, 0, 1):
                 for dx in (-1, 0, 1):
-                    if not (dy or dx):
+                    if not (dx or dy):
                         continue
-                    yy, xx = y + dy, x + dx
+                    xx, yy = x + dx, y + dy
                     if wrap:
-                        n += grid[yy % h][xx % w]
-                    elif 0 <= yy < h and 0 <= xx < w:
-                        n += grid[yy][xx]
-            new[y][x] = 1 if n == 3 or (n == 2 and grid[y][x]) else 0
+                        xx, yy = xx % w, yy % h
+                    elif not (0 <= xx < w and 0 <= yy < h):
+                        continue
+                    counts[(xx, yy)] = counts.get((xx, yy), 0) + 1
+    new = [[0] * w for _ in range(h)]
+    for (x, y), n in counts.items():
+        if n == 3 or (n == 2 and (x, y) in live):
+            new[y][x] = 1
     return new
 
 

@@ -14,6 +14,7 @@ from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
+from . import timeline as tl
 from .font import CAP_TOP, FONT, SPACING
 from .protocol import (
     ANIMATION_FPS, FRAME_W, H, MAX_ANIMATION_FRAMES, MAX_BYTES, MAX_MESSAGES, MODES, SERVICE_UUID, W,
@@ -52,6 +53,8 @@ def info():
         "maxAnimationFrames": MAX_ANIMATION_FRAMES,
         "modes": MODES,
         "animationFps": ANIMATION_FPS,
+        "transitions": tl.TRANSITIONS,
+        "transitionFrames": tl.DEFAULT_TRANSITION_FRAMES,
         "font": {
             "capTop": CAP_TOP,
             "spacing": SPACING,
@@ -109,6 +112,26 @@ def make_payload(messages: list[dict]) -> bytes:
         log.info("message %d: %s mode=%d speed=%d blink=%s marquee=%s %s",
                  i, m.get("kind"), p.mode, p.speed, p.blink, p.marquee, size)
     return build_payload(parsed)
+
+
+@app.post("/api/render")
+def render(body: dict):
+    """Compile a timeline into frames (rows of '0'/'1') plus segment info."""
+    try:
+        frames, segments = tl.compile_timeline(body.get("timeline", {}))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    return {
+        "frames": [["".join(map(str, r)) for r in f] for f in frames],
+        "segments": segments,
+    }
+
+
+@app.post("/api/text-image")
+def text_image(body: dict):
+    """Render text for scrolling messages (same font and options as text clips)."""
+    g = tl.text_image(str(body.get("text", ""))[: tl.MAX_TEXT], bool(body.get("bold")), int(body.get("raise", 0)))
+    return {"rows": ["".join(map(str, r)) for r in g]}
 
 
 @app.post("/api/payload-size")
