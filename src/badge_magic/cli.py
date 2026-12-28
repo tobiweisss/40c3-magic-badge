@@ -7,11 +7,12 @@ import os
 import sys
 
 from . import timeline as tl
-from . import usb
 from .effects import BORDERS, FALLS, INVERSIONS, OUTLINES
 from .font import FONTS
 from .patterns import GOSPER_GUN, SCENES, random_grid
-from .protocol import ANIMATION_FPS, BRIGHTNESS, H, W, Grid, find_badge, upload
+from .protocol import BRIGHTNESS, H, W, Grid
+from .show import compile_show
+from .uploader import CONNECTIONS, UploadError, upload_to_badge
 
 SPEED = {"text": 7, "life": 6}
 
@@ -63,29 +64,23 @@ def preview(frames: list[Grid], n: int = 5) -> None:
         print("\n".join("".join("█" if c else "·" for c in row) for row in f))
 
 
-def show_progress(sent: int, total: int) -> None:
-    print(f"\r{min(100, sent * 100 // total)} %", end="" if sent < total else "\n", flush=True)
+def show_event(event: dict) -> None:
+    """Print what the upload is doing."""
+    if event["type"] == "waiting":
+        if event["reason"]:
+            print(f"{event['reason']} (attempt {event['round']} of {event['rounds']})")
+        print(f"Looking for the badge over Bluetooth for {event['seconds']:g} s: "
+              "press its button until the Bluetooth symbol appears ...")  # fmt: skip
+    elif event["type"] == "connecting":
+        print("Uploading over USB ..." if event["via"] == "usb" else f"Uploading to the badge at {event['address']} ...")
+    elif event["type"] == "progress":
+        sent, total = event["sent"], event["total"]
+        print(f"\r{min(100, sent * 100 // total)} %", end="" if sent < total else "\n", flush=True)
 
 
 def send(payload: bytes, connection: str, address: str | None) -> None:
-    device = usb.find() if connection != "ble" else None
-    if device is not None:
-        print("Uploading over USB ...")
-        usb.upload(payload, device, show_progress)
-    elif connection == "usb":
-        raise RuntimeError("No badge found on USB.")
-    else:
-        asyncio.run(send_ble(payload, address))
+    asyncio.run(upload_to_badge(payload, connection, address, show_event))
     print(f"Uploaded {len(payload)} bytes.")
-
-
-async def send_ble(payload: bytes, address: str | None) -> None:
-    print("Looking for the badge over Bluetooth: press its button until the Bluetooth symbol appears ...")
-    target = await find_badge(address=address)
-    if target is None:
-        raise RuntimeError("No badge found.")
-    print(f"Uploading to {target.name or 'unnamed device'} at {target.address} ...")
-    await upload(payload, target, show_progress)
 
 
 # ---------------------------------------------------------------- arguments
@@ -108,7 +103,7 @@ def parser() -> argparse.ArgumentParser:
     g.add_argument("-B", "--border", choices=BORDERS, help="line around the display")
     g.add_argument("-I", "--invert", choices=INVERSIONS, help="swap lit and dark pixels")
     g = common.add_argument_group("upload")
-    g.add_argument("-c", "--connection", choices=["auto", "usb", "ble"], default="auto",
+    g.add_argument("-c", "--connection", choices=CONNECTIONS, default="auto",
                    help="auto (default) uses USB if the badge is plugged in, else Bluetooth")  # fmt: skip
     g.add_argument("--address", default=os.environ.get("BADGE_ADDRESS"),
                    help="Bluetooth address of the badge (default: $BADGE_ADDRESS, else the first one found)")  # fmt: skip
@@ -159,21 +154,20 @@ def main(argv: list[str] | None = None) -> None:
     try:
         for clip in show["timeline"]["clips"]:
             clip.update({k: v for k, v in (("border", args.border), ("invert", args.invert)) if v})
-        plan = tl.plan_show(show)
-        payload = tl.show_payload(show, plan)
+        compiled = compile_show(show)
+        payload = compiled.payload
     except (ValueError, KeyError, TypeError, AttributeError) as e:
         raise SystemExit(f"This show cannot be used: {e}")
-    frames, parts = plan["frames"], plan["parts"]
-    seconds = len(frames) / ANIMATION_FPS[max(1, min(8, int(show["speed"]))) - 1]
+    frames, parts = compiled.frames, compiled.parts
     messages = f"{len(parts)} badge message{'s' if len(parts) > 1 else ''}"
-    print(f"{len(frames)} frames (about {seconds:.0f} s), {messages}, {len(payload)} bytes")
+    print(f"{len(frames)} frames (about {compiled.seconds:.0f} s), {messages}, {len(payload)} bytes")
     if args.dry_run:
         return preview(frames)
     try:
         send(payload, args.connection, args.address)
     except KeyboardInterrupt:
         raise SystemExit("\nCancelled.")
-    except Exception as e:
+    except UploadError as e:
         raise SystemExit(f"Upload failed: {e}")
     if len(parts) > 1:
         print("Press the badge button until it shows M1-8 to play all messages in a row.")

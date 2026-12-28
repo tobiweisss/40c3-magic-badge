@@ -1,342 +1,58 @@
-'use strict';
 /* Badge Studio: show editor and uploader for 11x44 Badge Magic LED badges.
  * A show is one timeline of clips and transitions. The server compiles it into frames and
- * splits it into badge messages (/api/render, badge_magic/timeline.py). */
+ * splits it into badge messages (/api/render, badge_magic/show.py). The show model lives in
+ * model.js; everything about the badge, and all names and options, come from the server. */
+import {
+  INFO, W, H, init, blank, clone, gw, toRows, fromRows, gridKey, uid, randSeed, patternFromRows, flipH, flipV,
+  resize, centerInto, viewport, rotateCW, lookOf, showsNext, isTicker, transName, newTransition, newClip,
+  newShow, newProject, clipFromJSON, clipToJSON, showToJSON as showJSON, showFromJSON, serialize as serializeProject,
+  deserialize, History, fpsAt, tickerSeconds,
+} from './model.js';
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 
-const W = 44, H = 11;
 const STORAGE_KEY = 'badge-studio-project-v1';
 const ADDRESS_KEY = 'badge-studio-address'; // the Bluetooth badge that was used last
 const CONNECTION_KEY = 'badge-studio-connection'; // auto | usb | ble
 const FPS_KEY = 'badge-studio-fps'; // frames per second that the user timed on the badge, by speed
 const ZOOM_KEY = 'badge-studio-zoom'; // of the timeline: width of a frame, or "fit"
-const MAX_UNDO = 100;
-// Columns per second of the badge's own scroll effects, timed on real badges: speeds 1, 3, 5, 7 (and roughly 8) by
-// https://github.com/nghorbani/led-badge, 4 and 6 by https://github.com/dlehmann/ledbadge; 2 lies in between.
-const SCROLL_PPS = [5.2, 7.5, 10.6, 13, 19.3, 30, 45.7, 95];
-const CLIP_INFO = {
-  text: {icon: 'Aa', name: 'Text', color: '#5e9eff'},
-  drawing: {icon: '✎', name: 'Drawing', color: '#ff9f0a'},
-  life: {icon: '✦', name: 'Game of Life', color: '#30d158'},
-  hold: {icon: '⏸', name: 'Pause', color: '#8e8e93'},
-  ticker: {icon: '⇠', name: 'Scrolling text', color: '#64d2ff'},
-};
-const TRANS_INFO = {
-  cut: ['✂', 'Cut', 'Switch instantly.'],
-  wipe: ['▶', 'Wipe', 'The new picture wipes over the old one.'],
-  push: ['⇥', 'Push', 'The old picture slides out, the new one slides in.'],
-  dissolve: ['▒', 'Dissolve', 'Random pixels switch over.'],
-  morph: ['⤳', 'Morph', 'Lit pixels travel to their place in the new picture.'],
-  juggle: ['🤹', 'Juggle', 'The pixels hop to their places in the new picture.'],
-  life: ['✦', 'Life', 'The old picture evolves as Game of Life, then cuts.'],
-  blinds: ['☰', 'Blinds', 'Horizontal stripes switch over.'],
-  iris: ['◎', 'Iris', 'A circle opens to the new picture.'],
-  flash: ['✸', 'Flash', 'An inverted flash between the pictures.'],
-  sand: ['⏳', 'Sand (fast)', 'The old picture falls down at once, like sand.'],
-  sand_slow: ['⏳', 'Sand (slow)', 'The old picture trickles down grain by grain and piles up.'],
-  snow: ['❄', 'Snow', 'The old picture melts like snow and leaves a puddle.'],
-  rise_sand: ['⏫', 'Sand (fast)', 'The new picture shoots up from a pile.'],
-  rise_sand_slow: ['⏫', 'Sand (slow)', 'The new picture rises from a pile, grain by grain.'],
-  rise_snow: ['❅', 'Snow', 'The new picture freezes out of a puddle.'],
-};
-const TRANS_GROUPS = [
-  ['', ['cut', 'wipe', 'push', 'dissolve', 'morph', 'juggle', 'life', 'blinds', 'iris', 'flash']],
-  ['Collapse', ['sand', 'sand_slow', 'snow']],
-  ['Resurrection', ['rise_sand', 'rise_sand_slow', 'rise_snow']],
-];
-// Labels of the settings in TRANSITION_OPTIONS (timeline.py)
-const SIDES = {top: 'Top', bottom: 'Bottom', left: 'Left', right: 'Right', random: 'Everywhere (random)'};
-const TRANS_OPTIONS = {
-  edge: ['Edge', {straight: 'Straight', diagonal: 'Diagonal', jagged: 'Jagged', soft: 'Soft (dissolving)'}],
-  path: ['Path', {straight: 'Straight', arc: 'Arc', swirl: 'Swirl', mixed: 'Mixed', near: 'To a place nearby', across: 'Across to the other side'}],
-  timing: ['Start', {together: 'Together', one_by_one: 'One after the other'}],
-  height: ['Hop height', {low: 'Low', medium: 'Medium', high: 'High (up to the top)'}],
-  air: ['In the air', {few: 'Few pixels', medium: 'Medium', many: 'Many pixels'}],
-  order: ['First to hop', {top: 'Top of the pile', left: 'Left', right: 'Right', middle: 'Middle', random: 'Random'}],
-  bounces: ['Bounces', {0: 'None', 1: 'Once', 2: 'Twice'}],
-  stripes: ['Stripes', {horizontal: 'Horizontal', vertical: 'Vertical'}],
-  width: ['Stripe width', {2: '2 pixels', 3: '3 pixels', 4: '4 pixels', 5: '5 pixels', 8: '8 pixels'}],
-  motion: ['Motion', {open: 'Opens to the new picture', close: 'Closes on the old picture'}],
-  shape: ['Shape', {circle: 'Circle', diamond: 'Diamond', rectangle: 'Rectangle'}],
-  flashes: ['Flashes', {classic: 'Classic', 1: '1', 2: '2', 3: '3', 4: '4', 5: '5'}],
-  start: ['First to fall', SIDES],
-  wind: ['Wind', {none: 'None', left: 'To the left', right: 'To the right'}],
-  stays: ['Puddle', {little: 'Small', medium: 'Medium', all: 'Everything stays'}],
-};
-const RISE_OPTIONS = {start: ['First to rise', SIDES], wind: ['Pile', {none: 'Where it fell', left: 'Blown to the left', right: 'Blown to the right'}]};
-const transName = type => (type.startsWith('rise_') ? 'Rise: ' : '') + TRANS_INFO[type][1];
-const MOTIONS = {
-  still: 'Still', scroll_in: 'Scroll in and stop', scroll_through: 'Scroll through', typewriter: 'Typewriter',
-  run: 'Letters run in and out', jump: 'Letters jump', pixels: 'Pixels jump',
-};
-const MOVES = ['run', 'jump', 'pixels']; // motions with a duration in frames
-const FONTS = {normal: 'Normal', bold: 'Bold', large: 'Large (capitals)', small: 'Small (capitals)'};
-const OUTLINES = {none: 'None', solid: 'Solid', ants: 'Marching ants', blink: 'Blinking'};
-const LIFE_STARTS = {
-  previous: 'Last picture of the previous clip', own: 'Own picture (draw, stamp or random)',
-  squadron: 'Gliders: squadron', crossing: 'Gliders: crossing streams', opposing: 'Gliders: opposing streams',
-};
-const PAUSE_SHOWS = {previous: 'How the previous clip ended', next: 'How the next clip begins'};
-const SCENE_FRAMES = {squadron: 20, crossing: 40, opposing: 24}; // generations until the glider scenes repeat
-const BORDERS = {none: 'None', solid: 'Solid', ants: 'Marching ants', chase: 'Chasing lines', blink: 'Blinking'};
-const INVERSIONS = {none: 'None', solid: 'Whole clip', blink: 'Blinking', wipe: 'Sweeping band'};
-
-let INFO = null;
-
-/* ================================================================ grids & helpers */
-const blank = (w = W, h = H) => Array.from({length: h}, () => new Array(w).fill(0));
-const clone = g => g.map(r => r.slice());
-const gw = g => g[0].length;
-const toRows = g => g.map(r => r.join(''));
-const fromRows = rows => rows.map(r => [...r].map(c => (c === '1' ? 1 : 0)));
-const gridKey = g => g.map(r => r.join('')).join('|');
-const uid = () => Math.random().toString(36).slice(2, 10);
-const randSeed = () => Math.floor(Math.random() * 1e9);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
 
-function resize(g, w) {
-  return g.map(r => (r.length >= w ? r.slice(0, w) : r.concat(new Array(w - r.length).fill(0))));
+// Names and options of the editor, from the server (catalogue.py).
+let CLIP_INFO, TRANS_INFO, TRANS_GROUPS, TRANS_OPTIONS, RISE_OPTIONS, MOTIONS, MOVES, FONTS, OUTLINES;
+let BORDERS, INVERSIONS, LIFE_STARTS, PAUSE_SHOWS, SCENE_FRAMES, STAMPS, RANGES;
+function applyInfo(info) {
+  init(info);
+  ({clipInfo: CLIP_INFO, transitionInfo: TRANS_INFO, transitionGroups: TRANS_GROUPS, transitionOptionLabels: TRANS_OPTIONS,
+    riseOptionLabels: RISE_OPTIONS, motions: MOTIONS, moves: MOVES, fonts: FONTS, outlines: OUTLINES, borders: BORDERS,
+    inversions: INVERSIONS, lifeStarts: LIFE_STARTS, pauseShows: PAUSE_SHOWS, sceneFrames: SCENE_FRAMES, stamps: STAMPS,
+    ranges: RANGES} = info);
 }
-function centerInto(src, width = W) {
-  const out = blank(width, H), off = Math.floor((width - gw(src)) / 2);
-  for (let y = 0; y < Math.min(H, src.length); y++) {
-    for (let x = 0; x < gw(src); x++) if (src[y][x] && x + off >= 0 && x + off < width) out[y][x + off] = 1;
-  }
-  return out;
-}
-function viewport(img, x0) {
-  return Array.from({length: H}, (_, y) => Array.from({length: W}, (_, c) => {
-    const sx = x0 + c;
-    return sx >= 0 && sx < gw(img) ? img[y][sx] : 0;
-  }));
-}
-function rotateCW(p) {
-  const h = p.length, w = gw(p);
-  return Array.from({length: w}, (_, y) => Array.from({length: h}, (_, x) => p[h - 1 - x][y]));
-}
-const flipH = g => g.map(r => r.slice().reverse());
-const flipV = g => g.slice().reverse().map(r => r.slice());
-const patternFromRows = rows => rows.map(r => [...r].map(c => (c === '#' ? 1 : 0)));
-
-function mulberry32(a) {
-  return function () {
-    a |= 0; a = (a + 0x6d2b79f5) | 0;
-    let t = Math.imul(a ^ (a >>> 15), 1 | a);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
-function seedFrom(text) {
-  const s = String(text).trim();
-  if (/^-?\d+$/.test(s)) return Number(s) >>> 0;
-  let h = 2166136261;
-  for (const c of s) h = Math.imul(h ^ c.codePointAt(0), 16777619);
-  return h >>> 0;
-}
-
-const PATTERNS = [
-  {name: 'Glider', rows: ['.#.', '..#', '###']},
-  {name: 'Spaceship', rows: ['.#..#', '#....', '#...#', '####.']},
-  {name: 'Blinker', rows: ['###']},
-  {name: 'Toad', rows: ['.###', '###.']},
-  {name: 'Beacon', rows: ['##..', '##..', '..##', '..##']},
-  {name: 'Pentadecathlon', rows: ['..#....#..', '##.####.##', '..#....#..']},
-  {name: 'R-pentomino', rows: ['.##', '##.', '.#.']},
-  {name: 'Acorn', rows: ['.#.....', '...#...', '##..###']},
-  {name: 'Diehard', rows: ['......#.', '##......', '.#...###']},
-  {name: 'Beehive', rows: ['.##.', '#..#', '.##.']},
-  {name: 'Glider gun', rows: [
-    '........................#...........',
-    '......................#.#...........',
-    '............##......##............##',
-    '...........#...#....##............##',
-    '##........#.....#...##..............',
-    '##........#...#.##....#.#...........',
-    '..........#.....#.......#...........',
-    '...........#...#....................',
-    '............##......................',
-  ]},
-];
 
 /* ================================================================ model */
-const NO_LOOK = {border: 'none', invert: 'none'};
-const lookOf = c => ({border: c?.border || 'none', invert: c?.invert || 'none'});
-const showsNext = c => c?.type === 'hold' && c.show === 'next'; // such a pause also has the look of the next clip
 const state = {
   project: null,               // {version: 4, ledColor, show}
   sel: {kind: 'clip', index: 0}, // clip | transition | loop
   drawFrame: 0,
   tool: 'pen', stamp: null, stampLabel: '',
   onion: true, playing: true, pausedFrame: null, rehearse: false, // rehearse: play only the selected part
-  clipboard: null, history: {undo: [], redo: []}, uploading: false,
+  clipboard: null, history: new History(), uploading: false,
 };
-const emptyPlan = () => ({frames: [], segments: [], parts: [], bytes: 64, maxFrames: INFO.maxAnimationFrames, problems: [], error: null});
+const emptyPlan = () => ({frames: [], segments: [], parts: [], bytes: 64, maxFrames: INFO.maxShowFrames, problems: [], error: null});
 let plan = null; // last /api/render result
 const pending = {timer: null, seq: 0, promise: Promise.resolve(), waiting: []};
-
-function newTransition(type = 'cut') {
-  return {type, direction: 'left', frames: INFO.transitionFrames[type] || 4, seed: randSeed()};
-}
-function newClip(type) {
-  const base = {id: uid(), type, transition: newTransition('cut'), ...NO_LOOK};
-  if (type === 'text') return {...base, text: 'Hello', font: 'normal', gap: '', raise: 0, outline: 'none', motion: 'still', from: 'right', step: 3, hold: 8, move: 24};
-  if (type === 'drawing') return {...base, frames: [blank()]};
-  if (type === 'life') return {...base, start: 'previous', grid: blank(), generations: 20, wrap: true, every: 1, skip: 0, stop_on_repeat: true, backwards: false, density: 0.25, seed: ''};
-  if (type === 'ticker') return {...base, text: 'Hello badge!', font: 'normal', gap: '', raise: 0, direction: 'left', speed: 4, custom: false, image: blank(1, H)};
-  return {...base, show: 'previous', frames: 6};
-}
-function newShow(clips, loop = null, speed = 4) {
-  return {speed, brightness: 100, blink: false, messages: 'auto', timeline: {clips, loop}};
-}
-function randomGrid(density, seed) {
-  const rng = mulberry32(seed);
-  return Array.from({length: H}, () => Array.from({length: W}, () => (rng() < density ? 1 : 0)));
-}
-/** One generation of the Game of Life with edges that wrap around. */
-function lifeStep(g) {
-  return g.map((row, y) => {
-    const up = g[(y + H - 1) % H], down = g[(y + 1) % H];
-    return row.map((v, x) => {
-      const l = (x + W - 1) % W, r = (x + 1) % W;
-      const n = up[l] + up[x] + up[r] + row[l] + row[r] + down[l] + down[x] + down[r];
-      return n === 3 || (v && n === 2) ? 1 : 0;
-    });
-  });
-}
-/** The random picture that lives longest and changes most, out of 40. */
-function livelyGrid(density) {
-  let best = null, bestScore = -1;
-  for (let i = 0; i < 40; i++) {
-    const start = randomGrid(density, randSeed()), seen = new Set();
-    let g = start, score = 0;
-    for (let k = 0; k < 60 && !seen.has(gridKey(g)); k++) {
-      seen.add(gridKey(g));
-      const next = lifeStep(g);
-      score += 1000 + next.reduce((sum, row, y) => sum + row.reduce((a, v, x) => a + (v ^ g[y][x]), 0), 0);
-      g = next;
-    }
-    if (score > bestScore) { best = start; bestScore = score; }
-  }
-  return best;
-}
-/** Ready-made sequences; added at the end of the show. */
-function template(type) {
-  if (type === 'sand') {
-    const text = (t, extra) => Object.assign(newClip('text'), {text: t, font: 'large', hold: 10, ...extra});
-    const pause = (type, show) => Object.assign(newClip('hold'), {show, frames: 2, transition: newTransition(type)});
-    return {clips: [text('Hello'), pause('sand_slow', 'previous'), pause('juggle', 'next'),
-      text('Badge', {transition: newTransition('rise_snow')}), pause('snow', 'previous'), pause('juggle', 'next')],
-      loop: newTransition('rise_sand_slow'), speed: 7};
-  }
-  if (type === 'life') {
-    return {clips: [Object.assign(newClip('life'), {start: 'own', grid: livelyGrid(0.25), generations: 40})], loop: null, speed: 5};
-  }
-  if (SCENE_FRAMES[type]) {
-    return {clips: [Object.assign(newClip('life'), {start: type, generations: SCENE_FRAMES[type]})], loop: null, speed: 7};
-  }
-  const gun = patternFromRows(PATTERNS.find(p => p.name === 'Glider gun').rows), grid = blank();
-  gun.forEach((row, y) => row.forEach((v, x) => { grid[y][x + 1] = v; }));
-  return {clips: [Object.assign(newClip('life'), {start: 'own', grid, generations: 30, wrap: false, skip: 120})], loop: null, speed: 3};
-}
-function newProject() {
-  return {version: 4, ledColor: '#ff3b30', show: newShow([newClip('text')])};
-}
 
 const show = () => state.project.show;
 const clips = () => show().timeline.clips;
 const selClip = () => (state.sel.kind === 'clip' ? clips()[state.sel.index] : null);
 /** Frames per second at the show's speed: timed on the user's badge, or else the published (rough) value. */
-function fps(speed = show().speed) {
-  if (timing.fps[speed]) return timing.fps[speed];
-  // If other speeds were timed, assume that this one is off by the same factor.
-  const factors = Object.entries(timing.fps).map(([s, value]) => Math.log(value / INFO.animationFps[s - 1]));
-  return INFO.animationFps[speed - 1] * Math.exp(factors.reduce((a, b) => a + b, 0) / (factors.length || 1));
-}
+const fps = (speed = show().speed) => fpsAt(speed, timing.fps);
 const fpsText = (value = fps()) => String(Math.round(value * 10) / 10);
-const isTicker = c => c?.type === 'ticker';
 
-/* ---------- (de)serialization: grids <-> row strings */
-function validGrid(g, w = W) { return Array.isArray(g) && g.length === H && g.every(r => r.length === (w ?? g[0].length)) && g[0].length > 0; }
-function clipToJSON(c) {
-  const j = {...c};
-  if (c.type === 'drawing') j.frames = c.frames.map(toRows);
-  if (c.type === 'life') j.grid = toRows(c.grid);
-  if (c.type === 'ticker') { if (c.custom) j.image = toRows(c.image); else delete j.image; }
-  return j;
-}
-function clipFromJSON(c) {
-  if (!c || !CLIP_INFO[c.type]) return null;
-  const clip = Object.assign(newClip(c.type), c, {id: c.id || uid()});
-  if (c.bold && !c.font) clip.font = 'bold'; // from before there were several fonts
-  delete clip.bold;
-  if (c.type === 'drawing') {
-    clip.frames = (c.frames || []).map(fromRows).filter(g => validGrid(g));
-    if (!clip.frames.length) clip.frames = [blank()];
-  }
-  if (c.type === 'life') {
-    clip.grid = c.grid ? fromRows(c.grid) : blank();
-    if (!validGrid(clip.grid)) clip.grid = blank();
-  }
-  if (c.type === 'ticker') {
-    clip.image = c.image ? fromRows(c.image) : blank(1, H);
-    if (!validGrid(clip.image, null)) { clip.image = blank(1, H); clip.custom = false; }
-  }
-  return clip;
-}
-function showToJSON(s = show()) {
-  return {speed: s.speed, brightness: s.brightness, blink: s.blink, messages: s.messages,
-    timeline: {clips: s.timeline.clips.map(clipToJSON), loop: s.timeline.loop}};
-}
-function showFromJSON(o = {}) {
-  const s = newShow([], o.timeline?.loop || null, Math.min(8, Math.max(1, Number(o.speed) || 4)));
-  s.brightness = INFO.brightness.includes(o.brightness) ? o.brightness : 100;
-  s.blink = !!o.blink;
-  s.messages = o.messages === 'manual' ? 'manual' : 'auto';
-  // "juggle" was a clip for a short time: it becomes the pile before, the transition, and the pile after
-  s.timeline.clips = (o.timeline?.clips || []).flatMap(c => (c?.type !== 'juggle' ? [c]
-    : [{...c, type: 'hold', frames: 1}, {...c, id: '', type: 'hold', show: 'next', frames: 1, new_message: false, transition: {type: 'juggle', frames: Math.min(60, c.frames), seed: c.seed}}])).map(clipFromJSON).filter(Boolean).slice(0, 40);
-  if (o.marquee) s.timeline.clips.forEach(c => { c.border = 'ants'; }); // from before every clip had its own border
-  if (!s.timeline.clips.length) s.timeline.clips.push(newClip('text'));
-  return s;
-}
-/** Projects from before the single show (separate messages) become one show in manual mode. */
-function showFromSlots(slots) {
-  slots = slots.filter(o => o && o.enabled !== false).slice(0, INFO.maxMessages);
-  const out = [];
-  let speed = 4;
-  slots.forEach((o, i) => {
-    let part = [];
-    if (o.kind === 'image' || o.kind === 'ticker') {
-      part = [{type: 'ticker', text: o.text || '', bold: !!o.bold, raise: o.raise || 0, speed: o.speed || 4,
-        direction: o.mode === 1 ? 'right' : 'left', custom: o.kind === 'image' || !!o.custom, image: o.image}];
-    } else if (o.timeline) {
-      part = o.timeline.clips || [];
-      speed = o.speed || speed;
-    } else if (o.frames) {
-      part = [{type: 'drawing', frames: o.frames}];
-      speed = o.speed || speed;
-    }
-    if (part.length && i > 0) part[0] = {...part[0], new_message: true};
-    out.push(...part);
-  });
-  const loop = slots.length === 1 ? slots[0].timeline?.loop || null : null;
-  return showFromJSON({speed, messages: slots.length > 1 ? 'manual' : 'auto', timeline: {clips: out, loop}});
-}
-function serialize(p = state.project) {
-  return JSON.stringify({version: 4, ledColor: p.ledColor, show: showToJSON(p.show)});
-}
-function deserialize(text) {
-  const raw = JSON.parse(text);
-  let s;
-  if (raw?.show) s = showFromJSON(raw.show);
-  else if (Array.isArray(raw?.slots)) s = showFromSlots(raw.slots);
-  else if (raw?.timeline) s = showFromJSON(raw);              // show exported for the command line
-  else if (Array.isArray(raw?.clips)) s = showFromJSON({timeline: raw});
-  else throw new Error('not a Badge Studio project');
-  return {version: 4, ledColor: raw.ledColor || '#ff3b30', show: s};
-}
+/* ---------- saving (model.js) */
+const showToJSON = (s = show()) => showJSON(s);
+const serialize = (p = state.project) => serializeProject(p);
 let saveTimer = null;
 function scheduleSave() {
   clearTimeout(saveTimer);
@@ -355,22 +71,15 @@ function restore(snap) {
   refreshTickers();
   fixSelection();
 }
-function pushUndo() {
-  const h = state.history, snap = snapshot();
-  if (h.undo[h.undo.length - 1] === snap) return;
-  h.undo.push(snap);
-  if (h.undo.length > MAX_UNDO) h.undo.shift();
-  h.redo = [];
-}
+function pushUndo() { state.history.push(snapshot()); }
 function undo() {
-  const h = state.history, now = JSON.stringify(showToJSON());
-  while (h.undo.length && JSON.stringify(JSON.parse(h.undo.at(-1)).show) === now) h.undo.pop(); // a field was only selected
-  if (!h.undo.length) return;
-  h.redo.push(snapshot());
-  restore(h.undo.pop());
+  const now = JSON.stringify(showToJSON());
+  const snap = state.history.back(snapshot(), s => JSON.stringify(JSON.parse(s).show) === now); // a field was only selected
+  if (snap === null) return;
+  restore(snap);
   changed();
 }
-function redo() { const h = state.history; if (!h.redo.length) return; h.undo.push(snapshot()); restore(h.redo.pop()); changed(); }
+function redo() { const snap = state.history.forward(snapshot()); if (snap === null) return; restore(snap); changed(); }
 function edit(fn) { pushUndo(); fn(); changed(); }
 
 /* ================================================================ compile (server) */
@@ -475,7 +184,6 @@ function drawThumb(canvas, g, scale = 2) {
 const pv = {t0: performance.now(), lastKey: '', idx: 0, at: null}; // at: the place of the playhead
 let playlist = {items: [], total: 0}; // badge messages in playback order, with durations
 
-function tickerDuration(c) { return (gw(c.image) + W) / SCROLL_PPS[c.speed - 1]; }
 function rebuildPlaylist() {
   const items = [];
   let t = 0;
@@ -487,7 +195,7 @@ function rebuildPlaylist() {
     } else {
       const c = clips()[p.index];
       if (!isTicker(c)) continue;
-      const dur = tickerDuration(c);
+      const dur = tickerSeconds(c);
       items.push({kind: 'ticker', index: p.index, clip: c, dur, t0: t});
       t += dur;
     }
@@ -530,7 +238,7 @@ function toggleRehearse() {
 }
 /** The badge's own scroll effect, approximated. */
 function tickerFrame(c, t) {
-  const img = c.image, iw = gw(img), step = Math.floor(t * SCROLL_PPS[c.speed - 1]);
+  const img = c.image, iw = gw(img), step = Math.floor(t * INFO.scrollPps[c.speed - 1]);
   return viewport(img, c.direction === 'right' ? iw - step : step - W);
 }
 function applyMarquee(g, t) {
@@ -707,7 +415,7 @@ function renderTimeline() {
 
   $('#clipStrip').innerHTML = list.map((clip, i) => {
     const box = at.clips[i], selected = state.sel.kind === 'clip' && state.sel.index === i, n = segFrames('clip', i);
-    const meta = isTicker(clip) ? `scrolls ≈ ${tickerDuration(clip).toFixed(0)} s` : n ? `${n} frame${n === 1 ? '' : 's'} · ${(n / fps()).toFixed(1)} s` : '…';
+    const meta = isTicker(clip) ? `scrolls ≈ ${tickerSeconds(clip).toFixed(0)} s` : n ? `${n} frame${n === 1 ? '' : 's'} · ${(n / fps()).toFixed(1)} s` : '…';
     const del = list.length > 1 ? `<button class="clip-del" data-del-clip="${i}" title="Delete this clip (Ctrl+Z undoes)" aria-label="Delete this clip">✕</button>` : '';
     return `${i ? transitionBlock(clip.transition, i, at.transitions[i], at) : ''}
       <div class="clip block ${selected ? 'selected' : ''} ${sizeClass(box)} ${i && !at.transitions[i] && !fixedCut(i) ? 'after-joint' : ''}" data-clip="${i}" data-type="${clip.type}" draggable="true" ${place(box)} title="${esc(clipLabel(clip))}, ${meta}. Drag to rearrange.">
@@ -720,7 +428,7 @@ function renderTimeline() {
   $('#budgetText').textContent = !plan ? 'Computing frames…' : plan.error ? `⚠ ${plan.error}`
     : `${n} / ${max} frames · ${parts.length} / ${INFO.maxMessages} messages`;
   $('#budget').classList.toggle('over', probs.length > 0);
-  $('#budget').title = probs.length ? probs.join('\n') : 'Frames of the whole show. The badge memory holds about 123 frames in up to 8 messages.';
+  $('#budget').title = probs.length ? probs.join('\n') : `Frames of the whole show. The badge memory holds about ${INFO.maxShowFrames} frames in up to ${INFO.maxMessages} messages.`;
 
   // badge messages, each exactly above its frames
   $('#messageBar').innerHTML = parts.map((p, k) => {
@@ -916,7 +624,7 @@ function moveClip(from, to) {
   state.sel = {kind: 'clip', index: to};
 }
 function addClip(type) {
-  if (clips().length >= 40) return showStatus('A show can have at most 40 clips.', 'error', 4000);
+  if (clips().length >= INFO.maxClips) return showStatus(`A show can have at most ${INFO.maxClips} clips.`, 'error', 4000);
   const at = state.sel.kind === 'loop' ? clips().length : state.sel.index + 1;
   const c = newClip(type);
   edit(() => {
@@ -937,9 +645,16 @@ function isUntouched() {
   const s = show(), c = s.timeline.clips;
   return c.length === 1 && c[0].type === 'text' && c[0].text === 'Hello' && c[0].motion === 'still' && !s.timeline.loop;
 }
-function addTemplate(type) {
-  const t = template(type);
-  if (clips().length + t.clips.length > 40) return showStatus('A show can have at most 40 clips.', 'error', 4000);
+/** Ready-made sequences from the server (catalogue.py); added at the end of the show. */
+async function addTemplate(type) {
+  let t;
+  try {
+    const res = await fetch(`/api/template/${encodeURIComponent(type)}`);
+    if (!res.ok) throw new Error((await res.json()).detail);
+    t = await res.json();
+  } catch (err) { return showStatus(`Could not load the template: ${err.message}`, 'error', 4000); }
+  t.clips = t.clips.map(clipFromJSON);
+  if (clips().length + t.clips.length > INFO.maxClips) return showStatus(`A show can have at most ${INFO.maxClips} clips.`, 'error', 4000);
   edit(() => {
     const s = show();
     if (isUntouched()) {
@@ -951,6 +666,16 @@ function addTemplate(type) {
       state.sel = {kind: 'clip', index: s.timeline.clips.length - t.clips.length};
     }
   });
+}
+/** A random start picture from the server: always the same for a typed seed, else a lively one. */
+async function randomizeLife(c) {
+  try {
+    const res = await fetch('/api/random-picture', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({density: c.density, seed: String(c.seed)})});
+    if (!res.ok) throw new Error((await res.json()).detail);
+    const {rows} = await res.json();
+    const clip = clips().find(x => x.id === c.id); // the clip object may have been replaced meanwhile
+    if (clip) edit(() => { clip.grid = fromRows(rows); });
+  } catch (err) { showStatus(`Could not make a random picture: ${err.message}`, 'error', 4000); }
 }
 function deleteClip(i) {
   if (clips().length === 1) return;
@@ -1216,7 +941,7 @@ function setupEditor() {
   $$('[data-op]').forEach(b => b.addEventListener('click', () => OPS[b.dataset.op]()));
   $('#onionToggle').addEventListener('change', e => { state.onion = e.target.checked; renderEditor(); });
   const sel = $('#stampSelect');
-  PATTERNS.forEach((p, i) => sel.add(new Option(p.name, String(i))));
+  STAMPS.forEach((p, i) => sel.add(new Option(p.name, String(i))));
   sel.add(new Option('Text…', 'text'));
   sel.addEventListener('change', () => {
     const v = sel.value;
@@ -1228,7 +953,7 @@ function setupEditor() {
         .then(r => r.json()).then(d => setStamp(fromRows(d.rows), `“${t}”`));
       return;
     }
-    const p = PATTERNS[Number(v)];
+    const p = STAMPS[Number(v)];
     setStamp(patternFromRows(p.rows), p.name);
   });
   const cv = $('#editorCanvas');
@@ -1251,16 +976,20 @@ const options = (names, value) => Object.entries(names).map(([k, v]) => `<option
 /** One line of the inspector: name, control, and what follows it (a unit, a duration or a button). */
 const field = (label, control, after = '') => `<label class="field"><span class="name">${label}</span><span class="control">${control}${after && `<span class="after">${after}</span>`}</span></label>`;
 const selectField = (label, k, names, value, after) => field(label, `<select data-k="${k}">${options(names, value)}</select>`, after);
-const numberField = (label, k, lo, hi, value, unit = '', extra = '') => field(label, `<input type="number" data-k="${k}" min="${lo}" max="${hi}" value="${value}" ${extra}>`, unit);
-const framesField = (label, k, lo, hi, value) => numberField(label, k, lo, hi, value, `frames ${duration(value)}`);
+/** A number setting, with the range that the server allows for it. */
+const numberField = (label, k, value, unit = '', extra = '', lo = RANGES[k][0]) => {
+  const hi = RANGES[k][1];
+  return field(label, `<input type="number" data-k="${k}" min="${lo}" max="${hi}" value="${value}" ${extra}>`, unit);
+};
+const framesField = (label, k, value, lo) => numberField(label, k, value, `frames ${duration(value)}`, '', lo);
 const textField = (c, max) => field('Text', `<input type="text" data-k="text" value="${esc(c.text)}" maxlength="${max}">`);
 const checkField = (k, on, label) => `<label class="check"><input type="checkbox" data-k="${k}" ${on ? 'checked' : ''}> ${label}</label>`;
 const group = (title, ...fields) => `<div class="group"><h3>${title}</h3>${fields.join('')}</div>`;
 
 function fontFields(c) {
   const onGround = c.motion === 'jump' || c.motion === 'pixels';
-  return [selectField('Font', 'font', FONTS, c.font), numberField('Letter gap', 'gap', 0, 8, c.gap, 'pixels', 'placeholder="auto"'),
-    onGround ? '' : numberField('Raise by', 'raise', -3, 3, c.raise, 'pixels')].join('');
+  return [selectField('Font', 'font', FONTS, c.font), numberField('Letter gap', 'gap', c.gap, 'pixels', 'placeholder="auto"'),
+    onGround ? '' : numberField('Raise by', 'raise', c.raise, 'pixels')].join('');
 }
 function lookFields(c) {
   const n = clips().length;
@@ -1282,32 +1011,32 @@ function inspectorForClip(c, i) {
   let body = '';
   if (c.type === 'text') {
     const scrolls = c.motion.startsWith('scroll');
-    body = group('Text', textField(c, 200), fontFields(c), selectField('Outline', 'outline', OUTLINES, c.outline))
+    body = group('Text', textField(c, INFO.maxText), fontFields(c), selectField('Outline', 'outline', OUTLINES, c.outline))
       + group('Motion', selectField('Motion', 'motion', MOTIONS, c.motion),
         scrolls || c.motion === 'run' ? selectField('Enter from', 'from', {right: 'Right', left: 'Left'}, c.from) : '',
-        scrolls ? numberField('Scroll by', 'step', 1, 8, c.step, 'pixels per frame') : '',
-        MOVES.includes(c.motion) ? framesField('Move for', 'move', 4, 120, c.move) : '',
-        c.motion !== 'scroll_through' ? framesField({still: 'Show for', run: 'Stay for', jump: 'First stand for', pixels: 'First stand for'}[c.motion] || 'Then hold for', 'hold', c.motion === 'still' ? 1 : 0, 200, c.hold) : '',
+        scrolls ? numberField('Scroll by', 'step', c.step, 'pixels per frame') : '',
+        MOVES.includes(c.motion) ? framesField('Move for', 'move', c.move) : '',
+        c.motion !== 'scroll_through' ? framesField({still: 'Show for', run: 'Stay for', jump: 'First stand for', pixels: 'First stand for'}[c.motion] || 'Then hold for', 'hold', c.hold, c.motion === 'still' ? 1 : undefined) : '',
         scrolls ? '<p class="hint">Long texts need many frames here. A <em>Scrolling text</em> clip has no frame limit.</p>' : '');
   } else if (c.type === 'ticker') {
-    body = group('Text', textField(c, 500), fontFields(c), c.custom ? '<button class="ghost" data-act="resetTicker">Reset picture to text</button>' : '')
+    body = group('Text', textField(c, INFO.maxTickerText), fontFields(c), c.custom ? '<button class="ghost" data-act="resetTicker">Reset picture to text</button>' : '')
       + group('Motion', selectField('Direction', 'direction', {left: '← to the left', right: '→ to the right'}, c.direction),
-        numberField('Speed', 'speed', 1, 8, c.speed, '1 (slow) to 8 (fast)'),
+        numberField('Speed', 'speed', c.speed, `${RANGES.speed[0]} (slow) to ${RANGES.speed[1]} (fast)`),
         '<p class="hint">The badge scrolls this by itself, so it needs no frames. It is always its own badge message and joins its neighbors with a cut.</p>');
   } else if (c.type === 'drawing') {
     body = `<p class="hint">Draw the ${c.frames.length === 1 ? 'frame' : `${c.frames.length} frames`} of this clip in the editor below the timeline.</p>`;
   } else if (c.type === 'life') {
     const scene = SCENE_FRAMES[c.start];
     body = group('Start', selectField('Start from', 'start', LIFE_STARTS, c.start),
-      c.start === 'own' ? numberField('Density', 'density', 0.05, 0.8, c.density, 'share of lit pixels', 'step="0.05"')
+      c.start === 'own' ? numberField('Density', 'density', c.density, 'share of lit pixels', 'step="0.05"')
         + field('Seed', `<input type="text" data-k="seed" value="${esc(c.seed)}" placeholder="random">`) + '<button data-act="randomize">Fill start picture randomly</button>' : '',
       scene ? `<p class="hint">Gliders that never collide. It repeats seamlessly after ${scene} generations.</p>` : '',
-      numberField('Skip the first', 'skip', 0, 2000, c.skip, 'generations'))
-      + group('Course', framesField('Show for', 'generations', 1, 200, c.generations), numberField('Pace', 'every', 1, 8, c.every, 'generations per frame'),
+      numberField('Skip the first', 'skip', c.skip, 'generations'))
+      + group('Course', framesField('Show for', 'generations', c.generations), numberField('Pace', 'every', c.every, 'generations per frame'),
         scene ? '' : selectField('Edges', 'wrap', {1: 'Wrap around (torus)', 0: 'Open (patterns fly away)'}, c.wrap ? '1' : '0'),
         checkField('stop_on_repeat', c.stop_on_repeat, 'Stop when it repeats'), checkField('backwards', c.backwards, 'Then play it backwards'));
   } else {
-    body = group('Pause', framesField('Pause for', 'frames', 1, 200, c.frames), selectField('Show', 'show', PAUSE_SHOWS, c.show),
+    body = group('Pause', framesField('Pause for', 'frames', c.frames), selectField('Show', 'show', PAUSE_SHOWS, c.show),
       `<p class="hint">${c.show === 'next' ? 'The first picture of what follows: the pile, if the next clip rises from one (<em>Resurrection</em>). After the last clip, the show starts again.'
         : 'Freezes the last picture. After a <em>Collapse</em> into this pause, that is the pile.'}</p>`);
   }
@@ -1346,7 +1075,7 @@ function inspectorForTransition(t, isLoop) {
   const settings = t.type === 'cut' ? '' : group(transName(t.type),
     `<p class="hint">${TRANS_INFO[t.type][2]}</p>`,
     pileAppears ? '<p class="info-box">The pile appears at once. To get there smoothly, put a <em>Pause</em> before this that shows how the next clip begins, with <em>Juggle</em> as its transition.</p>' : '',
-    field('Length', `<input type="number" data-tk="frames" min="${flashFrames(t)}" max="60" value="${t.frames}">`, `frames ${duration(t.frames)}${t.type.endsWith('sand') ? ' at most' : ''}`),
+    field('Length', `<input type="number" data-tk="frames" min="${flashFrames(t)}" max="${RANGES.transition_frames[1]}" value="${t.frames}">`, `frames ${duration(t.frames)}${t.type.endsWith('sand') ? ' at most' : ''}`),
     ['wipe', 'push'].includes(t.type) ? field('Direction', `<select data-tk="direction">${options({left: '← Left', right: '→ Right', up: '↑ Up', down: '↓ Down'}, t.direction)}</select>`) : '',
     transitionFields(t),
     seeded ? '<button class="ghost" data-act="reseed">🎲 Shuffle randomness</button>' : '');
@@ -1369,7 +1098,7 @@ function renderInspector() {
   $('#showBlink').checked = s.blink;
   $('#showMessages').value = s.messages;
   $('#messagesHint').textContent = s.messages === 'manual'
-    ? 'Tick “Start a new badge message here” on a clip. Each message holds at most 42 frames. Without M1-8, the badge button switches between messages.'
+    ? `Tick “Start a new badge message here” on a clip. Each message holds at most ${INFO.maxAnimationFrames} frames. Without M1-8, the badge button switches between messages.`
     : 'Long shows are split into badge messages automatically. After the upload, press the badge button until it shows M1-8.';
 
   const body = $('#selBody');
@@ -1458,7 +1187,7 @@ function setupInspector() {
       clips().forEach(c => { c[k] = value; });
     });
     else if (act === 'reseed') edit(() => { currentTransition(true).seed = randSeed(); });
-    else if (act === 'randomize') edit(() => { const c = selClip(); c.grid = String(c.seed).trim() ? randomGrid(c.density, seedFrom(c.seed)) : livelyGrid(c.density); });
+    else if (act === 'randomize') randomizeLife(selClip());
     else if (act === 'resetTicker') { const c = selClip(); edit(() => { c.custom = false; }); scheduleTextImage(c); }
   });
 
@@ -1743,7 +1472,7 @@ async function upload() {
     const m = JSON.parse(ev.data);
     if (m.type === 'waiting') {
       let left = m.seconds;
-      const intro = m.reason ? `${m.reason} Wait until the badge shows its normal display, then press the button. (Attempt ${m.round} of 3)` : 'Press the button on your badge until the Bluetooth symbol appears.';
+      const intro = m.reason ? `${m.reason} Wait until the badge shows its normal display, then press the button. (Attempt ${m.round} of ${m.rounds})` : 'Press the button on your badge until the Bluetooth symbol appears.';
       uploadStep('wait');
       $('#uploadFill').style.width = '0';
       const tick = () => { $('#waitText').textContent = `${intro} Waiting for the badge… ${left--} s`; };
@@ -1760,7 +1489,7 @@ async function upload() {
     } else if (m.type === 'progress') {
       uploadStep('send');
       $('#uploadFill').style.width = `${(m.sent / m.total) * 100}%`;
-      $('#sendText').textContent = `${Math.round((m.sent / m.total) * 100)} % · about ${Math.ceil((m.total - m.sent) * (up.usb ? 0.1 / 64 : 0.13 / 16))} s left`;
+      $('#sendText').textContent = `${Math.round((m.sent / m.total) * 100)} % · about ${m.secondsLeft} s left`;
     } else if (m.type === 'done') {
       uploadFinished('done'); uploadNote();
     } else if (m.type === 'cancelled') {
@@ -1814,7 +1543,9 @@ function afterProjectLoad() {
 }
 
 async function boot() {
-  INFO = await (await fetch('/api/info')).json();
+  applyInfo(await (await fetch('/api/info')).json());
+  $$('[data-info]').forEach(el => { el.textContent = INFO[el.dataset.info]; });
+  [$('#showSpeed').min, $('#showSpeed').max] = RANGES.speed;
   let saved = null;
   try {
     saved = localStorage.getItem(STORAGE_KEY);

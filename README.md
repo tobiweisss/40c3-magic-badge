@@ -94,11 +94,16 @@ src/badge_magic/
   font.py       bitmap fonts
   effects.py    moving letters, falling and rising pictures, outline, border, inversion
   patterns.py   Game of Life, glider scenes
-  timeline.py   clips + transitions -> frames (shared by web app and CLI)
+  timeline.py   clips + transitions -> frames
+  show.py       a show -> frames, badge messages and the exact payload
+  uploader.py   getting a payload onto the badge: USB or Bluetooth, waiting, retries
+  catalogue.py  options, labels, limits and templates that the web app offers
   cli.py        `badge` command
   server.py     `badge-web` backend (FastAPI)
-  web/          Badge Studio frontend (plain HTML/CSS/JS, no build step)
-tests/          run them with `uv run pytest`
+  web/          Badge Studio frontend (plain HTML/CSS/JS modules, no build step)
+    model.js    the show model without the page: clips, saving, undo, timing
+    app.js      the page
+tests/          run them with `uv run pytest` (also runs tests/js with node, if installed)
 udev/           USB access on Linux
 ```
 

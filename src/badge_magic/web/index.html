@@ -28,7 +28,7 @@
     <div class="memory" title="Badge memory used by the whole show">
       <span class="muted">Memory</span>
       <div class="meter"><div id="memFill"></div></div>
-      <span id="memText">0 / 8192 B</span>
+      <span id="memText"></span>
     </div>
     <button id="uploadBtn" class="primary">⇪ Upload to badge</button>
   </header>
@@ -51,7 +51,7 @@
           <button id="playBtn" title="Play / pause (Space)">❚❚ Pause</button>
           <button id="rehearseBtn" class="ghost" title="Play only the selected clip or transition, over and over (O)" aria-pressed="false">↻ Loop selection</button>
           <span id="previewInfo" class="muted"></span>
-          <div class="budget" id="budget" title="Frames of the whole show; the badge memory holds about 123">
+          <div class="budget" id="budget">
             <div class="meter"><div id="budgetFill"></div></div>
             <span id="budgetText"></span>
           </div>
@@ -161,7 +161,7 @@
       <div class="panel settings-panel">
         <h2>Whole show</h2>
         <div class="settings">
-          <label class="field"><span class="name">Speed</span><span class="control stacked"><input type="range" id="showSpeed" min="1" max="8" step="1"><span id="speedLabel" class="after"></span></span></label>
+          <label class="field"><span class="name">Speed</span><span class="control stacked"><input type="range" id="showSpeed" step="1"><span id="speedLabel" class="after"></span></span></label>
           <div class="field"><label class="name" for="showBrightness">Brightness</label><span class="control"><select id="showBrightness"></select><label class="check"><input type="checkbox" id="showBlink"> Blink</label></span></div>
           <label class="field"><span class="name">Badge messages</span><span class="control"><select id="showMessages">
               <option value="auto">Automatic breaks</option>
@@ -173,7 +173,7 @@
         <details class="fold" id="explainer">
           <summary>How does this work?</summary>
           <p>Your <strong>show</strong> is a row of <em>clips</em> (text, drawing, Game of Life, pause, scrolling text) joined by <em>transitions</em> (wipe, dissolve, sand…).</p>
-          <p>The badge stores up to 8 <strong>messages</strong> with at most 42 frames each. On upload the show is split into messages. Press the badge button until it briefly shows <strong>M1-8</strong>: then it plays all messages in a row without a pause, so the split is invisible.</p>
+          <p>The badge stores up to <span data-info="maxMessages"></span> <strong>messages</strong> with at most <span data-info="maxAnimationFrames"></span> frames each. On upload the show is split into messages. Press the badge button until it briefly shows <strong>M1-8</strong>: then it plays all messages in a row without a pause, so the split is invisible.</p>
           <p>If you set the breaks yourself (<em>Badge messages</em>), you decide where a new message starts. Without M1-8, the badge button then switches between them.</p>
         </details>
         <details class="fold">
@@ -251,6 +251,6 @@
     </div>
   </div>
 
-  <script src="/static/app.js"></script>
+  <script type="module" src="/static/app.js"></script>
 </body>
 </html>

@@ -2,7 +2,7 @@ from unittest import mock
 
 import pytest
 from badge_magic import usb
-from badge_magic.timeline import show_payload
+from badge_magic.show import compile_show
 from badge_magic.protocol import FRAME_W, MAX_BYTES, MODES, H, Message, W, build_payload, frames_to_strip, grid_to_bitmap
 
 
@@ -23,7 +23,7 @@ def test_all_44_columns_are_visible():
 
 @pytest.mark.parametrize("percent, code", [(25, 0x30), (50, 0x20), (75, 0x10), (100, 0x00)])
 def test_brightness(percent, code):
-    assert show_payload({"brightness": percent, "timeline": {"clips": [{"type": "hold"}]}})[5] == code
+    assert compile_show({"brightness": percent, "timeline": {"clips": [{"type": "hold"}]}}).payload[5] == code
 
 
 def test_usb_upload():

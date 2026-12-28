@@ -1,3 +1,5 @@
+import random
+
 import pytest
 from badge_magic import patterns
 from badge_magic.protocol import H, W
@@ -50,3 +52,11 @@ def test_open_edges_and_repetition():
     assert not any(map(any, life(grid=glider, wrap=False, generations=60, stop_on_repeat=False)[-1]))
     assert any(map(any, life(grid=glider, generations=60)[-1]))
     assert len(life(grid=rows("###"))) == 2 and len(life(grid=rows("###"), stop_on_repeat=False)) == 30
+
+
+def test_the_fast_step_is_the_same_on_a_torus():
+    for seed in range(100):
+        rng = random.Random(seed)
+        density = rng.random()
+        grid = [[int(rng.random() < density) for _ in range(W)] for _ in range(H)]
+        assert patterns.bits_step(patterns.to_bits(grid), W) == patterns.to_bits(patterns.life_step(grid))

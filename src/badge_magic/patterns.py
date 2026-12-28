@@ -43,6 +43,38 @@ def life_step(grid: Grid, wrap: bool = True) -> Grid:
     return new
 
 
+def to_bits(grid: Grid) -> tuple[int, ...]:
+    """Rows as numbers; bit x is cell x."""
+    return tuple(sum(v << x for x, v in enumerate(row)) for row in grid)
+
+
+def bits_step(rows: tuple[int, ...], w: int) -> tuple[int, ...]:
+    """One generation on a torus, like life_step(wrap=True), for rows as numbers: much faster."""
+    full = (1 << w) - 1
+
+    def left(r: int) -> int:  # neighbour on the left of each cell
+        return ((r << 1) | (r >> (w - 1))) & full
+
+    def right(r: int) -> int:
+        return ((r >> 1) | (r << (w - 1))) & full
+
+    h, out = len(rows), []
+    for y, row in enumerate(rows):
+        up, down = rows[y - 1], rows[(y + 1) % h]
+        # add up the 8 neighbours bit by bit: ones, twos and fours of the count
+        ones = twos = fours = 0
+        for n in (left(up), up, right(up), left(row), right(row), left(down), down, right(down)):
+            carry = ones & n
+            ones ^= n
+            carry2 = twos & carry
+            twos ^= carry
+            fours |= carry2
+        three = ones & twos & ~fours
+        two = ~ones & twos & ~fours
+        out.append((three | (two & row)) & full)
+    return tuple(out)
+
+
 def random_grid(density: float, seed: int | None = None) -> Grid:
     """The start picture for a seed, or without one the one out of 30 that lives longest."""
 
@@ -52,10 +84,10 @@ def random_grid(density: float, seed: int | None = None) -> Grid:
 
     def generations(grid: Grid) -> int:
         """How long it takes until something repeats."""
-        seen: list[Grid] = []
-        while grid not in seen and len(seen) < 60:
-            seen.append(grid)
-            grid = life_step(grid)
+        rows, seen = to_bits(grid), set()
+        while rows not in seen and len(seen) < 60:
+            seen.add(rows)
+            rows = bits_step(rows, W)
         return len(seen)
 
     return grid(seed) if seed is not None else max((grid(None) for _ in range(30)), key=generations)

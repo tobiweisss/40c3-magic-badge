@@ -24,14 +24,7 @@ after the pause then leads from the normal picture or pile to the inverted clip.
 A "ticker" clip is a scrolling text that the badge scrolls by itself (no frame limit).
 It becomes its own badge message, so transitions into and out of it are always cuts.
 
-A show is a timeline plus playback settings; `show_messages` splits it into badge
-messages (at most 42 frames each). In M1-8 mode the badge plays every message once and
-moves on without a pause, so the split is invisible.
-
-    {"speed": 4, "brightness": 100, "blink": false, "messages": "auto", "timeline": {...}}
-
-With "messages": "manual", a clip with "new_message": true starts a new badge message and
-nothing else is split; each message may then hold at most 42 frames.
+A show is a timeline plus playback settings; show.py compiles it into badge messages.
 """
 
 import json
@@ -44,17 +37,19 @@ from . import effects
 from .effects import BORDERS, FALLS, INVERSIONS, OUTLINES, Pixels, join, shifted, to_grid
 from .font import FONTS, render_letters
 from .patterns import SCENES, life_step, scene
-from .protocol import (
-    FRAME_W, H, MAX_ANIMATION_FRAMES, MAX_BYTES, MAX_MESSAGES, MODES, W, Grid,
-    Message, build_payload, frames_to_strip, grid_to_bitmap,
-)  # fmt: skip
+from .protocol import H, W, Grid
 
 MAX_CLIPS = 40
 MAX_TOTAL_FRAMES = 400  # generous editing limit; the badge itself plays fewer
 MAX_TEXT = 200
 MAX_TICKER_TEXT = 500
 MAX_TICKER_W = 2000
-FRAME_BYTES = FRAME_W // 8 * H
+# Number settings: name -> (lowest, highest). The web app offers the same ranges.
+RANGES = {
+    "gap": (0, 8), "raise": (-3, 3), "step": (1, 8), "hold": (0, 200), "move": (4, 120), "frames": (1, 200),
+    "generations": (1, MAX_TOTAL_FRAMES), "every": (1, 8), "skip": (0, 2000), "speed": (1, 8),
+    "transition_frames": (1, 60),
+}  # fmt: skip
 
 CLIP_TYPES = ("text", "drawing", "life", "hold", "ticker")
 TICKER_DIRECTIONS = ("left", "right")
@@ -126,17 +121,17 @@ def _grid(rows) -> Grid:
 # ---------------------------------------------------------------- text
 def _letters(c: dict, text: str, room: int | None = None) -> tuple[list[Pixels], int]:
     """Lit pixels of each letter and the width of the text. An automatic gap makes outlined letters fit into `room`."""
-    font = c.get("font") or ("bold" if c.get("bold") else "normal")  # "bold": from older projects
+    font = c.get("font") or "normal"
     if font not in FONTS:
         raise ValueError(f"unknown font {font!r}")
     if c.get("gap") not in (None, ""):
-        letters, width = render_letters(text, font, _int(c, "gap", 1, 0, 8))
+        letters, width = render_letters(text, font, _int(c, "gap", 1, *RANGES["gap"]))
     else:
         for gap in (3, 2, 1) if _choice(c, "outline", OUTLINES) else (1,):
             letters, width = render_letters(text, font, gap)
             if room is None or width <= room:
                 break
-    up = _int(c, "raise", 0, -3, 3)
+    up = _int(c, "raise", 0, *RANGES["raise"])
     return [shifted(letter, 0, -up) for letter in letters], width
 
 
@@ -148,7 +143,7 @@ def _text_clip(c: dict, border: bool) -> list[Grid]:
     left = (W - width) // 2
     letters = [shifted(letter, left) for letter in letters]
     text = join(letters)
-    step, hold, move = _int(c, "step", 3, 1, 8), _int(c, "hold", 6, 0, 200), _int(c, "move", 24, 4, 120)
+    step, hold, move = _int(c, "step", 3, *RANGES["step"]), _int(c, "hold", 6, *RANGES["hold"]), _int(c, "move", 24, *RANGES["move"])
     from_right = _choice(c, "from", TICKER_DIRECTIONS) != "left"
     start = W - left + around if from_right else -(left + width + around)  # just outside the display
     towards = -step if from_right else step
@@ -190,19 +185,15 @@ def ticker_image(c: dict) -> Grid:
     return [[int((x, y) in lit) for x in range(max(1, width))] for y in range(H)]
 
 
-def ticker_bytes(img: Grid) -> int:
-    return -(-len(img[0]) // 8) * H
-
-
 # ---------------------------------------------------------------- life
 def _life_clip(c: dict, previous: Grid | None) -> list[Grid]:
     start = c.get("start", "own")
     if start not in ("own", "previous", *SCENES):
         raise ValueError(f"unknown start {start!r}")
     from_previous = start == "previous" and previous is not None
-    count = _int(c, "generations", 20, 1, MAX_TOTAL_FRAMES)  # shown ones, so this is the number of frames
-    every = _int(c, "every", 1, 1, 8)
-    skip = _int(c, "skip", 0, 0, 2000)
+    count = _int(c, "generations", 20, *RANGES["generations"])  # shown ones, so this is the number of frames
+    every = _int(c, "every", 1, *RANGES["every"])
+    skip = _int(c, "skip", 0, *RANGES["skip"])
     stop = bool(c.get("stop_on_repeat", True))
     wrap = bool(c.get("wrap", True))
     p = 0
@@ -260,7 +251,7 @@ def transition(t: dict, a: Grid, b: Grid, inset: int = 0) -> list[Grid]:
         raise ValueError(f"unknown transition {kind!r}")
     if kind == "cut":
         return []
-    n = _int(t, "frames", DEFAULT_TRANSITION_FRAMES[kind], 1, 60)
+    n = _int(t, "frames", DEFAULT_TRANSITION_FRAMES[kind], *RANGES["transition_frames"])
     direction = t.get("direction", "left")
     if direction not in DIRECTIONS:
         raise ValueError(f"unknown direction {direction!r}")
@@ -416,10 +407,9 @@ Look = tuple[str | None, str | None]  # border and inversion
 Phase = tuple[int, int]  # a frame's number in a run of frames with the same style, and the length of this run
 
 
-def clip_look(show: dict, c: dict) -> Look:
-    """The look that is set for a clip. Older projects have one "marquee" border for the whole show."""
-    border = _choice(c, "border", BORDERS) or ("ants" if show.get("marquee") else None)
-    return border, _choice(c, "invert", INVERSIONS)
+def clip_look(c: dict) -> Look:
+    """The look that is set for a clip."""
+    return _choice(c, "border", BORDERS), _choice(c, "invert", INVERSIONS)
 
 
 def _shared_look(a: Look, b: Look) -> Look:
@@ -468,7 +458,7 @@ class _Compiler:
         for i, c in enumerate(clips, 1):
             if not isinstance(c, dict) or c.get("type") not in CLIP_TYPES:
                 raise ValueError(f"clip {i}: unknown type")
-        self.looks = [clip_look(show, c) for c in clips]
+        self.looks = [clip_look(c) for c in clips]
         for i in [*reversed(range(len(clips)))] * 2:  # twice, because the first clip follows the last one
             if self.shows_next(i) and self.following(i):
                 border, invert = self.looks[(i + 1) % len(clips)]
@@ -477,6 +467,13 @@ class _Compiler:
                     border, invert = None if self.following(i)[1] in RISES else border, None
                 self.looks[i] = border, invert
         self.bodies: dict = {}
+        self.tickers: dict[int, Grid] = {}
+
+    def ticker(self, i: int) -> Grid:
+        """The picture of ticker clip i, rendered once per compile."""
+        if i not in self.tickers:
+            self.tickers[i] = ticker_image(self.clips[i])
+        return self.tickers[i]
 
     def shows_next(self, i: int) -> bool:
         c = self.clips[i]
@@ -563,7 +560,7 @@ class _Compiler:
         previous: Grid | None = None  # last frame shown; None at the start and after a ticker
         for i, c in enumerate(self.clips):
             if c["type"] == "ticker":
-                ticker_image(c)  # validate
+                self.ticker(i)  # validate
                 segments.append({"kind": "clip", "index": i, "start": len(frames), "length": 0, "ticker": True})
                 previous = None
                 continue
@@ -574,7 +571,7 @@ class _Compiler:
                 between = change("transition", i, trans, i - 1, picture, i) if trans else []
                 if between and not self.shows_next(i) and trans.get("type") in LEAVES_PICTURE:
                     picture = between[-1]
-                body = [picture] * _int(c, "frames", 4, 1, 200)
+                body = [picture] * _int(c, "frames", 4, *RANGES["frames"])
             else:
                 body = self.body(i, previous)
                 if trans:
@@ -591,6 +588,14 @@ class _Compiler:
 
 def compile_timeline(show: dict) -> tuple[list[Grid], list[dict]]:
     """Return (frames, segments). Segments map frame ranges back to clips/transitions."""
+    frames, segments, _ = compile_with_tickers(show)
+    return frames, segments
+
+
+def compile_with_tickers(show: dict) -> tuple[list[Grid], list[dict], dict[int, Grid]]:
+    """Like compile_timeline, plus the picture of each ticker clip by clip index."""
+    if not isinstance(show, dict) or not isinstance(show.get("timeline"), dict):
+        raise ValueError("a show needs a timeline")
     compiler, known = _Compiler(show), []
     # How far an animated border has moved when a transition begins depends on the length of the show,
     # and some transitions end early, depending on the picture. So repeat until the lengths are known.
@@ -599,108 +604,5 @@ def compile_timeline(show: dict) -> tuple[list[Grid], list[dict]]:
         if looks == known:
             break
         known = looks
-    return [_dressed(frame, look, phases=p) for frame, look, p in zip(frames, looks, _phases(looks))], segments
-
-
-# ---------------------------------------------------------------- show -> badge messages
-def _chunks(start: int, n: int) -> list[tuple[int, int]]:
-    """Split n frames into as few, evenly sized pieces of at most 42 frames as possible."""
-    k = -(-n // MAX_ANIMATION_FRAMES)
-    sizes = [n // k + (j < n % k) for j in range(k)]
-    out, pos = [], start
-    for size in sizes:
-        out.append((pos, size))
-        pos += size
-    return out
-
-
-def plan_show(show: dict) -> dict:
-    """Compile a show and lay it out as badge messages.
-
-    Returns frames, segments, parts (one per badge message, in playback order) and the
-    memory use. Limits are reported in "problems" instead of raised, so an editor can
-    still preview a show that is too long.
-    """
-    if not isinstance(show, dict) or not isinstance(show.get("timeline"), dict):
-        raise ValueError("a show needs a timeline")
-    timeline = show["timeline"]
-    frames, segments = compile_timeline(show)
-    clips = timeline["clips"]
-    manual = show.get("messages", "auto") == "manual"
-    breaks = set()
-    if manual:
-        for i, c in enumerate(clips[1:], 1):
-            if c.get("new_message"):
-                breaks.add(min(sg["start"] for sg in segments if sg["index"] == i and sg["kind"] != "loop"))
-    parts: list[dict] = []
-    run_start = 0
-
-    def flush(end: int):
-        if end <= run_start:
-            return
-        if not manual:
-            parts.extend({"kind": "animation", "start": s, "length": n} for s, n in _chunks(run_start, end - run_start))
-            return
-        cuts = [run_start] + sorted(b for b in breaks if run_start < b < end) + [end]
-        parts.extend({"kind": "animation", "start": a, "length": b - a} for a, b in zip(cuts, cuts[1:]))
-
-    for seg in segments:
-        if seg.get("ticker"):
-            flush(seg["start"])
-            run_start = seg["start"]
-            img = ticker_image(clips[seg["index"]])
-            parts.append({"kind": "ticker", "index": seg["index"], "width": len(img[0]), "bytes": ticker_bytes(img)})
-    flush(len(frames))
-
-    data = 64 + len(frames) * FRAME_BYTES + sum(p["bytes"] for p in parts if p["kind"] == "ticker")
-    used = data + (-data % 64)
-    ticker_total = sum(p["bytes"] for p in parts if p["kind"] == "ticker")
-    problems = []
-    for n, p in enumerate(parts, 1):
-        if p["kind"] == "animation" and p["length"] > MAX_ANIMATION_FRAMES:
-            problems.append(f"Badge message {n} has {p['length']} frames, the badge plays at most "
-                            f"{MAX_ANIMATION_FRAMES} per message. Start a new message earlier or switch to automatic.")
-    if len(parts) > MAX_MESSAGES:
-        problems.append(f"The show needs {len(parts)} badge messages, the badge holds {MAX_MESSAGES}. "
-                        "Use fewer scrolling texts or fewer frames.")
-    if used > MAX_BYTES:
-        problems.append(f"The show needs {used} bytes, the badge holds {MAX_BYTES}. Shorten it.")
-    return {
-        "frames": frames,
-        "segments": segments,
-        "parts": parts,
-        "bytes": used,
-        "maxFrames": (MAX_BYTES - 64 - ticker_total) // FRAME_BYTES,
-        "problems": problems,
-    }
-
-
-def show_messages(show: dict, plan: dict | None = None) -> list[Message]:
-    """Badge messages for a show; raises ValueError if it does not fit."""
-    plan = plan or plan_show(show)
-    if plan["problems"]:
-        raise ValueError(" ".join(plan["problems"]))
-    speed = _int(show, "speed", 4, 1, 8)
-    blink = bool(show.get("blink"))
-    clips = show["timeline"]["clips"]
-    messages = []
-    for p in plan["parts"]:
-        if p["kind"] == "animation":
-            frames = plan["frames"][p["start"] : p["start"] + p["length"]]
-            m = Message(grid_to_bitmap(frames_to_strip(frames)), MODES["animation"], speed)
-            m.blink = blink
-        else:
-            c = clips[p["index"]]
-            direction = c.get("direction", "left")
-            if direction not in TICKER_DIRECTIONS:
-                raise ValueError(f"unknown scroll direction {direction!r}")
-            m = Message(grid_to_bitmap(ticker_image(c)), MODES[direction], _int(c, "speed", 4, 1, 8))
-            m.blink = blink
-            m.marquee = clip_look(show, c)[0] is not None  # scrolling texts can only have the badge's own border
-        messages.append(m)
-    return messages
-
-
-def show_payload(show: dict, plan: dict | None = None) -> bytes:
-    """The complete upload for a show; raises ValueError if it does not fit."""
-    return build_payload(show_messages(show, plan), _int(show, "brightness", 100, 0, 100))
+    frames = [_dressed(frame, look, phases=p) for frame, look, p in zip(frames, looks, _phases(looks))]
+    return frames, segments, {i: compiler.ticker(i) for i, c in enumerate(compiler.clips) if c["type"] == "ticker"}

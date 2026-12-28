@@ -1,5 +1,5 @@
 import pytest
-from badge_magic import server
+from badge_magic import server, uploader
 from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
@@ -38,8 +38,8 @@ def test_scan_without_bluetooth(client, monkeypatch):
     async def fail(**_):
         raise FileNotFoundError("no D-Bus")
 
-    monkeypatch.setattr(server.BleakScanner, "discover", fail)
-    monkeypatch.setattr(server.usb, "find", lambda: object())
+    monkeypatch.setattr(uploader.BleakScanner, "discover", fail)
+    monkeypatch.setattr(uploader.usb, "find", lambda: object())
     found = client.get("/api/scan").json()
     assert found["usb"] and found["bluetooth"] == [] and "no D-Bus" in found["bluetoothError"]
 
@@ -68,8 +68,8 @@ def upload(client, connection):
 
 def test_auto_prefers_usb(client, monkeypatch):
     sent = []
-    monkeypatch.setattr(server.usb, "find", lambda: "device")
-    monkeypatch.setattr(server.usb, "upload", lambda payload, device, progress, stop: sent.append((payload, device)))
+    monkeypatch.setattr(uploader.usb, "find", lambda: "device")
+    monkeypatch.setattr(uploader.usb, "upload", lambda payload, device, progress, stop: sent.append((payload, device)))
     messages = upload(client, "auto")
     assert [m["type"] for m in messages] == ["connecting", "done"] and messages[0]["via"] == "usb"
     assert sent[0][1] == "device" and sent[0][0][64:] == server.make_payload(SHOW)[64:]
@@ -79,11 +79,11 @@ def test_auto_falls_back_to_bluetooth(client, monkeypatch):
     async def nothing(**_):
         return None
 
-    monkeypatch.setattr(server.usb, "find", lambda: None)
-    monkeypatch.setattr(server, "find_badge", nothing)
+    monkeypatch.setattr(uploader.usb, "find", lambda: None)
+    monkeypatch.setattr(uploader, "find_badge", nothing)
     assert [m["type"] for m in upload(client, "auto")] == ["waiting", "error"]
     assert "USB" in upload(client, "usb")[0]["message"]
-    monkeypatch.setattr(server.usb, "find", lambda: 1 / 0)  # must not matter for Bluetooth
+    monkeypatch.setattr(uploader.usb, "find", lambda: 1 / 0)  # must not matter for Bluetooth
     assert [m["type"] for m in upload(client, "ble")] == ["waiting", "error"]
 
 
@@ -91,8 +91,8 @@ def test_usb_problems_are_explained(client, monkeypatch):
     def fail(*_):
         raise RuntimeError("no permission")
 
-    monkeypatch.setattr(server.usb, "find", lambda: "device")
-    monkeypatch.setattr(server.usb, "upload", fail)
+    monkeypatch.setattr(uploader.usb, "find", lambda: "device")
+    monkeypatch.setattr(uploader.usb, "upload", fail)
     assert upload(client, "usb")[-1] == {"type": "error", "message": "no permission"}
 
 
@@ -102,13 +102,27 @@ def test_cancel_stops_the_usb_transfer(client, monkeypatch):
     def slow(payload, device, progress, stop):
         progress(64, len(payload))
         stopped.append(stop.wait(5))
-        raise server.usb.Cancelled
+        raise uploader.usb.Cancelled
 
-    monkeypatch.setattr(server.usb, "find", lambda: "device")
-    monkeypatch.setattr(server.usb, "upload", slow)
+    monkeypatch.setattr(uploader.usb, "find", lambda: "device")
+    monkeypatch.setattr(uploader.usb, "upload", slow)
     with client.websocket_connect("/api/ws", headers=LOCAL) as ws:
         ws.send_json({"type": "upload", "show": SHOW})
         assert [ws.receive_json()["type"] for _ in range(2)] == ["connecting", "progress"]
         ws.send_json({"type": "cancel"})
         assert ws.receive_json()["type"] == "cancelled"
-    assert stopped == [True] and not server.upload_lock.locked()
+    assert stopped == [True] and not uploader._lock.locked()
+
+
+def test_info_and_templates(client):
+    info = client.get("/api/info").json()
+    assert info["maxShowFrames"] == 123 and info["stamps"]
+    for name in info["templates"]:
+        assert client.get(f"/api/template/{name}").json()["clips"]
+    assert client.get("/api/template/nope").status_code == 404
+
+
+def test_random_picture(client):
+    rows = client.post("/api/random-picture", json={"density": 0.3, "seed": "7"}).json()["rows"]
+    assert len(rows) == 11 and rows == client.post("/api/random-picture", json={"density": 0.3, "seed": "7"}).json()["rows"]
+    assert client.post("/api/random-picture", json={"density": "much"}).status_code == 400

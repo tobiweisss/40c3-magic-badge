@@ -5,6 +5,7 @@ from badge_magic import effects as fx
 from badge_magic import timeline as tl
 from badge_magic.font import FONTS, render_letters
 from badge_magic.protocol import H, W
+from badge_magic.show import compile_show
 
 BLANK = [[0] * W for _ in range(H)]
 
@@ -14,7 +15,7 @@ def text(content="HELLO", **options):
 
 
 def plan(*clips, loop=None, **settings):
-    return tl.plan_show({"timeline": {"clips": list(clips), "loop": loop}} | settings)
+    return compile_show({"timeline": {"clips": list(clips), "loop": loop}} | settings)
 
 
 def lit(frame):
@@ -22,7 +23,7 @@ def lit(frame):
 
 
 def length(result, kind, index):
-    return next(s["length"] for s in result["segments"] if (s["kind"], s["index"]) == (kind, index))
+    return next(s["length"] for s in result.segments if (s["kind"], s["index"]) == (kind, index))
 
 
 # ---------------------------------------------------------------- fonts
@@ -41,16 +42,12 @@ def test_letters_do_not_touch(font):
         assert max(x for x, _ in a) + 1 < min(x for x, _ in b)
 
 
-def test_old_bold_projects_keep_their_font():
-    assert plan(text(bold=True))["frames"] == plan(text(font="bold"))["frames"] != plan(text())["frames"]
-
-
 # ---------------------------------------------------------------- text
 @pytest.mark.parametrize("side", ["left", "right"])
 @pytest.mark.parametrize("motion", ["scroll_in", "scroll_through", "run"])
 def test_texts_enter_and_leave_on_the_right_side(motion, side):
-    frames = plan(text(motion=motion, hold=2, move=20, outline="solid", **{"from": side}))["frames"]
-    still = plan(text(outline="solid"))["frames"][0]
+    frames = plan(text(motion=motion, hold=2, move=20, outline="solid", **{"from": side})).frames
+    still = plan(text(outline="solid")).frames[0]
     assert frames[0] == BLANK
     first = next(f for f in frames if lit(f))
     columns = [x for row in first for x, v in enumerate(row) if v]
@@ -66,14 +63,14 @@ def test_texts_enter_and_leave_on_the_right_side(motion, side):
 @pytest.mark.parametrize("motion", ["jump", "pixels"])
 @pytest.mark.parametrize("font", FONTS)
 def test_jumping_starts_from_the_ground(motion, font):
-    frames = plan(text(motion=motion, font=font, hold=2, move=16))["frames"]
+    frames = plan(text(motion=motion, font=font, hold=2, move=16)).frames
     assert len(frames) == 18 and frames[0] == frames[1] and any(frames[0][H - 1])
     assert len({str(f) for f in frames[2:]}) > 8
 
 
 def test_automatic_gap_makes_room_for_outlines():
     def width(**options):
-        frame = plan(text("ABC", outline="solid", **options))["frames"][0]
+        frame = plan(text("ABC", outline="solid", **options)).frames[0]
         return max(x for row in frame for x, v in enumerate(row) if v) - min(x for r in frame for x, v in enumerate(r) if v)
 
     assert width() == width(gap="") == width(gap=3) > width(gap=1)
@@ -82,7 +79,7 @@ def test_automatic_gap_makes_room_for_outlines():
 # ---------------------------------------------------------------- collapse and resurrection
 @pytest.mark.parametrize("kind", fx.FALLS)
 def test_collapse_ends_on_the_ground(kind):
-    frames = plan(text(hold=1), {"type": "hold", "frames": 2, "transition": {"type": kind, "frames": 20}})["frames"]
+    frames = plan(text(hold=1), {"type": "hold", "frames": 2, "transition": {"type": kind, "frames": 20}}).frames
     assert frames[-1] == frames[-2] == frames[-3]  # the pause keeps the pile
     assert not any(map(any, frames[-1][:5])) and any(frames[-1][H - 1])
     if kind != "snow":  # sand keeps every grain
@@ -93,16 +90,16 @@ def test_collapse_ends_on_the_ground(kind):
 def test_resurrection_is_a_collapse_backwards(kind):
     rise = {"type": f"rise_{kind}", "frames": 20, "seed": 3}
     empty = {"type": "drawing", "frames": [["0" * W] * H]}
-    up = plan(empty, text(hold=1, transition=rise))["frames"][1:-1]
+    up = plan(empty, text(hold=1, transition=rise)).frames[1:-1]
     down = plan(text(hold=1), {"type": "hold", "transition": {"type": kind, "frames": 20, "seed": 3}})
     n = length(down, "transition", 1)
-    assert up == down["frames"][1 : n + 1][::-1]
+    assert up == down.frames[1 : n + 1][::-1]
 
 
 # ---------------------------------------------------------------- pauses and juggling
 def clip_frames(result, index):
-    start = next(s["start"] for s in result["segments"] if (s["kind"], s["index"]) == ("clip", index))
-    return result["frames"][start : start + length(result, "clip", index)]
+    start = next(s["start"] for s in result.segments if (s["kind"], s["index"]) == ("clip", index))
+    return result.frames[start : start + length(result, "clip", index)]
 
 
 def pause(kind="cut", **options):
@@ -119,15 +116,15 @@ def test_juggling_turns_one_pile_into_the_next(kind, border):
     longer = plan(abc, *piles, pause() | look, rising)
     looped = plan(xyz, abc, *piles, loop=rise)
     for result, second_pause, after in ((direct, 2, ("transition", 3)), (longer, 2, ("transition", 4)), (looped, 3, ("loop", -1))):
-        starts = {(s["kind"], s["index"]): s["start"] for s in result["segments"]}
-        pile = result["frames"][starts[after]]  # where the text begins to rise
-        assert clip_frames(result, second_pause) == [pile] * 2 and result["frames"][starts[after] - 1] == pile
-        hops = result["frames"][starts["transition", second_pause] : starts["clip", second_pause]]
+        starts = {(s["kind"], s["index"]): s["start"] for s in result.segments}
+        pile = result.frames[starts[after]]  # where the text begins to rise
+        assert clip_frames(result, second_pause) == [pile] * 2 and result.frames[starts[after] - 1] == pile
+        hops = result.frames[starts["transition", second_pause] : starts["clip", second_pause]]
         assert len(hops) == 16 and len({str(f) for f in hops}) > 12
 
 
 def test_a_pause_shows_the_previous_or_the_next_picture():
-    abc, xyz = plan(text("ABC"))["frames"][0], plan(text("XYZ"))["frames"][0]
+    abc, xyz = plan(text("ABC")).frames[0], plan(text("XYZ")).frames[0]
     assert clip_frames(plan(text("ABC"), pause(), text("XYZ")), 1) == [abc] * 2
     assert clip_frames(plan(text("ABC"), pause("wipe", show="next"), text("XYZ")), 1) == [xyz] * 2
     assert clip_frames(plan(text("ABC"), pause("wipe", show="next"), pause(), text("XYZ")), 1) == [xyz] * 2
@@ -135,16 +132,16 @@ def test_a_pause_shows_the_previous_or_the_next_picture():
     # What follows depends on the pause itself, or cannot be held: like "previous".
     for follower in ({"type": "life", "start": "previous"}, {"type": "ticker", "text": "HI"}, pause("snow")):
         assert clip_frames(plan(text("ABC"), pause(show="next"), follower), 1) == [abc] * 2
-    assert plan(pause(show="next"))["frames"] == [BLANK] * 2
+    assert plan(pause(show="next")).frames == [BLANK] * 2
     with pytest.raises(ValueError, match="unknown show"):
         plan(text(), pause(show="sparkles"))
 
 
 def test_juggling_between_texts_and_in_place():
     result = plan(text("ABC", hold=1), text("XYZ", hold=1, transition={"type": "juggle", "frames": 20}))
-    assert length(result, "transition", 1) == 20 and len({str(f) for f in result["frames"]}) > 18
+    assert length(result, "transition", 1) == 20 and len({str(f) for f in result.frames}) > 18
     result = plan(text("ABC"), pause("juggle"))
-    assert clip_frames(result, 1) == [plan(text("ABC"))["frames"][0]] * 2
+    assert clip_frames(result, 1) == [plan(text("ABC")).frames[0]] * 2
 
 
 # ---------------------------------------------------------------- looks
@@ -154,8 +151,8 @@ def test_transitions_lead_to_the_finished_picture(kind):
     trans = {"type": kind, "frames": 30}
     plain, fancy = text("ABC", border="solid"), text("XYZ", border="ants", invert="solid", outline="solid")
     result = plan(plain, fancy | {"transition": trans}, loop=trans)
-    frames = result["frames"]
-    for segment in result["segments"]:
+    frames = result.frames
+    for segment in result.segments:
         if segment["kind"] == "clip":
             continue
         end = segment["start"] + segment["length"]
@@ -170,9 +167,9 @@ def test_a_shared_look_stays_during_transitions():
     for look in ({"border": "solid"}, {"invert": "solid"}, {"border": "ants", "invert": "blink"}):
         for kind in ("snow", "rise_snow", "push"):
             change = {"type": kind, "frames": 9}
-            inside = plan(text(border=look.get("border")), text("X", border=look.get("border"), transition=change))["frames"]
+            inside = plan(text(border=look.get("border")), text("X", border=look.get("border"), transition=change)).frames
             if look == {"invert": "solid"}:  # like without inversion, but inverted
-                got = plan(text(**look), text("X", transition=change, **look))["frames"]
+                got = plan(text(**look), text("X", transition=change, **look)).frames
                 assert got == [[[1 - v for v in row] for row in frame] for frame in inside]
             elif look == {"border": "solid"}:
                 assert all(all(frame[y][x] for x, y in fx.RING) for frame in inside)
@@ -184,7 +181,7 @@ def test_a_pause_that_shows_the_next_clip_has_its_look(invert):
              text("XYZ", border="solid", invert=invert, transition={"type": "rise_snow"})]  # fmt: skip
     result = plan(*clips)
     held = clip_frames(result, 2)[-1]
-    assert held == result["frames"][result["segments"][5]["start"]]  # where the text begins to rise
+    assert held == result.frames[result.segments[5]["start"]]  # where the text begins to rise
     assert all(held[y][x] == (invert is None) for x, y in fx.RING)
 
 
@@ -197,12 +194,12 @@ def test_a_pause_before_an_inverted_clip_need_not_be_inverted(kind, border):
 
     result, default = show(inverted=False), show()
     assert default == show(inverted=True) != result
-    frames, start = result["frames"], result["segments"][5]["start"]
+    frames, start = result.frames, result.segments[5]["start"]
     held, text_frame = clip_frames(result, 2)[-1], clip_frames(result, 3)[0]
     if kind.startswith("rise"):
         assert held == frames[start]  # the pile from which the inverted text rises
     else:
-        assert held == plan(text("XYZ", border=border))["frames"][0]
+        assert held == plan(text("XYZ", border=border)).frames[0]
     last = frames[start + length(result, "transition", 3) - 1]
     assert sum(x != y for row, other in zip(last, text_frame) for x, y in zip(row, other)) <= 12  # nothing flips
 
@@ -210,31 +207,29 @@ def test_a_pause_before_an_inverted_clip_need_not_be_inverted(kind, border):
 def test_blinking_goes_on_until_a_transition_begins():
     trans = {"type": "wipe", "frames": 5}
     for hold in range(4, 20):
-        frames = plan(text(invert="blink", hold=hold), text(transition=trans), text(invert="blink", hold=6))["frames"]
+        frames = plan(text(invert="blink", hold=hold), text(transition=trans), text(invert="blink", hold=6)).frames
         dark = lit(frames[hold - 1]) < W * H / 2
         assert (lit(frames[hold]) < W * H / 2) == dark  # no flash when the wipe begins
 
 
 @pytest.mark.parametrize("style", fx.BORDERS)
 def test_borders_run_on_when_the_show_repeats(style):
-    split = plan(text(border=style, hold=10), text(hold=5), text(border=style, hold=22))["frames"]
-    whole = plan(text(border=style, hold=32), text(hold=5))["frames"]
+    split = plan(text(border=style, hold=10), text(hold=5), text(border=style, hold=22)).frames
+    whole = plan(text(border=style, hold=32), text(hold=5)).frames
     assert split[15:] + split[:10] == whole[:32]
 
 
-def test_old_marquee_becomes_a_border():
+def test_scrolling_texts_with_a_border_use_the_badge_marquee():
     ticker = {"type": "ticker", "text": "HI"}
-    assert plan(text(), marquee=True)["frames"] == plan(text(border="ants"))["frames"]
-    assert [m.marquee for m in tl.show_messages({"marquee": True, "timeline": {"clips": [ticker]}})] == [True]
-    assert [m.marquee for m in tl.show_messages({"timeline": {"clips": [ticker | {"border": "chase"}, ticker]}})] == [True, False]
+    assert [m.marquee for m in compile_show({"timeline": {"clips": [ticker | {"border": "chase"}, ticker]}}).messages] == [True, False]
 
 
 def test_collapse_stays_inside_the_border():
     result = plan(text(hold=1, border="solid"), {"type": "hold", "border": "solid", "transition": {"type": "sand", "frames": 30}})
-    pile = result["frames"][-1]
-    assert lit(pile) - len(fx.RING) == lit(plan(text())["frames"][0]) and any(pile[H - 2][1:-1])
-    last = result["segments"][0]["last"]  # what the editor continues from: without the border
-    assert last == ["".join(map(str, row)) for row in plan(text())["frames"][0]]
+    pile = result.frames[-1]
+    assert lit(pile) - len(fx.RING) == lit(plan(text()).frames[0]) and any(pile[H - 2][1:-1])
+    last = result.segments[0]["last"]  # what the editor continues from: without the border
+    assert last == ["".join(map(str, row)) for row in plan(text()).frames[0]]
 
 
 # ---------------------------------------------------------------- everything together
@@ -245,7 +240,7 @@ def test_every_combination_compiles(content):
         border, outline, invert = next(styles)
         clip = text(content, motion=motion, font=font, hold=1, move=4, step=8, border=border, outline=outline, invert=invert)
         change = {"type": kind, "frames": 3}
-        frames = plan(clip, clip | {"transition": change}, loop=change)["frames"]
+        frames = plan(clip, clip | {"transition": change}, loop=change).frames
         assert all(len(f) == H and all(len(row) == W for row in f) for f in frames)
         assert {v for f in frames for row in f for v in row} <= {0, 1}
 
@@ -266,7 +261,7 @@ def change(kind, a, b, frames=20, **options):
 
 
 def picture(content):
-    return plan(text(content))["frames"][0]
+    return plan(text(content)).frames[0]
 
 
 def middle(frame):

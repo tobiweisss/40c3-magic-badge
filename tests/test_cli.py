@@ -1,14 +1,14 @@
 import json
 
 import pytest
-from badge_magic import cli
+from badge_magic import cli, uploader
 
 SHOW = {"speed": 5, "timeline": {"clips": [{"type": "text", "text": "HELLO", "hold": 7}]}}
 
 
 @pytest.fixture
 def no_badge(monkeypatch):
-    monkeypatch.setattr(cli.usb, "find", lambda: None)
+    monkeypatch.setattr(uploader.usb, "find", lambda: None)
 
 
 @pytest.mark.parametrize("data", [{"version": 4, "ledColor": "#ff3b30", "show": SHOW}, SHOW, SHOW["timeline"]])
@@ -38,18 +38,18 @@ def test_commands(args, expected, capsys):
 
 def test_uploads_over_usb_if_possible(monkeypatch, capsys):
     sent = []
-    monkeypatch.setattr(cli.usb, "find", lambda: "device")
-    monkeypatch.setattr(cli.usb, "upload", lambda payload, device, progress: sent.append((payload, device)))
+    monkeypatch.setattr(uploader.usb, "find", lambda: "device")
+    monkeypatch.setattr(uploader.usb, "upload", lambda payload, device, progress, stop: sent.append((payload, device)))
     cli.main(["text", "HI", "-b", "25"])
     assert sent[0][1] == "device" and sent[0][0][5] == 0x30 and "over USB" in capsys.readouterr().out
 
 
 def test_falls_back_to_bluetooth(no_badge, monkeypatch):
-    async def nothing(address):
+    async def nothing(timeout, address):
         assert address == "AA:BB:CC:DD:EE:FF"
 
-    monkeypatch.setattr(cli, "find_badge", nothing)
-    with pytest.raises(SystemExit, match="Upload failed: No badge found"):
+    monkeypatch.setattr(uploader, "find_badge", nothing)
+    with pytest.raises(SystemExit, match="Upload failed: The badge did not show up"):
         cli.main(["text", "HI", "--address", "AA:BB:CC:DD:EE:FF"])
     with pytest.raises(SystemExit, match="on USB"):
         cli.main(["text", "HI", "-c", "usb"])

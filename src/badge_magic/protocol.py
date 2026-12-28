@@ -19,6 +19,9 @@ MAX_MESSAGES = 8
 MAX_ANIMATION_FRAMES = 42
 CHUNK = 16
 CHUNK_DELAY = 0.12
+HEADER_BYTES = 64
+PAD_TO = 64  # proven on hardware; 16-byte padding made uploads unreliable
+FRAME_BYTES = FRAME_W // 8 * 11  # one animation frame in the bitmap
 
 SERVICE_UUID = "0000fee0-0000-1000-8000-00805f9b34fb"
 CHAR_UUID = "0000fee1-0000-1000-8000-00805f9b34fb"
@@ -33,6 +36,9 @@ BRIGHTNESS = {25: 0x30, 50: 0x20, 75: 0x10, 100: 0x00}
 
 # Approximate animation fps per speed 1..8 for 48 px frames (lednamebadge docs).
 ANIMATION_FPS = (1.2, 1.3, 2.0, 2.4, 2.8, 4.5, 7.5, 15.0)
+# Columns per second of the badge's own scroll effects, timed on real badges: speeds 1, 3, 5, 7 (and roughly 8) by
+# https://github.com/nghorbani/led-badge, 4 and 6 by https://github.com/dlehmann/ledbadge; 2 lies in between.
+SCROLL_PPS = (5.2, 7.5, 10.6, 13, 19.3, 30, 45.7, 95)
 
 Grid = list[list[int]]
 log = logging.getLogger("badge")
@@ -63,10 +69,26 @@ def frames_to_strip(frames: list[Grid]) -> Grid:
     return strip
 
 
+def bitmap_bytes(width: int) -> int:
+    """Size of an image of this width in the bitmap (8 px column blocks)."""
+    return -(-width // 8) * H
+
+
+def payload_size(messages: list["Message"]) -> int:
+    """Exact size of build_payload(messages), padding included."""
+    data = HEADER_BYTES + sum(len(m.bitmap) for m in messages)
+    return data + -data % PAD_TO
+
+
+def animation_frames_that_fit(other_bytes: int = 0) -> int:
+    """Animation frames that fit into the memory next to `other_bytes` of other bitmaps."""
+    return (MAX_BYTES - HEADER_BYTES - other_bytes) // FRAME_BYTES
+
+
 def data_length(payload: bytes) -> int:
     """Header + announced bitmap bytes; what follows is padding the badge may not wait for."""
     cols = sum((payload[16 + 2 * i] << 8) | payload[17 + 2 * i] for i in range(MAX_MESSAGES))
-    return 64 + cols * H
+    return HEADER_BYTES + cols * H
 
 
 @dataclass
@@ -77,11 +99,15 @@ class Message:
     blink: bool = False
     marquee: bool = False
 
+    @classmethod
+    def animation(cls, frames: list[Grid], speed: int, blink: bool = False) -> "Message":
+        return cls(grid_to_bitmap(frames_to_strip(frames)), MODES["animation"], speed, blink)
+
 
 def build_payload(messages: list[Message], brightness: int = 100) -> bytes:
     if not 1 <= len(messages) <= MAX_MESSAGES:
         raise ValueError(f"need 1..{MAX_MESSAGES} messages")
-    h = bytearray(64)
+    h = bytearray(HEADER_BYTES)
     h[0:4] = b"wang"
     if brightness not in BRIGHTNESS:
         raise ValueError(f"brightness must be one of {', '.join(map(str, BRIGHTNESS))}")
@@ -97,21 +123,22 @@ def build_payload(messages: list[Message], brightness: int = 100) -> bytes:
     now = datetime.now()
     h[38:44] = bytes([now.year % 100, now.month, now.day, now.hour, now.minute, now.second])
     buf = bytes(h) + b"".join(m.bitmap for m in messages)
-    buf += bytes(-len(buf) % 64)  # proven on hardware; 16-byte padding made uploads unreliable
+    buf += bytes(payload_size(messages) - len(buf))
     if len(buf) > MAX_BYTES:
         raise ValueError(f"payload {len(buf)} B exceeds {MAX_BYTES} B")
     return buf
+
+
+def is_badge(device, advertisement) -> bool:
+    """Whether a Bluetooth device is a badge. Never match "LED_BLE…": those are other people's devices."""
+    return (device.name or "").upper().startswith("LSLED") or SERVICE_UUID in advertisement.service_uuids
 
 
 async def find_badge(timeout: float = 15, address: str | None = None):
     """Wait until the badge advertises (it only does so briefly after a button press)."""
     if address:
         return await BleakScanner.find_device_by_address(address, timeout=timeout)
-    return await BleakScanner.find_device_by_filter(
-        lambda d, ad: (d.name or "").upper().startswith("LSLED")
-        or SERVICE_UUID in ad.service_uuids,
-        timeout=timeout,
-    )
+    return await BleakScanner.find_device_by_filter(is_badge, timeout=timeout)
 
 
 async def upload(payload: bytes, target, progress=None, attempts: int = 2) -> None:
