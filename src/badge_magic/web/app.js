@@ -49,6 +49,11 @@ const MOTIONS = {
 const MOVES = ['run', 'jump', 'pixels']; // motions with a duration in frames
 const FONTS = {normal: 'Normal', bold: 'Bold', large: 'Large (capitals)', small: 'Small (capitals)'};
 const OUTLINES = {none: 'None', solid: 'Solid', ants: 'Marching ants', blink: 'Blinking'};
+const LIFE_STARTS = {
+  previous: 'Last picture of the previous clip', own: 'Own picture (draw, stamp or random)',
+  squadron: 'Gliders: squadron', crossing: 'Gliders: crossing streams', opposing: 'Gliders: opposing streams',
+};
+const SCENE_FRAMES = {squadron: 20, crossing: 40, opposing: 24}; // generations until the glider scenes repeat
 const BORDERS = {none: 'None', solid: 'Solid', ants: 'Marching ants', chase: 'Chasing lines', blink: 'Blinking'};
 const INVERSIONS = {none: 'None', solid: 'Whole clip', blink: 'Blinking', wipe: 'Sweeping band'};
 
@@ -99,8 +104,7 @@ function mulberry32(a) {
   };
 }
 function seedFrom(text) {
-  const s = String(text ?? '').trim();
-  if (!s) return randSeed();
+  const s = String(text).trim();
   if (/^-?\d+$/.test(s)) return Number(s) >>> 0;
   let h = 2166136261;
   for (const c of s) h = Math.imul(h ^ c.codePointAt(0), 16777619);
@@ -153,7 +157,7 @@ function newClip(type) {
   const base = {id: uid(), type, transition: newTransition('cut'), ...NO_LOOK};
   if (type === 'text') return {...base, text: 'Hello', font: 'normal', gap: '', raise: 0, outline: 'none', motion: 'still', from: 'right', step: 3, hold: 8, move: 24};
   if (type === 'drawing') return {...base, frames: [blank()]};
-  if (type === 'life') return {...base, start: 'previous', grid: blank(), generations: 20, wrap: true, skip: 0, stop_on_repeat: true, density: 0.25, seed: ''};
+  if (type === 'life') return {...base, start: 'previous', grid: blank(), generations: 20, wrap: true, every: 1, skip: 0, stop_on_repeat: true, backwards: false, density: 0.25, seed: ''};
   if (type === 'ticker') return {...base, text: 'Hello badge!', font: 'normal', gap: '', raise: 0, direction: 'left', speed: 4, custom: false, image: blank(1, H)};
   return {...base, frames: 6};
 }
@@ -164,6 +168,33 @@ function randomGrid(density, seed) {
   const rng = mulberry32(seed);
   return Array.from({length: H}, () => Array.from({length: W}, () => (rng() < density ? 1 : 0)));
 }
+/** One generation of the Game of Life with edges that wrap around. */
+function lifeStep(g) {
+  return g.map((row, y) => {
+    const up = g[(y + H - 1) % H], down = g[(y + 1) % H];
+    return row.map((v, x) => {
+      const l = (x + W - 1) % W, r = (x + 1) % W;
+      const n = up[l] + up[x] + up[r] + row[l] + row[r] + down[l] + down[x] + down[r];
+      return n === 3 || (v && n === 2) ? 1 : 0;
+    });
+  });
+}
+/** The random picture that lives longest and changes most, out of 40. */
+function livelyGrid(density) {
+  let best = null, bestScore = -1;
+  for (let i = 0; i < 40; i++) {
+    const start = randomGrid(density, randSeed()), seen = new Set();
+    let g = start, score = 0;
+    for (let k = 0; k < 60 && !seen.has(gridKey(g)); k++) {
+      seen.add(gridKey(g));
+      const next = lifeStep(g);
+      score += 1000 + next.reduce((sum, row, y) => sum + row.reduce((a, v, x) => a + (v ^ g[y][x]), 0), 0);
+      g = next;
+    }
+    if (score > bestScore) { best = start; bestScore = score; }
+  }
+  return best;
+}
 /** Ready-made sequences; added at the end of the show. */
 function template(type) {
   if (type === 'sand') {
@@ -172,7 +203,10 @@ function template(type) {
     return {clips: [text('Hello'), pile, text('Badge', {transition: newTransition('rise_snow')})], loop: newTransition('rise_sand'), speed: 7};
   }
   if (type === 'life') {
-    return {clips: [Object.assign(newClip('life'), {start: 'own', grid: randomGrid(0.25, randSeed()), generations: 40})], loop: null, speed: 5};
+    return {clips: [Object.assign(newClip('life'), {start: 'own', grid: livelyGrid(0.25), generations: 40})], loop: null, speed: 5};
+  }
+  if (SCENE_FRAMES[type]) {
+    return {clips: [Object.assign(newClip('life'), {start: type, generations: SCENE_FRAMES[type]})], loop: null, speed: 7};
   }
   const gun = patternFromRows(PATTERNS.find(p => p.name === 'Glider gun').rows), grid = blank();
   gun.forEach((row, y) => row.forEach((v, x) => { grid[y][x + 1] = v; }));
@@ -484,7 +518,7 @@ function loopFixed() { return isTicker(clips()[0]) || isTicker(clips()[clips().l
 
 function clipLabel(c) {
   if (c.type === 'text' || c.type === 'ticker') return `${CLIP_INFO[c.type].icon} “${c.text || (c.custom ? 'picture' : ' ')}”`;
-  if (c.type === 'life') return `✦ Life${c.start === 'previous' ? ' (from previous)' : ''}`;
+  if (c.type === 'life') return SCENE_FRAMES[c.start] ? `✦ ${LIFE_STARTS[c.start]}` : `✦ Life${c.start === 'previous' ? ' (from previous)' : ''}`;
   return `${CLIP_INFO[c.type].icon} ${CLIP_INFO[c.type].name}`;
 }
 function transChip(t, attrs, selected, frames, loop = false) {
@@ -973,7 +1007,7 @@ function setupEditor() {
 /* ================================================================ inspector */
 const num = (v, lo, hi, d) => Math.max(lo, Math.min(hi, Number.isFinite(Number(v)) && v !== '' ? Number(v) : d));
 const secs = n => `≈ ${(n / fps()).toFixed(1)} s`;
-const NUMERIC_KEYS = ['raise', 'step', 'hold', 'move', 'generations', 'skip', 'frames', 'speed'];
+const NUMERIC_KEYS = ['every', 'raise', 'step', 'hold', 'move', 'generations', 'skip', 'frames', 'speed'];
 
 const options = (names, value) => Object.entries(names).map(([k, v]) => `<option value="${k}" ${value === k ? 'selected' : ''}>${v}</option>`).join('');
 const selectField = (label, k, names, value) => `<label class="field">${label} <select data-k="${k}">${options(names, value)}</select></label>`;
@@ -1020,19 +1054,18 @@ function inspectorForClip(c, i) {
     body = `<div class="info-box">Draw the frames of this clip in the editor below. ${c.frames.length} frame${c.frames.length > 1 ? 's' : ''}.</div>`;
   } else if (c.type === 'life') {
     body = `
-      <label class="field">Start from <select data-k="start">
-        <option value="previous" ${c.start === 'previous' ? 'selected' : ''}>Last picture of the previous clip</option>
-        <option value="own" ${c.start === 'own' ? 'selected' : ''}>Own picture (draw, stamp or random)</option></select></label>
+      ${selectField('Start from', 'start', LIFE_STARTS, c.start)}
       ${c.start === 'own' ? `
         <div class="row2"><label class="field">Density <input type="number" data-k="density" min="0.05" max="0.8" step="0.05" value="${c.density}"></label>
           <label class="field">Seed <input type="text" data-k="seed" value="${esc(c.seed)}" placeholder="random"></label></div>
         <button data-act="randomize">Fill start picture randomly</button>` : ''}
-      <div class="row2"><label class="field">Generations <input type="number" data-k="generations" min="1" max="200" value="${c.generations}"></label>
-        <label class="field">Skip first <input type="number" data-k="skip" min="0" max="2000" value="${c.skip}"></label></div>
-      <label class="field">Edges <select data-k="wrap">
-        <option value="1" ${c.wrap ? 'selected' : ''}>Wrap around (torus)</option>
-        <option value="0" ${!c.wrap ? 'selected' : ''}>Open (patterns fly away)</option></select></label>
-      <label class="check"><input type="checkbox" data-k="stop_on_repeat" ${c.stop_on_repeat ? 'checked' : ''}> Stop when it repeats</label>`;
+      ${SCENE_FRAMES[c.start] ? `<p class="hint">Gliders that never collide. It repeats seamlessly after ${SCENE_FRAMES[c.start]} generations.</p>` : ''}
+      <div class="row2">${numberField('Frames', 'generations', 1, 200, c.generations, secs(c.generations))}
+        ${numberField('Generations', 'every', 1, 8, c.every, 'per frame')}</div>
+      ${numberField('Skip the first generations', 'skip', 0, 2000, c.skip)}
+      ${SCENE_FRAMES[c.start] ? '' : selectField('Edges', 'wrap', {1: 'Wrap around (torus)', 0: 'Open (patterns fly away)'}, c.wrap ? '1' : '0')}
+      <label class="check"><input type="checkbox" data-k="stop_on_repeat" ${c.stop_on_repeat ? 'checked' : ''}> Stop when it repeats</label>
+      <label class="check"><input type="checkbox" data-k="backwards" ${c.backwards ? 'checked' : ''}> Then play it backwards</label>`;
   } else {
     body = `<label class="field">Pause for (frames) <span class="muted">${secs(c.frames)}</span><input type="number" data-k="frames" min="1" max="200" value="${c.frames}"></label>
       <p class="hint">Freezes the last picture. With a transition into this pause (e.g. sand), it freezes the end of that transition.</p>`;
@@ -1113,6 +1146,7 @@ function setupInspector() {
         : k === 'gap' ? (el.value === '' ? '' : num(el.value, 0, 8, ''))
         : k === 'density' ? num(el.value, 0.05, 0.8, 0.25)
         : el.value;
+      if (k === 'start' && SCENE_FRAMES[c.start]) Object.assign(c, {generations: SCENE_FRAMES[c.start], every: 1}); // one loop
       if (isTicker(c) && ['text', 'font', 'gap', 'raise'].includes(k)) { c.custom = false; scheduleTextImage(c); }
       changed({inspector: !live});
     } else if (el.dataset.tk) {
@@ -1142,7 +1176,7 @@ function setupInspector() {
     } else if (act === 'delete') deleteClip(i);
     else if (act === 'lookForAll') edit(() => { const look = lookOf(selClip()); clips().forEach(c => Object.assign(c, look)); });
     else if (act === 'reseed') edit(() => { currentTransition(true).seed = randSeed(); });
-    else if (act === 'randomize') edit(() => { const c = selClip(); c.grid = randomGrid(c.density, seedFrom(c.seed)); });
+    else if (act === 'randomize') edit(() => { const c = selClip(); c.grid = String(c.seed).trim() ? randomGrid(c.density, seedFrom(c.seed)) : livelyGrid(c.density); });
     else if (act === 'resetTicker') { const c = selClip(); edit(() => { c.custom = false; }); scheduleTextImage(c); }
   });
 

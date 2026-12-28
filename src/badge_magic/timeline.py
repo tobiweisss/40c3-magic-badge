@@ -34,7 +34,7 @@ import random
 from . import effects
 from .effects import BORDERS, FALLS, INVERSIONS, OUTLINES, Pixels, join, shifted, to_grid
 from .font import FONTS, render_letters
-from .patterns import life_step
+from .patterns import SCENES, life_step, scene
 from .protocol import (
     FRAME_W, H, MAX_ANIMATION_FRAMES, MAX_BYTES, MAX_MESSAGES, MODES, W, Grid,
     Message, build_payload, frames_to_strip, grid_to_bitmap,
@@ -159,31 +159,39 @@ def ticker_bytes(img: Grid) -> int:
 
 # ---------------------------------------------------------------- life
 def _life_clip(c: dict, previous: Grid | None) -> list[Grid]:
-    from_previous = c.get("start", "own") == "previous" and previous is not None
-    start = previous if from_previous else _grid(c.get("grid", ["0" * W] * H))
-    gens = _int(c, "generations", 20, 1, MAX_TOTAL_FRAMES)
-    wrap = bool(c.get("wrap", True))
+    start = c.get("start", "own")
+    if start not in ("own", "previous", *SCENES):
+        raise ValueError(f"unknown start {start!r}")
+    from_previous = start == "previous" and previous is not None
+    count = _int(c, "generations", 20, 1, MAX_TOTAL_FRAMES)  # shown ones, so this is the number of frames
+    every = _int(c, "every", 1, 1, 8)
     skip = _int(c, "skip", 0, 0, 2000)
     stop = bool(c.get("stop_on_repeat", True))
-    p = 0 if wrap else 60  # hidden border so patterns can leave the view
-    grid = [row[:] for row in start] if wrap else (
-        [[0] * (W + 2 * p) for _ in range(p)]
-        + [[0] * p + row + [0] * p for row in start]
-        + [[0] * (W + 2 * p) for _ in range(p)]
-    )
-    frames, seen = [], set()
-    gen = 0
-    while len(frames) < gens and gen < skip + gens + 1:
-        view = grid if wrap else [r[p : p + W] for r in grid[p : p + H]]
-        if gen >= skip and not (from_previous and gen == 0):
-            key = tuple(map(tuple, view))
-            if stop and key in seen:
-                break
-            seen.add(key)
-            frames.append([r[:] for r in view])
+    wrap = bool(c.get("wrap", True))
+    p = 0
+    if start in SCENES:
+        grid, wrap = scene(start), True
+    else:
+        grid = previous if from_previous else _grid(c.get("grid", ["0" * W] * H))
+        if not wrap:
+            p = 60  # hidden border so patterns can leave the view
+            side, above = [0] * p, [[0] * (W + 2 * p)] * p
+            grid = above + [side + row + side for row in grid] + above
+    for _ in range(skip or (every if from_previous else 0)):  # the previous clip has shown the start already
         grid = life_step(grid, wrap)
-        gen += 1
-    return frames or [start]
+    frames, seen = [], set()
+    while True:
+        view = [row[p : p + W] for row in grid[p : p + H]]
+        key = tuple(map(tuple, view))
+        if stop and key in seen:
+            break
+        seen.add(key)
+        frames.append(view)
+        if len(frames) == count:
+            break
+        for _ in range(every):
+            grid = life_step(grid, wrap)
+    return frames + frames[-2::-1] if c.get("backwards") and len(frames) > 1 else frames
 
 
 # ---------------------------------------------------------------- transitions
