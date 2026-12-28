@@ -1,0 +1,73 @@
+"""Upload generated animations to a Badge Magic LED badge (11x44) via BLE."""
+
+import argparse
+import asyncio
+import os
+
+from badge import patterns
+from badge.protocol import Message, build_payload, find_badge, max_frames, upload
+
+DEFAULT_SPEED = {"random": 3, "gun": 3, "sand": 6}
+
+
+def preview(frames) -> None:
+    for i, f in enumerate(frames[:5]):
+        print(f"frame {i}")
+        print("\n".join("".join("█" if c else "·" for c in row) for row in f))
+
+
+async def send(payload: bytes, address: str | None) -> None:
+    if address:
+        target = address
+    else:
+        print("Scanning for badge (press the button on the badge to enable BLE)...")
+        target = await find_badge()
+        if target is None:
+            raise SystemExit("No badge found.")
+        print(f"Found {target.name or 'unnamed device'} at {target.address}")
+    try:
+        await upload(payload, target)
+    except Exception as e:
+        raise SystemExit(f"Upload failed: {e}")
+    print(f"Uploaded {len(payload)} bytes.")
+
+
+def main() -> None:
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--pattern", choices=["random", "gun", "sand"], default="random")
+    p.add_argument("--speed", type=int, choices=range(1, 9), help="1..8 (default per pattern)")
+    p.add_argument("--frames", type=int, default=40, help="max generations (random, at most 42)")
+    p.add_argument("--density", type=float, default=0.3, help="initial fill ratio (random)")
+    p.add_argument("--seed", type=int)
+    p.add_argument("--text", default="Hello", help="text (sand)")
+    p.add_argument("--hold", type=float, default=3.0, help="seconds text is shown (sand)")
+    p.add_argument("--rewind", action="store_true", help="sand flows back into text (sand)")
+    p.add_argument(
+        "--address",
+        default=os.environ.get("BADGE_ADDRESS"),
+        help="BLE MAC address, skips the scan (default: $BADGE_ADDRESS)",
+    )
+    p.add_argument("--dry-run", action="store_true", help="preview only, no upload")
+    args = p.parse_args()
+    speed = args.speed or DEFAULT_SPEED[args.pattern]
+
+    if args.pattern == "gun":
+        frames = patterns.glider_gun()
+    elif args.pattern == "sand":
+        frames = patterns.sand_text(args.text, speed, args.hold, rewind=args.rewind, seed=args.seed)
+    else:
+        frames = patterns.life(patterns.random_grid(args.density, args.seed), args.frames)
+
+    if len(frames) > max_frames():
+        raise SystemExit(f"{len(frames)} frames, but at most {max_frames()} are allowed; use --frames {max_frames()}")
+    payload = build_payload([Message.animation(frames, speed)])
+    print(f"{len(frames)} frames, {len(payload)} bytes")
+
+    if args.dry_run:
+        preview(frames)
+        return
+    asyncio.run(send(payload, args.address))
+
+
+if __name__ == "__main__":
+    main()
