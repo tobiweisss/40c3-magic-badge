@@ -122,7 +122,7 @@ const state = {
 };
 const emptyPlan = () => ({frames: [], segments: [], parts: [], bytes: 64, maxFrames: INFO.maxAnimationFrames, problems: [], error: null});
 let plan = null; // last /api/render result
-const pending = {timer: null, seq: 0, promise: Promise.resolve()};
+const pending = {timer: null, seq: 0, promise: Promise.resolve(), waiting: []};
 
 function newTransition(type = 'cut') {
   return {type, direction: 'left', frames: INFO.transitionFrames[type] || 4, seed: randSeed()};
@@ -272,24 +272,25 @@ function edit(fn) { pushUndo(); fn(); changed(); }
 /* ================================================================ compile (server) */
 function scheduleCompile(delay = 120) {
   clearTimeout(pending.timer);
+  const seq = ++pending.seq; // older answers are ignored
   pending.promise = new Promise(resolve => {
+    pending.waiting.push(resolve); // whoever waits for an older compile gets the newest one
     pending.timer = setTimeout(async () => {
-      const seq = ++pending.seq;
       $('#budgetText').textContent = 'Computing frames…';
       try {
         const res = await fetch('/api/render', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({show: showToJSON()})});
         const data = await res.json();
-        if (seq !== pending.seq) return resolve();
+        if (seq !== pending.seq) return;
         plan = res.ok ? {...data, frames: data.frames.map(fromRows), error: null}
           : {...(plan || emptyPlan()), error: typeof data.detail === 'string' ? data.detail : 'The show could not be computed.'};
       } catch (err) {
-        if (seq !== pending.seq) return resolve();
+        if (seq !== pending.seq) return;
         plan = {...emptyPlan(), error: `Server not reachable: ${err.message}`};
       }
       rebuildPlaylist();
       renderTimeline(); updateMemory(); updatePreviewInfo();
       pv.lastKey = '';
-      resolve();
+      pending.waiting.splice(0).forEach(done => done());
     }, delay);
   });
   return pending.promise;
@@ -1237,8 +1238,8 @@ function setupDevice() {
     showStatus('Scanning for 6 s… press the button on the badge so it becomes visible.');
     try {
       const res = await fetch('/api/scan');
-      if (!res.ok) throw new Error(await res.text());
       const devices = await res.json();
+      if (!res.ok) throw new Error(devices.detail || res.statusText);
       if (devices.length && !localStorage.getItem(ADDRESS_KEY)) localStorage.setItem(ADDRESS_KEY, devices[0].address);
       renderDevices(devices);
       showStatus(devices.length ? `Found ${devices.length} badge${devices.length > 1 ? 's' : ''}.` : 'No badge found. Press its button and scan again.', devices.length ? 'ok' : 'error', devices.length ? 3000 : 0);

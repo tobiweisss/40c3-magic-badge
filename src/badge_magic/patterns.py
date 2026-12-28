@@ -15,10 +15,6 @@ GUN_PERIOD = 30
 GUN_PAD = 60  # hidden border so gliders leave the view instead of wrapping
 
 
-def empty() -> Grid:
-    return [[0] * W for _ in range(H)]
-
-
 def life_step(grid: Grid, wrap: bool = True) -> Grid:
     """One generation; torus if wrap, else dead cells beyond the border.
 

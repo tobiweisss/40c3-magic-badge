@@ -1,7 +1,7 @@
 """Badge wire format and BLE upload.
 
-Verified on hardware: animation mode needs 48 px wide frames (44 visible), and
-BLE writes must be paced ~120 ms per 16-byte chunk or the badge drops data.
+Verified on hardware: animation mode needs 48 px wide frames, of which the first 44
+columns are visible, and BLE writes must be paced ~120 ms per 16-byte chunk or the badge drops data.
 """
 
 import asyncio
@@ -13,7 +13,6 @@ from bleak import BleakClient, BleakScanner
 
 W, H = 44, 11
 FRAME_W = 48
-FRAME_PAD = (FRAME_W - W) // 2
 MAX_BYTES = 8192
 MAX_MESSAGES = 8
 # Longer animations made the badge misbehave (blinking, no playback) in practice.
@@ -52,12 +51,12 @@ def grid_to_bitmap(grid: Grid) -> bytes:
 
 
 def frames_to_strip(frames: list[Grid]) -> Grid:
-    """44 px frames -> one strip of 48 px frames, 2 px blank padding on each side."""
+    """44 px frames -> one strip of 48 px frames; the badge does not show the last 4 columns."""
     strip = [[0] * (len(frames) * FRAME_W) for _ in range(H)]
     for i, frame in enumerate(frames):
         for y in range(H):
             for x in range(W):
-                strip[y][i * FRAME_W + FRAME_PAD + x] = frame[y][x]
+                strip[y][i * FRAME_W + x] = frame[y][x]
     return strip
 
 
@@ -67,11 +66,6 @@ def data_length(payload: bytes) -> int:
     return 64 + cols * H
 
 
-def max_frames(used_bytes: int = 0) -> int:
-    """Frames one animation may have: badge limit, or less if memory is short."""
-    return min(MAX_ANIMATION_FRAMES, (MAX_BYTES - 64 - used_bytes) // (FRAME_W // 8 * H))
-
-
 @dataclass
 class Message:
     bitmap: bytes
@@ -79,12 +73,6 @@ class Message:
     speed: int = 4  # 1..8
     blink: bool = False
     marquee: bool = False
-
-    @classmethod
-    def animation(cls, frames: list[Grid], speed: int) -> "Message":
-        if len(frames) > MAX_ANIMATION_FRAMES:
-            raise ValueError(f"animation has {len(frames)} frames, the badge plays at most {MAX_ANIMATION_FRAMES}")
-        return cls(grid_to_bitmap(frames_to_strip(frames)), MODES["animation"], speed)
 
 
 def build_payload(messages: list[Message]) -> bytes:

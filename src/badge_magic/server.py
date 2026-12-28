@@ -7,12 +7,14 @@ import argparse
 import asyncio
 import logging
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import uvicorn
 from bleak import BleakScanner
 from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from . import timeline as tl
 from .font import CAP_TOP, FONT, SPACING
@@ -24,6 +26,9 @@ from .protocol import (
 WEB_DIR = Path(__file__).resolve().parent / "web"
 
 app = FastAPI(title="Badge Magic Studio")
+# Only this computer's browser may use the server. Together with the origin check in ws_upload(),
+# this keeps other websites from uploading to the badge.
+app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost"])
 upload_lock = asyncio.Lock()
 WAIT_FOR_BADGE_S = 30
 UPLOAD_ROUNDS = 3
@@ -64,7 +69,11 @@ def info():
 
 @app.get("/api/scan")
 async def scan(timeout: float = 6.0):
-    found = await BleakScanner.discover(timeout=min(timeout, 20), return_adv=True)
+    try:
+        found = await BleakScanner.discover(timeout=min(timeout, 20), return_adv=True)
+    except Exception as e:
+        log.warning("scan failed: %s", e)
+        raise HTTPException(503, f"Bluetooth is not available ({e}). Is it switched on?") from e
     devices = [
         {"address": d.address, "name": d.name or ad.local_name, "rssi": ad.rssi}
         for d, ad in found.values()
@@ -87,7 +96,7 @@ def make_payload(show: dict) -> bytes:
 def render(body: dict):
     """Compile a show into frames (rows of '0'/'1'), segments and the badge-message layout."""
     try:
-        plan = tl.plan_show(body.get("show", {}))
+        plan = tl.plan_show(body.get("show"))
     except (ValueError, KeyError, TypeError) as e:
         raise HTTPException(400, str(e))
     plan["frames"] = [["".join(map(str, r)) for r in f] for f in plan["frames"]]
@@ -97,13 +106,21 @@ def render(body: dict):
 @app.post("/api/text-image")
 def text_image(body: dict):
     """Render text for scrolling messages (same font and options as text clips)."""
-    g = tl.text_image(str(body.get("text", ""))[: tl.MAX_TICKER_TEXT], bool(body.get("bold")), int(body.get("raise", 0)))
+    try:
+        g = tl.ticker_image({**body, "custom": False})
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
     return {"rows": ["".join(map(str, r)) for r in g]}
 
 
 @app.websocket("/api/ws")
 async def ws_upload(ws: WebSocket):
     """Client sends {"type": "upload", "address": str|None, "show": {...}}; {"type": "cancel"} aborts."""
+    # Browsers let any website open a WebSocket to this server, but they say which one it is.
+    origin = ws.headers.get("origin")
+    if origin and urlsplit(origin).netloc != ws.headers.get("host"):
+        log.warning("refused a connection from %s", origin)
+        return await ws.close(code=1008)
     await ws.accept()
     job: asyncio.Task | None = None
     try:
@@ -128,7 +145,7 @@ async def _handle_upload(ws: WebSocket, req: dict) -> None:
             pass  # client is gone; the upload itself may still finish
 
     try:
-        payload = make_payload(req.get("show", {}))
+        payload = make_payload(req.get("show"))
     except (ValueError, KeyError, TypeError) as e:
         return await send("error", message=str(e))
     if upload_lock.locked():

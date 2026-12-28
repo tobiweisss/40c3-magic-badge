@@ -60,7 +60,7 @@ def blank() -> Grid:
 def _int(d: dict, key: str, default: int, lo: int, hi: int) -> int:
     try:
         v = int(d.get(key, default))
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         raise ValueError(f"{key} must be a number") from None
     return max(lo, min(hi, v))
 
@@ -298,7 +298,10 @@ def compile_timeline(timeline: dict) -> tuple[list[Grid], list[dict]]:
         if c["type"] == "text":
             body = _text_clip(c)
         elif c["type"] == "drawing":
-            body = [_grid(f) for f in c.get("frames", [])][:MAX_TOTAL_FRAMES] or [blank()]
+            drawn = c.get("frames") or []
+            if not isinstance(drawn, list):
+                raise ValueError(f"clip {i + 1}: frames must be a list")
+            body = [_grid(f) for f in drawn[:MAX_TOTAL_FRAMES]] or [blank()]
         else:  # life
             body = _life_clip(c, previous)
         if trans:
@@ -359,7 +362,9 @@ def plan_show(show: dict) -> dict:
     memory use. Limits are reported in "problems" instead of raised, so an editor can
     still preview a show that is too long.
     """
-    timeline = show.get("timeline", {})
+    if not isinstance(show, dict) or not isinstance(show.get("timeline"), dict):
+        raise ValueError("a show needs a timeline")
+    timeline = show["timeline"]
     frames, segments = compile_timeline(timeline)
     if show.get("marquee") and frames:
         frames = with_border(frames)

@@ -59,6 +59,7 @@ def main() -> None:
             raise SystemExit("--pattern timeline needs --timeline FILE")
         with open(args.timeline) as f:
             data = json.load(f)
+        data = data.get("show", data)  # a project exported from the web app contains the show
         show = data if "timeline" in data else {"timeline": data}
         if args.speed:
             show["speed"] = args.speed
