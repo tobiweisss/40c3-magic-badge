@@ -34,9 +34,11 @@ With "messages": "manual", a clip with "new_message": true starts a new badge me
 nothing else is split; each message may then hold at most 42 frames.
 """
 
+import json
 import math
 import random
 from collections.abc import Callable
+from functools import lru_cache
 
 from . import effects
 from .effects import BORDERS, FALLS, INVERSIONS, OUTLINES, Pixels, join, shifted, to_grid
@@ -303,6 +305,16 @@ def transition(t: dict, a: Grid, b: Grid, inset: int = 0) -> list[Grid]:
     return _flash(a, b, n, options["flashes"])
 
 
+@lru_cache(maxsize=500)
+def _remembered(t: str, a: tuple, b: tuple, inset: int) -> list[Grid]:
+    return transition(json.loads(t), [list(row) for row in a], [list(row) for row in b], inset)
+
+
+def _transition(t: dict, a: Grid, b: Grid, inset: int) -> list[Grid]:
+    """Like transition(), but fast if nothing has changed. The frames must not be modified."""
+    return list(_remembered(json.dumps(t, sort_keys=True), tuple(map(tuple, a)), tuple(map(tuple, b)), inset))
+
+
 def _mix(a: Grid, b: Grid, new: Callable[[int, int], bool]) -> Grid:
     """b where new(x, y), else a."""
     return [[(b if new(x, y) else a)[y][x] for x in range(W)] for y in range(H)]
@@ -520,7 +532,7 @@ class _Compiler:
             picture = self.body(j, None)[0]
         if picture and kind in RISES:
             shared = _shared_look(self.looks[i], self.looks[j])
-            return transition(trans, blank(), _dressed(picture, self.looks[j], shared), int(shared[0] is not None))[0]
+            return _transition(trans, blank(), _dressed(picture, self.looks[j], shared), int(shared[0] is not None))[0]
         return picture
 
     def run(self, known: list[Look]) -> tuple[list[Grid], list[dict], list[Look]]:
@@ -544,7 +556,7 @@ class _Compiler:
             now = len(frames) - 1
             shared = _shared_look(self.looks[i], self.looks[j])
             a = _dressed(frames[now], self.looks[i], shared, phases[now] if now < len(phases) else ((0, 1), (0, 1)))
-            new = transition(trans, a, _dressed(picture, self.looks[j], shared), int(shared[0] is not None))
+            new = _transition(trans, a, _dressed(picture, self.looks[j], shared), int(shared[0] is not None))
             add(kind, index, new, shared)
             return new
 

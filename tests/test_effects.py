@@ -338,3 +338,13 @@ def test_juggling_a_small_pile_into_a_big_one_follows_the_order(path):
 def test_number_of_flashes(flashes):
     bright = [lit(f) > W * H / 2 for f in change("flash", picture("A"), picture("B"), 12, flashes=flashes)]
     assert sum(now and not before for before, now in zip([False, *bright], bright)) == flashes
+
+
+def test_computing_a_show_again_gives_the_same_frames():
+    """Transitions are remembered, so nothing may modify them."""
+    change = {"type": "rise_snow", "frames": 9}
+    clips = [text("ABC", border="ants"), pause("sand"), text("XYZ", border="blink", invert="wipe", transition=change)]
+    first = plan(*clips, loop={"type": "juggle", "frames": 9})
+    assert first == plan(*clips, loop={"type": "juggle", "frames": 9})
+    tl._remembered.cache_clear()
+    assert first == plan(*clips, loop={"type": "juggle", "frames": 9})

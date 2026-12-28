@@ -35,7 +35,9 @@ Open <http://127.0.0.1:8000>. You build one **show**: a timeline of **clips** jo
   - *Collapse:* the picture falls down as fast sand, slow sand or snow. Follow it with a pause to show the pile. You choose what falls first, how much snow stays, and whether wind blows it to one side.
   - *Resurrection:* the same three backwards, so the next picture rises from a pile. To turn one pile into the other, put a second pause in between that shows how the next clip begins, and juggle (or morph) into it.
 - **Whole show:** speed, brightness, blinking
-- **Preview speed:** the published frame rates are rough. If your badge plays faster or slower, open *Preview faster or slower than the badge?* below the speed and tap along with the badge; the preview then uses the measured speed.
+- **Preview speed:** the published frame rates are rough. If your badge plays faster or slower, open *Preview faster or slower than the badge?* below the timeline and tap along with the badge; the preview then uses the measured speed.
+
+The timeline shows the clips and transitions, each with its frames, below the badge messages that they are stored in. Drag clips to rearrange them, click + between two clips to add a transition, and click or drag along the frames to stop there. Settings of the whole show are below the timeline.
 
 Templates get you started. Click **Upload to badge**: if the badge is plugged in, the show is sent over USB, else over Bluetooth (press the badge button when asked). The menu at the top selects one of them, or a certain badge.
 
@@ -48,7 +50,7 @@ uv run badge text "Hello" --motion jump --border ants
 uv run badge text "Hello" --collapse sand_slow --rise snow
 uv run badge life                               # a lively random start
 uv run badge life crossing --brightness 50      # or gun, squadron, opposing
-uv run badge show badge-show.json               # exported from the web app (Extras)
+uv run badge show badge-show.json               # exported from the web app (Project)
 uv run badge text "Hello" --dry-run             # preview in the terminal, no upload
 ```
 

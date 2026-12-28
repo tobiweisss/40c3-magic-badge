@@ -43,25 +43,29 @@
     <section class="workspace">
       <div class="panel preview-panel">
         <div class="preview-stage"><canvas id="previewCanvas"></canvas></div>
-        <div class="preview-controls">
-          <button id="playBtn" class="ghost" title="Play / pause (Space)">❚❚ Pause</button>
-          <button id="rehearseBtn" class="ghost" title="Play only the selected clip or transition, over and over (O)" aria-pressed="false">↻ Loop selection</button>
-          <span id="previewInfo" class="muted"></span>
-        </div>
       </div>
 
       <!-- Timeline (animations) -->
       <div class="panel timeline-panel" id="timelinePanel">
         <div class="timeline-head">
-          <h2>Show</h2>
-          <button class="add-clip" id="addClipBtn" title="Add a clip after the selected one">＋ Add clip</button>
-          <button class="add-clip" id="templateBtn" title="Add a ready-made sequence at the end">✨ Templates</button>
+          <button id="playBtn" title="Play / pause (Space)">❚❚ Pause</button>
+          <button id="rehearseBtn" class="ghost" title="Play only the selected clip or transition, over and over (O)" aria-pressed="false">↻ Loop selection</button>
+          <span id="previewInfo" class="muted"></span>
           <div class="budget" id="budget" title="Frames of the whole show; the badge memory holds about 123">
             <div class="meter"><div id="budgetFill"></div></div>
             <span id="budgetText"></span>
           </div>
         </div>
-        <div class="clip-strip" id="clipStrip"></div>
+        <div class="timeline-head">
+          <button class="add-clip" id="addClipBtn" title="Add a clip after the selected one">+ Add clip</button>
+          <button class="add-clip" id="templateBtn" title="Add a ready-made sequence at the end">✨ Templates</button>
+          <span class="hint">Drag clips to rearrange them. Click + between two clips to add a transition.</span>
+          <div class="zoom" role="group" aria-label="Zoom of the timeline">
+            <button id="zoomOut" class="ghost small" title="Zoom out (Ctrl + mouse wheel)" aria-label="Zoom out">−</button>
+            <button id="zoomIn" class="ghost small" title="Zoom in (Ctrl + mouse wheel)" aria-label="Zoom in">+</button>
+            <button id="zoomFit" class="ghost small" title="Show the whole show at once">Fit</button>
+          </div>
+        </div>
         <div class="add-clip-menu" id="addClipMenu" hidden>
           <span class="muted">Add after the selected clip:</span>
           <button data-clip="text">Aa Text</button>
@@ -81,8 +85,14 @@
           <button data-template="opposing">➹ Opposing gliders</button>
           <button data-template="cancel" class="ghost small">Cancel</button>
         </div>
-        <div class="message-bar" id="messageBar" title="How the show is stored on the badge"></div>
-        <div class="filmstrip" id="filmstrip" title="All frames as the badge plays them. Click one to inspect it."></div>
+        <div class="track-scroll" id="trackScroll">
+          <div class="track" id="track">
+            <div id="messageBar" title="How the show is stored on the badge"></div>
+            <div id="clipStrip"></div>
+            <div id="filmstrip" title="All frames as the badge plays them. Click one to stop there, or drag along them."></div>
+            <div id="playhead" hidden></div>
+          </div>
+        </div>
       </div>
 
       <!-- Pixel editor (drawing clips, Life start, scrolling text) -->
@@ -137,22 +147,36 @@
           </div>
           <div id="frames" class="frames"></div>
         </div>
+        <details class="fold">
+          <summary>Import an image</summary>
+        <p class="hint">Into the picture you are editing. PNG, JPG or the first frame of a GIF.</p>
+        <input type="file" id="imageFile" accept="image/*">
+          <label class="field"><span class="name">Threshold</span><span class="control"><input type="range" id="imageThreshold" min="1" max="254" value="128"><span id="thresholdLabel" class="after"></span></span></label>
+        <label class="check"><input type="checkbox" id="imageInvert"> Invert</label>
+        <button id="imageApplyBtn" disabled>Apply to current picture</button>
+        </details>
       </div>
-    </section>
 
-    <!-- Inspector -->
-    <aside class="inspector panel" id="inspector">
-      <section class="insp-section" id="selSection">
-        <h2 id="selTitle">Clip</h2>
-        <div id="selBody"></div>
-      </section>
-
-      <section class="insp-section">
-        <h2>Show</h2>
-        <label class="field">Speed <span id="speedLabel" class="muted"></span>
-          <input type="range" id="showSpeed" min="1" max="8" step="1">
-        </label>
-        <details class="timing">
+      <!-- Settings of the whole show -->
+      <div class="panel settings-panel">
+        <h2>Whole show</h2>
+        <div class="settings">
+          <label class="field"><span class="name">Speed</span><span class="control"><input type="range" id="showSpeed" min="1" max="8" step="1"><span id="speedLabel" class="after"></span></span></label>
+          <div class="field"><label class="name" for="showBrightness">Brightness</label><span class="control"><select id="showBrightness"></select><label class="check"><input type="checkbox" id="showBlink"> Blink</label></span></div>
+          <label class="field"><span class="name">Badge messages</span><span class="control"><select id="showMessages">
+              <option value="auto">Automatic breaks</option>
+              <option value="manual">I set the breaks</option>
+            </select></span></label>
+        </div>
+        <p class="hint" id="messagesHint"></p>
+        <div class="folds">
+        <details class="fold" id="explainer">
+          <summary>How does this work?</summary>
+          <p>Your <strong>show</strong> is a row of <em>clips</em> (text, drawing, Game of Life, pause, scrolling text) joined by <em>transitions</em> (wipe, dissolve, sand…).</p>
+          <p>The badge stores up to 8 <strong>messages</strong> with at most 42 frames each. On upload the show is split into messages. Press the badge button until it briefly shows <strong>M1-8</strong>: then it plays all messages in a row without a pause, so the split is invisible.</p>
+          <p>If you set the breaks yourself (<em>Badge messages</em>), you decide where a new message starts. Without M1-8, the badge button then switches between them.</p>
+        </details>
+        <details class="fold">
           <summary>Preview faster or slower than the badge?</summary>
           <p class="hint">Upload this show and let the badge play it (M1-8). Tap each time the show starts again, about ten times. A show of a few seconds works best. Do not change it meanwhile.</p>
           <button id="timingTap">Tap at every restart</button>
@@ -163,39 +187,12 @@
             <button class="ghost" id="timingReset">Back to standard speeds</button>
           </div>
         </details>
-        <label class="field">Brightness <span class="muted">(whole badge)</span>
-          <select id="showBrightness"></select>
-        </label>
-        <div class="row">
-          <label class="check"><input type="checkbox" id="showBlink"> Blink</label>
         </div>
-        <label class="field">Badge messages
-          <select id="showMessages">
-            <option value="auto">Automatic (one continuous show)</option>
-            <option value="manual">Manual (I set the breaks)</option>
-          </select>
-        </label>
-        <p class="hint" id="messagesHint"></p>
-        <details class="explainer" id="explainer">
-          <summary>How does this work?</summary>
-          <p>Your <strong>show</strong> is a row of <em>clips</em> (text, drawing, Game of Life, pause, scrolling text) joined by <em>transitions</em> (wipe, dissolve, sand…).</p>
-          <p>The badge stores up to 8 <strong>messages</strong> with at most 42 frames each. On upload the show is split into messages. Press the badge button until it briefly shows <strong>M1-8</strong>: then it plays all messages in a row without a pause, so the split is invisible.</p>
-          <p>In <strong>manual</strong> mode you decide where a new message starts. Without M1-8, the badge button then switches between them.</p>
-        </details>
-      </section>
+      </div>
 
-      <details class="insp-section extras">
-        <summary><h2>Extras</h2></summary>
-        <h3>Import image</h3>
-        <p class="hint">Into the picture you are editing. PNG, JPG or the first frame of a GIF.</p>
-        <input type="file" id="imageFile" accept="image/*">
-        <label class="field">Threshold <span id="thresholdLabel" class="muted"></span>
-          <input type="range" id="imageThreshold" min="1" max="254" value="128">
-        </label>
-        <label class="check"><input type="checkbox" id="imageInvert"> Invert</label>
-        <button id="imageApplyBtn" disabled>Apply to current picture</button>
-
-        <h3>Project</h3>
+      <div class="panel settings-panel">
+        <div class="folds">
+          <details class="fold"><summary>Project: export, import, reset</summary>
         <p class="hint">Saved automatically in this browser.</p>
         <div class="row">
           <button id="exportBtn" class="ghost">Export JSON</button>
@@ -204,8 +201,8 @@
         </div>
         <button id="exportTimelineBtn" class="ghost">Export show for the command line</button>
         <button id="resetBtn" class="danger ghost">Reset project</button>
-
-        <h3>Shortcuts</h3>
+          </details>
+          <details class="fold"><summary>Keyboard shortcuts</summary>
         <dl class="shortcuts">
           <dt>B E L R F</dt><dd>Pen, eraser, line, rect, fill</dd>
           <dt>Right-click</dt><dd>Erase while drawing</dd>
@@ -219,7 +216,17 @@
           <dt>O</dt><dd>Loop the selected clip</dd>
           <dt>Q / Esc</dt><dd>Rotate / cancel stamp</dd>
         </dl>
-      </details>
+          </details>
+        </div>
+      </div>
+    </section>
+
+    <!-- Inspector -->
+    <aside class="inspector panel" id="inspector">
+      <section class="insp-section" id="selSection">
+        <h2 id="selTitle">Clip</h2>
+        <div id="selBody"></div>
+      </section>
     </aside>
   </main>
 

@@ -11,6 +11,7 @@ const STORAGE_KEY = 'badge-studio-project-v1';
 const ADDRESS_KEY = 'badge-studio-address'; // the Bluetooth badge that was used last
 const CONNECTION_KEY = 'badge-studio-connection'; // auto | usb | ble
 const FPS_KEY = 'badge-studio-fps'; // frames per second that the user timed on the badge, by speed
+const ZOOM_KEY = 'badge-studio-zoom'; // of the timeline: width of a frame, or "fit"
 const MAX_UNDO = 100;
 // Columns per second of the badge's own scroll effects, timed on real badges: speeds 1, 3, 5, 7 (and roughly 8) by
 // https://github.com/nghorbani/led-badge, 4 and 6 by https://github.com/dlehmann/ledbadge; 2 lies in between.
@@ -50,21 +51,21 @@ const SIDES = {top: 'Top', bottom: 'Bottom', left: 'Left', right: 'Right', rando
 const TRANS_OPTIONS = {
   edge: ['Edge', {straight: 'Straight', diagonal: 'Diagonal', jagged: 'Jagged', soft: 'Soft (dissolving)'}],
   path: ['Path', {straight: 'Straight', arc: 'Arc', swirl: 'Swirl', mixed: 'Mixed', near: 'To a place nearby', across: 'Across to the other side'}],
-  timing: ['Pixels start', {together: 'Together', one_by_one: 'One after the other'}],
+  timing: ['Start', {together: 'Together', one_by_one: 'One after the other'}],
   height: ['Hop height', {low: 'Low', medium: 'Medium', high: 'High (up to the top)'}],
-  air: ['Pixels in the air', {few: 'Few', medium: 'Medium', many: 'Many'}],
-  order: ['Which hop first', {top: 'Top of the pile', left: 'Left', right: 'Right', middle: 'Middle', random: 'Random'}],
+  air: ['In the air', {few: 'Few pixels', medium: 'Medium', many: 'Many pixels'}],
+  order: ['First to hop', {top: 'Top of the pile', left: 'Left', right: 'Right', middle: 'Middle', random: 'Random'}],
   bounces: ['Bounces', {0: 'None', 1: 'Once', 2: 'Twice'}],
   stripes: ['Stripes', {horizontal: 'Horizontal', vertical: 'Vertical'}],
   width: ['Stripe width', {2: '2 pixels', 3: '3 pixels', 4: '4 pixels', 5: '5 pixels', 8: '8 pixels'}],
   motion: ['Motion', {open: 'Opens to the new picture', close: 'Closes on the old picture'}],
   shape: ['Shape', {circle: 'Circle', diamond: 'Diamond', rectangle: 'Rectangle'}],
   flashes: ['Flashes', {classic: 'Classic', 1: '1', 2: '2', 3: '3', 4: '4', 5: '5'}],
-  start: ['Falls first', SIDES],
+  start: ['First to fall', SIDES],
   wind: ['Wind', {none: 'None', left: 'To the left', right: 'To the right'}],
   stays: ['Puddle', {little: 'Small', medium: 'Medium', all: 'Everything stays'}],
 };
-const RISE_OPTIONS = {start: ['Appears first', SIDES], wind: ['Pile', {none: 'Where it fell', left: 'Blown to the left', right: 'Blown to the right'}]};
+const RISE_OPTIONS = {start: ['First to rise', SIDES], wind: ['Pile', {none: 'Where it fell', left: 'Blown to the left', right: 'Blown to the right'}]};
 const transName = type => (type.startsWith('rise_') ? 'Rise: ' : '') + TRANS_INFO[type][1];
 const MOTIONS = {
   still: 'Still', scroll_in: 'Scroll in and stop', scroll_through: 'Scroll through', typewriter: 'Typewriter',
@@ -91,7 +92,6 @@ const gw = g => g[0].length;
 const toRows = g => g.map(r => r.join(''));
 const fromRows = rows => rows.map(r => [...r].map(c => (c === '1' ? 1 : 0)));
 const gridKey = g => g.map(r => r.join('')).join('|');
-const isEmpty = g => g.every(r => r.every(v => !v));
 const uid = () => Math.random().toString(36).slice(2, 10);
 const randSeed = () => Math.floor(Math.random() * 1e9);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
@@ -362,7 +362,14 @@ function pushUndo() {
   if (h.undo.length > MAX_UNDO) h.undo.shift();
   h.redo = [];
 }
-function undo() { const h = state.history; if (!h.undo.length) return; h.redo.push(snapshot()); restore(h.undo.pop()); changed(); }
+function undo() {
+  const h = state.history, now = JSON.stringify(showToJSON());
+  while (h.undo.length && JSON.stringify(JSON.parse(h.undo.at(-1)).show) === now) h.undo.pop(); // a field was only selected
+  if (!h.undo.length) return;
+  h.redo.push(snapshot());
+  restore(h.undo.pop());
+  changed();
+}
 function redo() { const h = state.history; if (!h.redo.length) return; h.undo.push(snapshot()); restore(h.redo.pop()); changed(); }
 function edit(fn) { pushUndo(); fn(); changed(); }
 
@@ -465,7 +472,7 @@ function drawThumb(canvas, g, scale = 2) {
 }
 
 /* ================================================================ preview */
-const pv = {t0: performance.now(), lastKey: '', idx: 0};
+const pv = {t0: performance.now(), lastKey: '', idx: 0, at: null}; // at: the place of the playhead
 let playlist = {items: [], total: 0}; // badge messages in playback order, with durations
 
 function tickerDuration(c) { return (gw(c.image) + W) / SCROLL_PPS[c.speed - 1]; }
@@ -508,6 +515,7 @@ function seek(frame, ticker = -1) {
   const at = !it ? 0 : it.t0 + (it.kind === 'ticker' ? 0 : (frame - it.start) / fps() + 0.001);
   pv.t0 = performance.now() - at * 1000;
   if (!state.playing && frame >= 0) state.pausedFrame = frame;
+  view.jumped = true;
   pv.lastKey = '';
 }
 function seekSelection() {
@@ -537,15 +545,20 @@ function applyMarquee(g, t) {
 }
 function previewTick(now) {
   const s = show(), t = Math.max(0, now - pv.t0) / 1000, frames = plan?.frames || [], list = nowPlaying();
-  let g = blank(), idx = -1, tickerIdx = -1;
+  let g = blank(), idx = -1, tickerIdx = -1, share = 0.5; // share of the frame or scrolling text that is over
   if (!state.playing) {
     idx = Math.min(state.pausedFrame ?? 0, frames.length - 1);
     if (idx >= 0) g = frames[idx];
   } else if (list.total > 0) {
     const tt = t % list.total;
     const it = list.items.find(x => tt < x.t0 + x.dur) || list.items[list.items.length - 1];
-    if (it.kind === 'ticker') { g = tickerFrame(it.clip, tt - it.t0); tickerIdx = it.index; }
-    else { idx = it.start + Math.min(it.length - 1, Math.floor((tt - it.t0) * fps())); g = frames[idx] || blank(); }
+    if (it.kind === 'ticker') { g = tickerFrame(it.clip, tt - it.t0); tickerIdx = it.index; share = (tt - it.t0) / it.dur; }
+    else {
+      const over = (tt - it.t0) * fps();
+      idx = it.start + Math.min(it.length - 1, Math.floor(over));
+      share = Math.min(1, over - (idx - it.start));
+      g = frames[idx] || blank();
+    }
   }
   if (idx >= 0) pv.idx = idx;
   if (state.playing && s.blink && Math.floor(t * 2) % 2) g = blank();
@@ -554,19 +567,21 @@ function previewTick(now) {
   if (key !== pv.lastKey) {
     drawLeds($('#previewCanvas'), g);
     pv.lastKey = key;
-    $$('.film.playing').forEach(e => e.classList.remove('playing'));
+    $$('#track .playing').forEach(e => e.classList.remove('playing'));
     (idx >= 0 ? $(`.film[data-i="${idx}"]`) : tickerIdx >= 0 ? $(`.film[data-ticker="${tickerIdx}"]`) : null)?.classList.add('playing');
+    const seg = tickerIdx >= 0 ? {kind: 'clip', index: tickerIdx} : (plan?.segments || []).find(x => idx >= x.start && idx < x.start + x.length);
+    if (seg) $({clip: `#track [data-clip="${seg.index}"]`, transition: `#track [data-trans="${seg.index}"]`, loop: '#track [data-loop]'}[seg.kind])?.classList.add('playing');
   }
+  movePlayhead(idx >= 0 || tickerIdx >= 0 ? {frame: idx, ticker: tickerIdx, share} : null);
   requestAnimationFrame(previewTick);
 }
 function updatePreviewInfo() {
   renderTiming(); // depends on the number of frames, too
-  const n = plan?.frames.length || 0, m = plan?.parts.length || 0;
-  let txt = `${n} frame${n === 1 ? '' : 's'} · ${m} badge message${m === 1 ? '' : 's'} · ${fpsText()} fps · loop ${playlist.total.toFixed(1)} s`;
+  const scrolls = playlist.items.some(x => x.kind === 'ticker'); // their speed is approximated
+  let txt = `${fpsText()} frames/s · loop ${scrolls ? '≈ ' : ''}${playlist.total.toFixed(1)} s`;
   const part = state.rehearse && selectedItem();
-  if (!state.playing) txt = `Paused at frame ${(state.pausedFrame ?? 0) + 1} · ${txt}`;
+  if (!state.playing) txt = `Paused at frame ${Math.max(1, Math.min((state.pausedFrame ?? 0) + 1, plan?.frames.length || 1))} · ${txt}`;
   else if (part) txt = `Looping ${part.kind === 'ticker' ? 'the scrolling text' : `frames ${part.start + 1}–${part.start + part.length}`} (${part.dur.toFixed(1)} s) · ${txt}`;
-  if (playlist.items.some(x => x.kind === 'ticker')) txt += ' · scrolling speed approximated';
   $('#previewInfo').textContent = txt;
   $('#playBtn').textContent = state.playing ? '❚❚ Pause' : '▶ Play';
   $('#rehearseBtn').classList.toggle('active', state.rehearse);
@@ -598,21 +613,6 @@ function clipLabel(c) {
   if (c.type === 'life') return SCENE_FRAMES[c.start] ? `✦ ${LIFE_STARTS[c.start]}` : `✦ Life${c.start === 'previous' ? ' (from previous)' : ''}`;
   return `${CLIP_INFO[c.type].icon} ${CLIP_INFO[c.type].name}`;
 }
-function transChip(t, attrs, selected, frames, loop = false) {
-  const active = t && t.type !== 'cut';
-  const type = active ? t.type : 'cut', icon = TRANS_INFO[type][0], name = transName(type);
-  const label = active ? `<b>${loop ? '↺ ' : ''}${icon}</b><span>${name} · ${frames}</span>`
-    : `<b>${loop ? '↺ ' : ''}＋</b><span>${loop ? 'Loop transition' : 'Transition'}</span>`;
-  const title = loop ? 'Transition from the last clip back to the first' : 'Transition between these clips';
-  return `<button class="trans ${active ? 'active-kind' : ''} ${selected ? 'selected' : ''}" ${attrs} title="${title}. Click to ${active ? 'change' : 'add'}.">${label}</button>`;
-}
-const fixedChip = loop => `<span class="trans fixed" title="Scrolling texts are their own badge message, so they always join with a cut."><b>${loop ? '↺ ' : ''}✂</b><span>Cut</span></span>`;
-function clipThumb(c, i) {
-  if (isTicker(c)) return gw(c.image) > W ? viewport(c.image, 0) : centerInto(c.image);
-  const seg = segmentFor('clip', i)[0];
-  return seg && plan.frames[seg.start] ? plan.frames[seg.start] : blank();
-}
-
 /** Redraws wait while the mouse button is down: replacing the element under it would end the click or drag.
  * That happens when a text field loses the focus, and when the server answers during a drag. */
 const redraw = {pressed: false, waiting: new Set()};
@@ -627,100 +627,190 @@ function releaseRedraw() {
   waiting.forEach(render => render());
 }
 
+/* One track holds the badge messages, the clips and transitions, and the frames. All of them get their
+ * places from the same layout, so every clip encloses its own frames, and everything scrolls together. */
+const ZOOMS = [14, 26, 48, 70, 92], NORMAL_ZOOM = 48; // width of a frame; its picture is 4 pixels narrower
+const TICKER_W = 130, WAITING_W = 110, MESSAGE_GAP = 10; // WAITING_W: a clip whose frames are not computed yet
+const view = {zoom: NORMAL_ZOOM, layout: null, playhead: 0, holdUntil: 0, offset: 0, scrolled: 0, jumped: false, reveal: false};
+
+function layoutTimeline(fw) {
+  const starts = new Set((plan?.parts || []).filter(p => p.kind === 'animation').map(p => p.start));
+  const at = {fw, frames: [], clips: [], transitions: [], loop: null, end: 0};
+  const place = seg => {
+    if (!seg?.length) return null;
+    for (let i = seg.start; i < seg.start + seg.length; i++) {
+      if (at.end && starts.has(i)) at.end += MESSAGE_GAP;
+      at.frames[i] = at.end;
+      at.end += fw;
+    }
+    return {left: at.frames[seg.start], right: at.end};
+  };
+  const block = width => { const left = at.end; at.end += width; return {left, right: at.end}; };
+  clips().forEach((c, i) => {
+    at.transitions[i] = i ? place(segmentFor('transition', i)[0]) : null;
+    if (isTicker(c)) {
+      if (at.end) at.end += MESSAGE_GAP;
+      at.clips[i] = block(TICKER_W);
+    } else at.clips[i] = place(segmentFor('clip', i)[0]) || block(WAITING_W);
+  });
+  at.loop = place(segmentFor('loop', -1)[0]);
+  return at;
+}
+/** Width of a frame at the chosen zoom; "fit" shows the whole show at once if possible. */
+function frameWidth() {
+  if (view.zoom !== 'fit') return view.zoom;
+  const fixed = layoutTimeline(0), n = Object.keys(fixed.frames).length;
+  return Math.max(6, Math.min(ZOOMS.at(-1), Math.floor(($('#trackScroll').clientWidth - fixed.end - 60) / Math.max(1, n))));
+}
+function setZoom(zoom) {
+  view.zoom = zoom;
+  localStorage.setItem(ZOOM_KEY, String(zoom));
+  renderTimeline();
+  const scroller = $('#trackScroll');
+  movePlayhead(); // to its place at the new zoom
+  scroller.scrollLeft = view.playhead - scroller.clientWidth / 2;
+  view.scrolled = scroller.scrollLeft;
+}
+function zoomBy(step) {
+  const fw = view.layout?.fw || NORMAL_ZOOM;
+  const next = step > 0 ? ZOOMS.find(z => z > fw) : ZOOMS.findLast(z => z < fw);
+  if (next) setZoom(next);
+}
+
+const place = ({left, right}) => `style="left:${left + 1}px;width:${right - left - 2}px"`;
+const sizeClass = ({left, right}) => (right - left < 34 ? 'tiny' : right - left < 84 ? 'narrow' : '');
+
+function transitionBlock(t, i, box, at, loop = false) {
+  const attrs = loop ? 'data-loop="1"' : `data-trans="${i}"`;
+  const selected = state.sel.kind === (loop ? 'loop' : 'transition') && (loop || state.sel.index === i) ? 'selected' : '';
+  const type = t?.type || 'cut', where = loop ? 'from the last clip back to the first' : 'between these clips';
+  if (box) {
+    const n = segFrames(loop ? 'loop' : 'transition', loop ? -1 : i);
+    return `<button class="trans block ${selected} ${sizeClass(box)}" ${attrs} ${place(box)} title="${transName(type)}, ${n} frames: transition ${where}. Click to change.">
+      <span class="block-label"><b>${loop ? '↺ ' : ''}${TRANS_INFO[type][0]}</b> <span class="block-name">${transName(type)}</span><span class="block-meta">${n} frames</span></span></button>`;
+  }
+  // No frames: a cut, or not computed yet. A button sits on the joint.
+  const left = loop ? at.end + 26 : (at.clips[i].left + at.clips[i - 1].right) / 2;
+  if (loop ? loopFixed() : fixedCut(i)) {
+    return loop ? '' : `<span class="trans joint fixed" style="left:${left}px" title="Scrolling texts are their own badge message, so they always join with a cut.">✂</span>`;
+  }
+  return `<button class="trans joint ${selected} ${loop ? 'loop' : ''}" ${attrs} style="left:${left}px" title="Cut ${where}. Click to add a transition." aria-label="Add a transition">${loop ? '↺ ' : ''}+</button>`;
+}
+
 function renderTimeline() {
   if (postponed(renderTimeline)) return;
-  const s = show(), list = clips(), frames = plan?.frames || [];
-  let html = '';
-  list.forEach((clip, i) => {
-    if (i > 0 && s.messages === 'manual' && clip.new_message && !isTicker(clip) && !isTicker(list[i - 1])) {
-      html += '<span class="msg-break" title="A new badge message starts here">new message</span>';
-    }
-    if (i > 0) html += fixedCut(i) ? fixedChip(false) : transChip(clip.transition, `data-trans="${i}"`, state.sel.kind === 'transition' && state.sel.index === i, segFrames('transition', i));
-    const sel = state.sel.kind === 'clip' && state.sel.index === i;
-    const del = list.length > 1 ? `<button class="clip-del" data-del-clip="${i}" title="Delete this clip (Ctrl+Z undoes)">✕</button>` : '';
-    const meta = isTicker(clip) ? `scrolls ≈ ${tickerDuration(clip).toFixed(0)} s` : `${segFrames('clip', i)} frames`;
-    html += `<div class="clip ${sel ? 'selected' : ''}" data-clip="${i}" data-type="${clip.type}" draggable="true">${del}
-      <span class="clip-title">${esc(clipLabel(clip))}</span>
-      <canvas></canvas>
-      <span class="clip-meta">${meta}</span></div>`;
-  });
-  html += loopFixed() ? fixedChip(true) : transChip(s.timeline.loop, 'data-loop="1"', state.sel.kind === 'loop', segFrames('loop', -1), true);
-  const strip = $('#clipStrip');
-  strip.innerHTML = html;
-  $$('.clip', strip).forEach(el => { const i = Number(el.dataset.clip); drawThumb($('canvas', el), clipThumb(list[i], i)); });
+  const s = show(), list = clips(), frames = plan?.frames || [], parts = plan?.parts || [], segs = plan?.segments || [];
+  const at = view.layout = layoutTimeline(frameWidth()), track = $('#track');
+  track.style.width = `${at.end + (loopFixed() ? 8 : 60)}px`;
+  track.style.setProperty('--fw', `${at.fw}px`);
+  track.style.setProperty('--fh', `${Math.max(9, Math.round((at.fw - 4) / 4))}px`);
+
+  $('#clipStrip').innerHTML = list.map((clip, i) => {
+    const box = at.clips[i], selected = state.sel.kind === 'clip' && state.sel.index === i, n = segFrames('clip', i);
+    const meta = isTicker(clip) ? `scrolls ≈ ${tickerDuration(clip).toFixed(0)} s` : n ? `${n} frame${n === 1 ? '' : 's'} · ${(n / fps()).toFixed(1)} s` : '…';
+    const del = list.length > 1 ? `<button class="clip-del" data-del-clip="${i}" title="Delete this clip (Ctrl+Z undoes)" aria-label="Delete this clip">✕</button>` : '';
+    return `${i ? transitionBlock(clip.transition, i, at.transitions[i], at) : ''}
+      <div class="clip block ${selected ? 'selected' : ''} ${sizeClass(box)} ${i && !at.transitions[i] && !fixedCut(i) ? 'after-joint' : ''}" data-clip="${i}" data-type="${clip.type}" draggable="true" ${place(box)} title="${esc(clipLabel(clip))}, ${meta}. Drag to rearrange.">
+        <span class="block-label"><span class="block-name">${esc(clipLabel(clip))}</span><span class="block-meta">${meta}</span></span>${del}</div>`;
+  }).join('') + transitionBlock(s.timeline.loop, -1, at.loop, at, true);
 
   // budget: frames of the whole show and badge messages
-  const n = frames.length, max = plan?.maxFrames || INFO.maxAnimationFrames, parts = plan?.parts || [];
-  const probs = problems();
+  const n = frames.length, max = plan?.maxFrames || INFO.maxAnimationFrames, probs = problems();
   $('#budgetFill').style.width = `${Math.min(100, (n / max) * 100)}%`;
   $('#budgetText').textContent = !plan ? 'Computing frames…' : plan.error ? `⚠ ${plan.error}`
-    : `${n} / ${max} frames · ${parts.length} of ${INFO.maxMessages} badge messages`;
+    : `${n} / ${max} frames · ${parts.length} / ${INFO.maxMessages} messages`;
   $('#budget').classList.toggle('over', probs.length > 0);
   $('#budget').title = probs.length ? probs.join('\n') : 'Frames of the whole show. The badge memory holds about 123 frames in up to 8 messages.';
 
-  // badge messages
-  const bar = $('#messageBar');
-  bar.innerHTML = parts.map((p, k) => {
-    if (p.kind === 'ticker') {
-      return `<span class="msg ticker" style="flex-grow:6" title="Badge message ${k + 1}: scrolling text, ${p.width} px">M${k + 1} · ⇠ text</span>`;
-    }
-    const over = p.length > INFO.maxAnimationFrames;
-    return `<span class="msg ${over ? 'over' : ''}" style="flex-grow:${p.length}" title="Badge message ${k + 1}: frames ${p.start + 1}–${p.start + p.length}${over ? ` (too many, at most ${INFO.maxAnimationFrames})` : ''}">M${k + 1} · ${p.length}</span>`;
+  // badge messages, each exactly above its frames
+  $('#messageBar').innerHTML = parts.map((p, k) => {
+    const ticker = p.kind === 'ticker', box = ticker ? at.clips[p.index] : {left: at.frames[p.start], right: at.frames[p.start + p.length - 1] + at.fw};
+    if (!box || !Number.isFinite(box.left + box.right)) return ''; // the clips have changed meanwhile
+    const over = !ticker && p.length > INFO.maxAnimationFrames;
+    const title = ticker ? `scrolling text, ${p.width} px` : `frames ${p.start + 1}–${p.start + p.length}${over ? ` (too many, at most ${INFO.maxAnimationFrames})` : ''}`;
+    return `<span class="msg ${ticker ? 'ticker' : ''} ${over ? 'over' : ''}" ${place(box)} title="Badge message ${k + 1}: ${title}"><span>M${k + 1}${ticker ? '' : ` · ${p.length}`}</span></span>`;
   }).join('');
 
-  // filmstrip: every frame as the badge plays it, plus one tile per scrolling text
-  const film = $('#filmstrip'), segs = plan?.segments || [], scrolled = film.scrollLeft;
-  const selected = (kind, index) => (kind === state.sel.kind && index === state.sel.index ? ' selected' : '');
-  film.textContent = '';
-  parts.forEach((p, k) => {
+  // every frame as the badge plays it, and one picture per scrolling text
+  const film = $('#filmstrip'), tiles = [], every = at.fw >= 26 ? 1 : 5;
+  const tile = (left, picture, label, seg) => {
+    const el = document.createElement('div'), canvas = document.createElement('canvas'), chosen = seg && seg.kind === state.sel.kind && seg.index === state.sel.index;
+    el.className = `film${chosen ? ' selected' : ''}`;
+    el.style.left = `${left}px`;
+    drawThumb(canvas, picture, at.fw > 60 ? 2 : 1);
+    el.append(canvas, label);
+    tiles.push(el);
+    return el;
+  };
+  for (const p of parts) {
     if (p.kind === 'ticker') {
       const c = list[p.index];
-      if (!isTicker(c)) return;
-      const el = document.createElement('div');
-      el.className = 'film ticker-film msg-start' + selected('clip', p.index);
+      if (!isTicker(c)) continue;
+      const el = tile(at.clips[p.index].left, gw(c.image) > W ? viewport(c.image, 0) : centerInto(c.image), '⇠ scrolls', {kind: 'clip', index: p.index});
+      el.classList.add('ticker-film');
       el.dataset.ticker = p.index;
-      el.dataset.m = `M${k + 1}`;
-      el.style.setProperty('--seg', CLIP_INFO.ticker.color);
-      const cv = document.createElement('canvas');
-      drawThumb(cv, gw(c.image) > W ? viewport(c.image, 0) : centerInto(c.image), 1);
-      el.append(cv, '⇠ scrolls');
-      film.append(el);
-      return;
+      continue;
     }
     for (let i = p.start; i < p.start + p.length; i++) {
-      const seg = segs.find(x => i >= x.start && i < x.start + x.length);
-      const el = document.createElement('div');
-      el.className = 'film' + (i === p.start ? ' msg-start' : '') + (i - p.start >= INFO.maxAnimationFrames ? ' over' : '') + (seg ? selected(seg.kind, seg.index) : '');
+      if (at.frames[i] === undefined || !frames[i]) continue;
+      const el = tile(at.frames[i], frames[i], every === 1 || (i + 1) % every === 0 ? String(i + 1) : '', segs.find(x => i >= x.start && i < x.start + x.length));
       el.dataset.i = i;
-      if (i === p.start) el.dataset.m = `M${k + 1}`;
-      const clipType = seg?.kind === 'clip' ? list[seg.index]?.type : null; // segments may lag behind edits
-      el.style.setProperty('--seg', !seg ? '' : clipType ? CLIP_INFO[clipType].color : '#555a66');
-      const cv = document.createElement('canvas');
-      drawThumb(cv, frames[i], 1);
-      el.append(cv, String(i + 1));
-      film.append(el);
+      el.classList.toggle('over', i - p.start >= INFO.maxAnimationFrames);
     }
-  });
-  film.scrollLeft = scrolled;
-  const marked = $$('.selected', film), key = `${state.sel.kind} ${state.sel.index}`;
-  if (marked.length && film.dataset.shown !== key) { // scroll to a new selection
-    film.dataset.shown = key;
-    const box = film.getBoundingClientRect(), left = marked[0].getBoundingClientRect().left, right = marked.at(-1).getBoundingClientRect().right;
-    if (left < box.left || right > box.right) film.scrollLeft += left - box.left - 12;
   }
+  film.replaceChildren(...tiles);
+  $('#zoomFit').classList.toggle('active', view.zoom === 'fit');
+  $('#zoomOut').disabled = at.fw <= ZOOMS[0];
+  $('#zoomIn').disabled = at.fw >= ZOOMS.at(-1);
   pv.lastKey = '';
 }
 
+/** Put the playhead where the preview is, and let the track fly along below it. */
+function movePlayhead(now = pv.at) {
+  const at = view.layout, head = $('#playhead'), scroller = $('#trackScroll');
+  pv.at = now;
+  const start = !now || !at ? undefined : now.ticker >= 0 ? at.clips[now.ticker]?.left : at.frames[now.frame];
+  head.hidden = start === undefined;
+  if (head.hidden) return;
+  const x = view.playhead = start + now.share * (now.ticker >= 0 ? TICKER_W : at.fw), width = scroller.clientWidth;
+  head.style.transform = `translateX(${x}px)`;
+
+  const left = scroller.scrollLeft, target = Math.max(0, Math.min(scroller.scrollWidth - width, x - width / 2));
+  if (redraw.pressed || performance.now() < view.holdUntil) { view.offset = left - target; return; } // the user is busy here
+  if (view.jumped) { // to another place: glide there, unless it is in view while the preview is paused
+    view.jumped = false;
+    view.offset = left - target;
+    view.reveal = x < left + 20 || x > left + width - 20;
+  }
+  if (!state.playing && !view.reveal) { view.offset = left - target; return; }
+  if (Math.abs(view.offset) < 1) view.reveal = false;
+  view.offset = Math.abs(view.offset) < 1 ? 0 : view.offset * 0.85; // glide back after the user has scrolled
+  scroller.scrollLeft = target + view.offset;
+  view.scrolled = scroller.scrollLeft;
+}
+
+function selectFrame(i) {
+  const seg = (plan?.segments || []).find(x => i >= x.start && i < x.start + x.length);
+  if (!seg) return;
+  if (seg.kind === 'clip' && clips()[seg.index]?.type === 'drawing') state.drawFrame = Math.min(i - seg.start, clips()[seg.index].frames.length - 1);
+  select(seg.kind === 'loop' ? {kind: 'loop', index: -1} : {kind: seg.kind, index: seg.index}, true);
+}
+
 function setupTimeline() {
-  const strip = $('#clipStrip');
-  let dragFrom = null;
+  const track = $('#track'), scroller = $('#trackScroll'), film = $('#filmstrip');
+  let dragFrom = null, edge = 0; // edge: -1 or 1 while a clip is held at the left or right end of the track
+  const scrollAtEdge = () => {
+    if (dragFrom === null) return;
+    scroller.scrollLeft += edge * 12;
+    requestAnimationFrame(scrollAtEdge);
+  };
   document.addEventListener('pointerdown', e => { redraw.pressed = !!e.target.closest('button, select, .clip, .film'); }, true);
   window.addEventListener('pointerup', () => setTimeout(releaseRedraw)); // after the click
   window.addEventListener('pointercancel', () => { if (dragFrom === null) releaseRedraw(); }); // also comes when a drag starts
   document.addEventListener('change', e => { // the list of a select may swallow the pointerup
     if (e.target.matches('select')) { redraw.pressed = false; setTimeout(releaseRedraw); }
   }, true);
-  strip.addEventListener('click', e => {
+  track.addEventListener('click', e => {
     const d = e.target.closest('[data-del-clip]');
     if (d) { e.stopPropagation(); return deleteClip(Number(d.dataset.delClip)); }
     const c = e.target.closest('[data-clip]'), t = e.target.closest('[data-trans]'), l = e.target.closest('[data-loop]');
@@ -729,33 +819,52 @@ function setupTimeline() {
     else if (l) select({kind: 'loop', index: -1});
   });
 
+  // The track stops flying while the user points at it or scrolls it.
+  const hold = ms => { view.holdUntil = Math.max(view.holdUntil, performance.now() + ms); };
+  scroller.addEventListener('pointermove', () => hold(1200));
+  scroller.addEventListener('scroll', () => { if (Math.abs(scroller.scrollLeft - view.scrolled) > 2) { view.scrolled = scroller.scrollLeft; hold(3000); } });
+  scroller.addEventListener('wheel', e => {
+    if (!e.ctrlKey && !e.metaKey) return;
+    e.preventDefault();
+    if (e.timeStamp - (view.wheeled || 0) > 150) { view.wheeled = e.timeStamp; zoomBy(-e.deltaY); }
+  }, {passive: false});
+  $('#zoomIn').addEventListener('click', () => zoomBy(1));
+  $('#zoomOut').addEventListener('click', () => zoomBy(-1));
+  $('#zoomFit').addEventListener('click', () => setZoom(view.zoom === 'fit' ? NORMAL_ZOOM : 'fit'));
+  const saved = localStorage.getItem(ZOOM_KEY);
+  view.zoom = saved === 'fit' ? saved : ZOOMS.includes(Number(saved)) ? Number(saved) : NORMAL_ZOOM;
+
   /** New position of the dragged clip: that of the clip under the mouse, or the gap between two clips. */
   const landing = e => {
     const el = e.target.closest ? e.target : e.target.parentElement; // Firefox may report a text node
     const over = el.closest('[data-clip]');
     if (over) return Number(over.dataset.clip);
     const middle = c => { const r = c.getBoundingClientRect(); return r.left + r.width / 2; };
-    const before = $$('.clip', strip).filter(c => middle(c) < e.clientX).length;
+    const before = $$('.clip', track).filter(c => middle(c) < e.clientX).length;
     return before > dragFrom ? before - 1 : before;
   };
-  const mark = to => $$('.clip', strip).forEach((c, i) => {
+  const mark = to => $$('.clip', track).forEach((c, i) => {
     c.classList.toggle('drop-before', i === to && to < dragFrom);
     c.classList.toggle('drop-after', i === to && to > dragFrom);
   });
-  strip.addEventListener('dragstart', e => {
+  track.addEventListener('dragstart', e => {
     const c = e.target.closest('[data-clip]');
     if (!c) return;
     dragFrom = Number(c.dataset.clip);
     e.dataTransfer.effectAllowed = 'move';
     e.dataTransfer.setData('text/plain', clipLabel(clips()[dragFrom])); // some browsers do not drag without data
+    edge = 0;
+    requestAnimationFrame(scrollAtEdge);
   });
-  strip.addEventListener('dragover', e => {
+  track.addEventListener('dragover', e => {
     if (dragFrom === null) return;
     e.preventDefault();
     mark(landing(e));
+    const box = scroller.getBoundingClientRect();
+    edge = e.clientX < box.left + 50 ? -1 : e.clientX > box.right - 50 ? 1 : 0;
   });
-  strip.addEventListener('dragleave', e => { if (!strip.contains(e.relatedTarget)) mark(-1); });
-  strip.addEventListener('drop', e => {
+  track.addEventListener('dragleave', e => { if (!track.contains(e.relatedTarget)) { mark(-1); edge = 0; } });
+  track.addEventListener('drop', e => {
     if (dragFrom === null) return;
     e.preventDefault();
     const from = dragFrom, to = landing(e);
@@ -764,7 +873,7 @@ function setupTimeline() {
     releaseRedraw();
     if (to !== from) edit(() => moveClip(from, to));
   });
-  strip.addEventListener('dragend', () => { mark(-1); dragFrom = null; releaseRedraw(); });
+  track.addEventListener('dragend', () => { mark(-1); dragFrom = null; releaseRedraw(); });
 
   const toggle = (menu, other) => { $(other).hidden = true; $(menu).hidden = !$(menu).hidden; };
   $('#addClipBtn').addEventListener('click', () => toggle('#addClipMenu', '#templateMenu'));
@@ -781,18 +890,23 @@ function setupTimeline() {
     $('#templateMenu').hidden = true;
     if (b.dataset.template !== 'cancel') addTemplate(b.dataset.template);
   });
-  $('#filmstrip').addEventListener('click', e => {
+
+  // Click a frame to stop there, or drag along the frames to scrub.
+  let scrubbed = -1;
+  film.addEventListener('pointerdown', () => { scrubbed = -1; });
+  film.addEventListener('pointermove', e => {
+    const f = e.buttons === 1 && e.target.closest('.film[data-i]');
+    if (!f || !redraw.pressed || Number(f.dataset.i) === (state.playing ? -1 : state.pausedFrame)) return;
+    scrubbed = Number(f.dataset.i);
+    togglePlay(scrubbed);
+  });
+  window.addEventListener('pointerup', () => { if (scrubbed >= 0) { selectFrame(scrubbed); scrubbed = -1; } });
+  film.addEventListener('click', e => {
     const f = e.target.closest('.film');
     if (!f) return;
     if (f.dataset.ticker !== undefined) return select({kind: 'clip', index: Number(f.dataset.ticker)});
-    const i = Number(f.dataset.i);
-    togglePlay(i);
-    const seg = (plan?.segments || []).find(x => i >= x.start && i < x.start + x.length);
-    if (seg) {
-      const sel = seg.kind === 'loop' ? {kind: 'loop', index: -1} : {kind: seg.kind, index: seg.index};
-      if (seg.kind === 'clip' && clips()[seg.index]?.type === 'drawing') state.drawFrame = Math.min(i - seg.start, clips()[seg.index].frames.length - 1);
-      select(sel, true);
-    }
+    togglePlay(Number(f.dataset.i));
+    selectFrame(Number(f.dataset.i));
   });
 }
 
@@ -854,8 +968,6 @@ function select(sel, keepPreview = false) {
   state.sel = sel;
   if (!keepPreview) state.drawFrame = 0;
   fixSelection();
-  // The filmstrip scrolls to the selection and the preview jumps to it, unless a frame was clicked there.
-  $('#filmstrip').dataset.shown = keepPreview ? `${state.sel.kind} ${state.sel.index}` : '';
   if (!keepPreview) seekSelection();
   renderTimeline(); renderEditorPanel(); renderInspector(); updatePreviewInfo();
 }
@@ -1132,98 +1244,89 @@ function setupEditor() {
 /* ================================================================ inspector */
 const num = (v, lo, hi, d) => Math.max(lo, Math.min(hi, Number.isFinite(Number(v)) && v !== '' ? Number(v) : d));
 const secs = n => `≈ ${(n / fps()).toFixed(1)} s`;
+const duration = n => `<span class="time">${secs(n)}</span>`;
 const NUMERIC_KEYS = ['every', 'raise', 'step', 'hold', 'move', 'generations', 'skip', 'frames', 'speed'];
 
-const options = (names, value) => Object.entries(names).map(([k, v]) => `<option value="${k}" ${value === k ? 'selected' : ''}>${v}</option>`).join('');
-const selectField = (label, k, names, value) => `<label class="field">${label} <select data-k="${k}">${options(names, value)}</select></label>`;
-const numberField = (label, k, lo, hi, value, hint = '') => `<label class="field">${label} <span class="muted">${hint}</span><input type="number" data-k="${k}" min="${lo}" max="${hi}" value="${value}"></label>`;
+const options = (names, value) => Object.entries(names).map(([k, v]) => `<option value="${k}" ${String(value) === k ? 'selected' : ''}>${v}</option>`).join('');
+/** One line of the inspector: name, control, and what follows it (a unit, a duration or a button). */
+const field = (label, control, after = '') => `<label class="field"><span class="name">${label}</span><span class="control">${control}${after && `<span class="after">${after}</span>`}</span></label>`;
+const selectField = (label, k, names, value, after) => field(label, `<select data-k="${k}">${options(names, value)}</select>`, after);
+const numberField = (label, k, lo, hi, value, unit = '', extra = '') => field(label, `<input type="number" data-k="${k}" min="${lo}" max="${hi}" value="${value}" ${extra}>`, unit);
+const framesField = (label, k, lo, hi, value) => numberField(label, k, lo, hi, value, `frames ${duration(value)}`);
+const textField = (c, max) => field('Text', `<input type="text" data-k="text" value="${esc(c.text)}" maxlength="${max}">`);
+const checkField = (k, on, label) => `<label class="check"><input type="checkbox" data-k="${k}" ${on ? 'checked' : ''}> ${label}</label>`;
+const group = (title, ...fields) => `<div class="group"><h3>${title}</h3>${fields.join('')}</div>`;
+
 function fontFields(c) {
   const onGround = c.motion === 'jump' || c.motion === 'pixels';
-  return `<div class="row2">${selectField('Font', 'font', FONTS, c.font)}
-      <label class="field">Letter gap <input type="number" data-k="gap" min="0" max="8" value="${c.gap}" placeholder="auto"></label></div>
-    ${onGround ? '' : `<label class="check">Raise <input type="number" data-k="raise" min="-3" max="3" value="${c.raise}"></label>`}`;
+  return [selectField('Font', 'font', FONTS, c.font), numberField('Letter gap', 'gap', 0, 8, c.gap, 'pixels', 'placeholder="auto"'),
+    onGround ? '' : numberField('Raise by', 'raise', -3, 3, c.raise, 'pixels')].join('');
 }
 function lookFields(c) {
   const n = clips().length;
   if (showsNext(c)) {
     let next = clips().indexOf(c);
     for (let k = 0; k < n && showsNext(clips()[next]); k++) next = (next + 1) % n;
-    return lookOf(clips()[next]).invert === 'none' ? '<p class="hint">Border and inversion are those of the next clip.</p>'
-      : `<label class="check"><input type="checkbox" data-k="inverted" ${c.inverted === false ? '' : 'checked'}> Inverted like the next clip</label>
-        <p class="hint">Otherwise, the inversion comes with the transition after this pause.</p>`;
+    return group('Look', lookOf(clips()[next]).invert === 'none' ? '<p class="hint">Border and inversion are those of the next clip.</p>'
+      : `${checkField('inverted', c.inverted !== false, 'Inverted like the next clip')}
+        <p class="hint">Otherwise, the inversion comes with the transition after this pause.</p>`);
   }
-  return `<h3>Look</h3>
-    ${isTicker(c) ? selectField('Border', 'border', {none: 'None', ants: 'Marching ants'}, lookOf(c).border === 'none' ? 'none' : 'ants')
-      : `<div class="row2">${selectField('Border', 'border', BORDERS, c.border)}${selectField('Invert', 'invert', INVERSIONS, c.invert)}</div>`}
-    ${n > 1 ? `<div class="row2"><button class="ghost" data-act="borderForAll" title="Use this border for the whole show">For all clips</button>
-      ${isTicker(c) ? '' : '<button class="ghost" data-act="invertForAll" title="Use this inversion for the whole show">For all clips</button>'}</div>` : ''}`;
+  const forAll = (act, what) => (n > 1 ? `<button class="ghost small" data-act="${act}" title="Use this ${what} for all clips">For all</button>` : '');
+  return group('Look', isTicker(c)
+    ? selectField('Border', 'border', {none: 'None', ants: 'Marching ants'}, lookOf(c).border === 'none' ? 'none' : 'ants', forAll('borderForAll', 'border'))
+    : selectField('Border', 'border', BORDERS, lookOf(c).border, forAll('borderForAll', 'border')) + selectField('Invert', 'invert', INVERSIONS, lookOf(c).invert, forAll('invertForAll', 'inversion')));
 }
 
 function inspectorForClip(c, i) {
   const n = clips().length;
   let body = '';
   if (c.type === 'text') {
-    body = `
-      <label class="field">Text <input type="text" data-k="text" value="${esc(c.text)}" maxlength="200"></label>
-      ${fontFields(c)}
-      ${selectField('Outline', 'outline', OUTLINES, c.outline)}
-      ${selectField('Motion', 'motion', MOTIONS, c.motion)}
-      ${c.motion.startsWith('scroll') || c.motion === 'run' ? selectField('Enter from', 'from', {right: 'Right', left: 'Left'}, c.from) : ''}
-      ${c.motion.startsWith('scroll') ? numberField('Pixels per frame', 'step', 1, 8, c.step, '(higher = faster, fewer frames)') : ''}
-      ${MOVES.includes(c.motion) ? numberField('Move for (frames)', 'move', 4, 120, c.move, secs(c.move)) : ''}
-      ${c.motion !== 'scroll_through' ? numberField({still: 'Show for (frames)', run: 'Stay in between (frames)', jump: 'Stand still before (frames)', pixels: 'Stand still before (frames)'}[c.motion] || 'Hold at the end (frames)', 'hold', c.motion === 'still' ? 1 : 0, 200, c.hold, secs(c.hold)) : ''}
-      <p class="hint">Long texts that scroll need many frames. A <em>Scrolling text</em> clip has no frame limit.</p>`;
+    const scrolls = c.motion.startsWith('scroll');
+    body = group('Text', textField(c, 200), fontFields(c), selectField('Outline', 'outline', OUTLINES, c.outline))
+      + group('Motion', selectField('Motion', 'motion', MOTIONS, c.motion),
+        scrolls || c.motion === 'run' ? selectField('Enter from', 'from', {right: 'Right', left: 'Left'}, c.from) : '',
+        scrolls ? numberField('Scroll by', 'step', 1, 8, c.step, 'pixels per frame') : '',
+        MOVES.includes(c.motion) ? framesField('Move for', 'move', 4, 120, c.move) : '',
+        c.motion !== 'scroll_through' ? framesField({still: 'Show for', run: 'Stay for', jump: 'First stand for', pixels: 'First stand for'}[c.motion] || 'Then hold for', 'hold', c.motion === 'still' ? 1 : 0, 200, c.hold) : '',
+        scrolls ? '<p class="hint">Long texts need many frames here. A <em>Scrolling text</em> clip has no frame limit.</p>' : '');
   } else if (c.type === 'ticker') {
-    body = `
-      <label class="field">Text <input type="text" data-k="text" value="${esc(c.text)}" maxlength="500"></label>
-      ${fontFields(c)}
-      <div class="row2"><label class="field">Direction <select data-k="direction">
-          <option value="left" ${c.direction === 'left' ? 'selected' : ''}>← to the left</option>
-          <option value="right" ${c.direction === 'right' ? 'selected' : ''}>→ to the right</option></select></label>
-        <label class="field">Scroll speed <input type="number" data-k="speed" min="1" max="8" value="${c.speed}"></label></div>
-      ${c.custom ? '<button class="ghost" data-act="resetTicker">Reset picture to text</button>' : ''}
-      <p class="hint">The badge scrolls this text by itself: no frame limit, even for long texts. It is always its own badge message, so the clips next to it join with a cut.</p>`;
+    body = group('Text', textField(c, 500), fontFields(c), c.custom ? '<button class="ghost" data-act="resetTicker">Reset picture to text</button>' : '')
+      + group('Motion', selectField('Direction', 'direction', {left: '← to the left', right: '→ to the right'}, c.direction),
+        numberField('Speed', 'speed', 1, 8, c.speed, '1 (slow) to 8 (fast)'),
+        '<p class="hint">The badge scrolls this by itself, so it needs no frames. It is always its own badge message and joins its neighbors with a cut.</p>');
   } else if (c.type === 'drawing') {
-    body = `<div class="info-box">Draw the frames of this clip in the editor below. ${c.frames.length} frame${c.frames.length > 1 ? 's' : ''}.</div>`;
+    body = `<p class="hint">Draw the ${c.frames.length === 1 ? 'frame' : `${c.frames.length} frames`} of this clip in the editor below the timeline.</p>`;
   } else if (c.type === 'life') {
-    body = `
-      ${selectField('Start from', 'start', LIFE_STARTS, c.start)}
-      ${c.start === 'own' ? `
-        <div class="row2"><label class="field">Density <input type="number" data-k="density" min="0.05" max="0.8" step="0.05" value="${c.density}"></label>
-          <label class="field">Seed <input type="text" data-k="seed" value="${esc(c.seed)}" placeholder="random"></label></div>
-        <button data-act="randomize">Fill start picture randomly</button>` : ''}
-      ${SCENE_FRAMES[c.start] ? `<p class="hint">Gliders that never collide. It repeats seamlessly after ${SCENE_FRAMES[c.start]} generations.</p>` : ''}
-      <div class="row2">${numberField('Frames', 'generations', 1, 200, c.generations, secs(c.generations))}
-        ${numberField('Generations', 'every', 1, 8, c.every, 'per frame')}</div>
-      ${numberField('Skip the first generations', 'skip', 0, 2000, c.skip)}
-      ${SCENE_FRAMES[c.start] ? '' : selectField('Edges', 'wrap', {1: 'Wrap around (torus)', 0: 'Open (patterns fly away)'}, c.wrap ? '1' : '0')}
-      <label class="check"><input type="checkbox" data-k="stop_on_repeat" ${c.stop_on_repeat ? 'checked' : ''}> Stop when it repeats</label>
-      <label class="check"><input type="checkbox" data-k="backwards" ${c.backwards ? 'checked' : ''}> Then play it backwards</label>`;
+    const scene = SCENE_FRAMES[c.start];
+    body = group('Start', selectField('Start from', 'start', LIFE_STARTS, c.start),
+      c.start === 'own' ? numberField('Density', 'density', 0.05, 0.8, c.density, 'share of lit pixels', 'step="0.05"')
+        + field('Seed', `<input type="text" data-k="seed" value="${esc(c.seed)}" placeholder="random">`) + '<button data-act="randomize">Fill start picture randomly</button>' : '',
+      scene ? `<p class="hint">Gliders that never collide. It repeats seamlessly after ${scene} generations.</p>` : '',
+      numberField('Skip the first', 'skip', 0, 2000, c.skip, 'generations'))
+      + group('Course', framesField('Show for', 'generations', 1, 200, c.generations), numberField('Pace', 'every', 1, 8, c.every, 'generations per frame'),
+        scene ? '' : selectField('Edges', 'wrap', {1: 'Wrap around (torus)', 0: 'Open (patterns fly away)'}, c.wrap ? '1' : '0'),
+        checkField('stop_on_repeat', c.stop_on_repeat, 'Stop when it repeats'), checkField('backwards', c.backwards, 'Then play it backwards'));
   } else {
-    body = `<label class="field">Pause for (frames) <span class="muted">${secs(c.frames)}</span><input type="number" data-k="frames" min="1" max="200" value="${c.frames}"></label>
-      ${selectField('Show', 'show', PAUSE_SHOWS, c.show)}
-      <p class="hint">${c.show === 'next' ? 'Shows the first picture of what follows: the pile, if the next clip rises from one (<em>Resurrection</em>). After the last clip, the show starts again.'
-        : 'Freezes the last picture. After a <em>Collapse</em> into this pause, that is the pile.'}</p>`;
+    body = group('Pause', framesField('Pause for', 'frames', 1, 200, c.frames), selectField('Show', 'show', PAUSE_SHOWS, c.show),
+      `<p class="hint">${c.show === 'next' ? 'The first picture of what follows: the pile, if the next clip rises from one (<em>Resurrection</em>). After the last clip, the show starts again.'
+        : 'Freezes the last picture. After a <em>Collapse</em> into this pause, that is the pile.'}</p>`);
   }
   if (show().messages === 'manual' && i > 0 && !isTicker(c) && !isTicker(clips()[i - 1])) {
     body += `<label class="check new-msg"><input type="checkbox" data-k="new_message" ${c.new_message ? 'checked' : ''}> Start a new badge message here</label>`;
   }
-  return `${body}${lookFields(c)}
-    <div class="clip-actions">
-      <button class="ghost small" data-act="left" ${i === 0 ? 'disabled' : ''}>◀ Earlier</button>
-      <button class="ghost small" data-act="right" ${i === n - 1 ? 'disabled' : ''}>Later ▶</button>
-      <button class="ghost small" data-act="duplicate">⧉ Duplicate</button>
-      <button class="ghost small danger" data-act="delete" ${n === 1 ? 'disabled' : ''}>Delete clip</button>
-    </div>`;
+  return `<div class="clip-actions">
+      <button class="ghost small" data-act="left" title="Move earlier" aria-label="Move earlier" ${i === 0 ? 'disabled' : ''}>◀</button>
+      <button class="ghost small" data-act="right" title="Move later" aria-label="Move later" ${i === n - 1 ? 'disabled' : ''}>▶</button>
+      <button class="ghost small" data-act="duplicate" title="Duplicate this clip" aria-label="Duplicate">⧉</button>
+      <button class="ghost small danger" data-act="delete" title="Delete this clip (Ctrl+Z undoes)" aria-label="Delete" ${n === 1 ? 'disabled' : ''}>✕</button>
+    </div>${body}${lookFields(c)}`;
 }
 
 function transitionFields(t) {
-  const fields = Object.entries(INFO.transitionOptions[t.type] || {}).map(([key, [standard, choices]]) => {
-    const [label, names] = (t.type.startsWith('rise_') && RISE_OPTIONS[key]) || TRANS_OPTIONS[key];
-    const chosen = String(t[key] ?? standard);
-    return `<label class="field">${label} <select data-tk="${key}">${choices.map(v => `<option value="${v}" ${v === chosen ? 'selected' : ''}>${names[v]}</option>`).join('')}</select></label>`;
-  });
-  return fields.length ? `<div class="row2">${fields.join('')}</div>` : '';
+  return Object.entries(INFO.transitionOptions[t.type] || {}).map(([key, [standard, choices]]) => {
+    const [label, names] = (t.type.startsWith('rise_') && RISE_OPTIONS[key]) || TRANS_OPTIONS[key], chosen = String(t[key] ?? standard);
+    return field(label, `<select data-tk="${key}">${choices.map(v => `<option value="${v}" ${v === chosen ? 'selected' : ''}>${names[v]}</option>`).join('')}</select>`);
+  }).join('');
 }
 /** Change the type, and keep only the settings that the new type has, too. */
 function setTransitionType(t, type) {
@@ -1235,28 +1338,32 @@ const flashFrames = t => (t.type === 'flash' && Number(t.flashes) ? 2 * t.flashe
 
 function inspectorForTransition(t, isLoop) {
   t ||= {type: 'cut'};
-  const dir = ['wipe', 'push'].includes(t.type);
   const before = clips()[isLoop ? clips().length - 1 : state.sel.index - 1];
   const pileAppears = t.type.startsWith('rise_') && !showsNext(before);
   const seeded = /dissolve|juggle|sand|snow/.test(t.type) || t.type === 'wipe' && t.edge === 'soft';
-  return `
-    <p class="hint">${isLoop ? 'Plays after the last clip, back to the first frame, so the loop is smooth.' : 'Plays between the previous clip and this one.'}</p>
-    ${TRANS_GROUPS.map(([title, types]) => `${title && `<h4>${title}</h4>`}<div class="type-grid">${types.map(k =>
-      `<button class="${t.type === k ? 'active' : 'ghost'}" data-trans-type="${k}" title="${TRANS_INFO[k][2]}">${TRANS_INFO[k][0]} ${TRANS_INFO[k][1]}</button>`).join('')}</div>`).join('')}
-    <p class="hint">${TRANS_INFO[t.type][2]}</p>
-    ${pileAppears ? '<p class="info-box">The pile appears at once. To get there smoothly, put a <em>Pause</em> before this that shows how the next clip begins, with <em>Juggle</em> as its transition.</p>' : ''}
-    ${dir ? `<label class="field">Direction <select data-tk="direction">${['left', 'right', 'up', 'down'].map(d => `<option ${t.direction === d ? 'selected' : ''}>${d}</option>`).join('')}</select></label>` : ''}
-    ${transitionFields(t)}
-    ${t.type !== 'cut' ? `<label class="field">${t.type === 'sand' ? 'Frames at most (stops when settled)' : 'Frames'} <span class="muted">${secs(t.frames)}</span>
-      <input type="number" data-tk="frames" min="${flashFrames(t)}" max="60" value="${t.frames}"></label>` : ''}
-    ${seeded ? '<button class="ghost" data-act="reseed">🎲 Shuffle randomness</button>' : ''}`;
+  const types = TRANS_GROUPS.map(([title, kinds]) => `${title && `<h4>${title}</h4>`}<div class="type-grid">${kinds.map(k =>
+    `<button class="${t.type === k ? 'active' : 'ghost'}" data-trans-type="${k}" title="${TRANS_INFO[k][2]}"><span>${TRANS_INFO[k][0]}</span>${TRANS_INFO[k][1]}</button>`).join('')}</div>`).join('');
+  const settings = t.type === 'cut' ? '' : group(transName(t.type),
+    `<p class="hint">${TRANS_INFO[t.type][2]}</p>`,
+    pileAppears ? '<p class="info-box">The pile appears at once. To get there smoothly, put a <em>Pause</em> before this that shows how the next clip begins, with <em>Juggle</em> as its transition.</p>' : '',
+    field('Length', `<input type="number" data-tk="frames" min="${flashFrames(t)}" max="60" value="${t.frames}">`, `frames ${duration(t.frames)}${t.type.endsWith('sand') ? ' at most' : ''}`),
+    ['wipe', 'push'].includes(t.type) ? field('Direction', `<select data-tk="direction">${options({left: '← Left', right: '→ Right', up: '↑ Up', down: '↓ Down'}, t.direction)}</select>`) : '',
+    transitionFields(t),
+    seeded ? '<button class="ghost" data-act="reseed">🎲 Shuffle randomness</button>' : '');
+  return `${isLoop ? '<p class="hint">From the last clip back to the first, so the show repeats smoothly.</p>' : ''}${types}${settings}`;
 }
+
+/** What the inspector shows. A field that disappears while it has the focus still reports its value afterwards;
+ * that must not end up in the clip that is selected by then. */
+let inspected = '';
+const inspectedNow = () => `${state.sel.kind} ${clips()[state.sel.index]?.id}`;
 
 function renderInspector() {
   if (postponed(renderInspector)) return;
+  inspected = ''; // until the new fields are there
   const s = show();
   $('#showSpeed').value = s.speed;
-  $('#speedLabel').textContent = `${s.speed} (${fpsText()} frames/s${timing.fps[s.speed] ? ', timed' : ''})`;
+  $('#speedLabel').textContent = `${s.speed} · ${fpsText()} frames/s${timing.fps[s.speed] ? ' (timed)' : ''}`;
   renderTiming();
   $('#showBrightness').value = s.brightness;
   $('#showBlink').checked = s.blink;
@@ -1277,6 +1384,7 @@ function renderInspector() {
     $('#selTitle').textContent = 'Loop transition';
     body.innerHTML = inspectorForTransition(s.timeline.loop, true);
   }
+  inspected = inspectedNow();
 }
 
 function currentTransition(create) {
@@ -1295,6 +1403,7 @@ function setupInspector() {
   body.addEventListener('focusin', () => pushUndo());
   const apply = (e, live) => {
     const el = e.target;
+    if (inspected !== inspectedNow()) return;
     if (el.dataset.k) {
       const c = selClip(), k = el.dataset.k;
       c[k] = el.type === 'checkbox' ? el.checked
@@ -1313,15 +1422,28 @@ function setupInspector() {
       changed({inspector: !live});
     }
   };
-  body.addEventListener('input', e => { if (e.target.matches('input[type=text], input[type=number]')) apply(e, true); });
-  body.addEventListener('change', e => apply(e, false));
+  body.addEventListener('input', e => {
+    if (!e.target.matches('input[type=text], input[type=number]')) return;
+    apply(e, true);
+    const time = $('.time', e.target.closest('.field') || body);
+    if (time) time.textContent = secs(Number(e.target.value)); // the fields are only redrawn after typing
+  });
+  body.addEventListener('change', e => {
+    const el = e.target, {k, tk} = el.dataset;
+    if (!el.matches('input[type=text], input[type=number]')) return apply(e, false);
+    if (inspected !== inspectedNow()) return;
+    const custom = selClip()?.custom;
+    apply(e, true);
+    if (custom) return renderInspector(); // the text replaces the picture that was drawn by hand
+    el.value = tk ? currentTransition()[tk] : selClip()[k];
+    const time = $('.time', el.closest('.field'));
+    if (time) time.textContent = secs(Number(el.value));
+  });
   body.addEventListener('click', e => {
     const b = e.target.closest('button');
     if (!b) return;
     if (b.dataset.transType) {
-      return edit(() => {
-        setTransitionType(currentTransition(true), b.dataset.transType);
-      });
+      return edit(() => setTransitionType(currentTransition(true), b.dataset.transType));
     }
     const i = state.sel.index, act = b.dataset.act;
     if (act === 'left') edit(() => moveClip(i, i - 1));
@@ -1483,6 +1605,7 @@ function setupColor() {
 function setupKeys() {
   document.addEventListener('keydown', e => {
     if (e.target.closest('input, select, textarea') || !$('#uploadModal').hidden) return;
+    if (e.key === ' ' && e.target.closest('summary')) return; // opens it
     const k = e.key.toLowerCase(), ctrl = e.ctrlKey || e.metaKey, drawing = selClip()?.type === 'drawing';
     let handled = true;
     if (ctrl && k === 'z') (e.shiftKey ? redo : undo)();
@@ -1703,7 +1826,7 @@ async function boot() {
   $('#playBtn').addEventListener('click', () => togglePlay());
   $('#rehearseBtn').addEventListener('click', toggleRehearse);
   $('#statusClose').addEventListener('click', () => { $('#statusBar').hidden = true; });
-  window.addEventListener('resize', () => { renderEditor(); pv.lastKey = ''; });
+  window.addEventListener('resize', () => { renderEditor(); if (view.zoom === 'fit') renderTimeline(); pv.lastKey = ''; });
   setTool('pen');
   afterProjectLoad();
   requestAnimationFrame(previewTick);
