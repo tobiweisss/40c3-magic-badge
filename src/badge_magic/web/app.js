@@ -1400,22 +1400,30 @@ function setupDevice() {
 
 const up = {ws: null, timer: null, usb: false};
 function uploadStep(step, failed = false) {
-  const order = ['wait', 'send', 'done'], idx = order.indexOf(step);
+  const order = ['wait', 'send'], idx = order.indexOf(step);
   $$('.steps li').forEach(li => {
     const i = order.indexOf(li.dataset.step);
-    li.className = i < idx ? 'done' : i === idx ? (failed ? 'failed' : step === 'done' ? 'done' : 'active') : '';
+    li.className = i < idx ? 'done' : i === idx ? (failed ? 'failed' : 'active') : '';
   });
 }
 function uploadFinished(kind, message = '') {
   clearInterval(up.timer);
   state.uploading = false;
   updateMemory();
-  $('#uploadCancel').hidden = true;
-  $('#uploadClose').hidden = false;
-  $('#uploadRetry').hidden = kind !== 'error';
-  $('#uploadError').hidden = kind !== 'error';
-  $('#uploadError').textContent = message;
   if (up.ws) { up.ws.onclose = null; up.ws.close(); up.ws = null; }
+  $('#uploadModal').hidden = kind !== 'error'; // only a failure needs attention
+  if (kind !== 'error') return;
+  uploadStep($('.steps li.active')?.dataset.step || 'wait', true);
+  $('#uploadCancel').hidden = true;
+  $('#uploadClose').hidden = $('#uploadRetry').hidden = $('#uploadError').hidden = false;
+  $('#uploadError').textContent = message || 'The upload failed for an unknown reason.';
+}
+function uploadNote() {
+  const n = plan.parts.length;
+  if (n === 1) return showStatus('✓ Uploaded. The badge now plays your show.', 'ok', 6000);
+  showStatus(`✓ Uploaded as ${n} badge messages. ` + (show().messages === 'manual' // stays, because there is something to do
+    ? 'Press the badge button to switch between them, or until it briefly shows "M1-8" to play them all in a row.'
+    : 'Press the badge button until it briefly shows "M1-8": then it plays the whole show in a row.'), 'ok');
 }
 async function upload() {
   if (state.uploading) return;
@@ -1429,11 +1437,7 @@ async function upload() {
   $('#uploadCancel').hidden = false; $('#uploadRetry').hidden = true; $('#uploadClose').hidden = true;
   $('#uploadFill').style.width = '0';
   $('#sendText').textContent = 'Keep the badge close to the computer.';
-  const n = plan.parts.length;
-  $('#doneText').textContent = n === 1 ? 'The badge now plays your show.'
-    : show().messages === 'manual'
-      ? `The show was stored as ${n} badge messages. Press the badge button to switch between them, or until it briefly shows "M1-8" to play them all in a row.`
-      : `The show was stored as ${n} badge messages. Press the badge button until it briefly shows "M1-8": then it plays the whole show in a row.`;
+  $('#statusBar').hidden = true;
   $('#waitText').textContent = 'Looking for the badge…';
   uploadStep('wait');
 
@@ -1463,12 +1467,10 @@ async function upload() {
       $('#uploadFill').style.width = `${(m.sent / m.total) * 100}%`;
       $('#sendText').textContent = `${Math.round((m.sent / m.total) * 100)} % · about ${Math.ceil((m.total - m.sent) * (up.usb ? 0.1 / 64 : 0.13 / 16))} s left`;
     } else if (m.type === 'done') {
-      $('#uploadFill').style.width = '100%';
-      uploadStep('done'); uploadFinished('done');
+      uploadFinished('done'); uploadNote();
     } else if (m.type === 'cancelled') {
-      uploadFinished('cancelled'); $('#uploadModal').hidden = true;
+      uploadFinished('cancelled');
     } else if (m.type === 'error') {
-      uploadStep($('.steps li.active')?.dataset.step || 'wait', true);
       uploadFinished('error', m.message);
     }
   };
@@ -1478,7 +1480,7 @@ function setupUpload() {
   $('#uploadBtn').addEventListener('click', upload);
   $('#uploadCancel').addEventListener('click', () => {
     if (up.ws?.readyState === WebSocket.OPEN) up.ws.send(JSON.stringify({type: 'cancel'}));
-    uploadFinished('cancelled'); $('#uploadModal').hidden = true;
+    uploadFinished('cancelled');
   });
   $('#uploadClose').addEventListener('click', () => { $('#uploadModal').hidden = true; });
   $('#uploadRetry').addEventListener('click', upload);
