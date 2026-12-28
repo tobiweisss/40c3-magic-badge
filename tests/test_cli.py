@@ -24,7 +24,7 @@ def test_shows_every_export_of_the_web_app(data, tmp_path, capsys):
     [
         (["text", "HELLO"], "12 frames"),
         (["text", "HELLO", "-m", "run", "--from", "left", "-H", "6", "-O", "ants", "-B", "chase"], "30 frames"),
-        (["text", "HELLO", "--collapse", "snow", "--rise", "sand_slow"], "56 frames"),  # 12 + 14 + 16 + 14
+        (["text", "HELLO", "--collapse", "snow", "--rise", "sand_slow"], "62 frames"),  # 12 + 14 + 3 + 16 + 3 + 14
         (["life", "gun"], "30 frames"),
         (["life", "crossing", "-I", "wipe"], "40 frames"),
         (["life", "--seed", "1", "-F", "20", "-e", "2", "-r"], "39 frames"),

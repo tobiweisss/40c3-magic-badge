@@ -13,10 +13,13 @@ A timeline is plain JSON so the web app and the CLI share it:
     }
 
 Each clip's "transition" leads into that clip from the previous one. "border" and "invert" of a
-clip set its look (see effects.py); a transition keeps the look of the clip before it.
+clip set its look (see effects.py). A transition changes one finished picture into the other,
+including their looks; only what both have in common stays in place meanwhile, e.g. the same border.
 
-A "hold" clip holds the last picture. In a "juggle" clip, the pixels of the last picture hop over
-into the pile that the next clip rises from (transitions "rise_..."), so that both fit together.
+A "hold" clip is a pause. It shows the last picture, or with "show": "next" the first picture of what
+follows, in the look of that clip: if it rises from a pile (transitions "rise_..."), this pile, else
+its first frame. With "inverted": false, it is not inverted even if that clip is; the transition
+after the pause then leads from the normal picture or pile to the inverted clip.
 
 A "ticker" clip is a scrolling text that the badge scrolls by itself (no frame limit).
 It becomes its own badge message, so transitions into and out of it are always cuts.
@@ -33,6 +36,7 @@ nothing else is split; each message may then hold at most 42 frames.
 
 import math
 import random
+from collections.abc import Callable
 
 from . import effects
 from .effects import BORDERS, FALLS, INVERSIONS, OUTLINES, Pixels, join, shifted, to_grid
@@ -50,15 +54,43 @@ MAX_TICKER_TEXT = 500
 MAX_TICKER_W = 2000
 FRAME_BYTES = FRAME_W // 8 * H
 
-CLIP_TYPES = ("text", "drawing", "life", "hold", "juggle", "ticker")
+CLIP_TYPES = ("text", "drawing", "life", "hold", "ticker")
 TICKER_DIRECTIONS = ("left", "right")
 TEXT_MOTIONS = ("still", "scroll_in", "scroll_through", "typewriter", "run", "jump", "pixels")
 RISES = tuple(f"rise_{kind}" for kind in FALLS)
-TRANSITIONS = ("cut", "wipe", "push", "dissolve", "morph", "life", "blinds", "iris", "flash", *FALLS, *RISES)
+TRANSITIONS = ("cut", "wipe", "push", "dissolve", "morph", "juggle", "life", "blinds", "iris", "flash", *FALLS, *RISES)
+LEAVES_PICTURE = (*FALLS, "life")  # a pause that shows the last picture shows what these leave, e.g. a pile
 DIRECTIONS = ("left", "right", "up", "down")
-DEFAULT_TRANSITION_FRAMES = {"wipe": 5, "push": 5, "dissolve": 5, "morph": 6, "life": 6, "blinds": 4,
+DEFAULT_TRANSITION_FRAMES = {"wipe": 5, "push": 5, "dissolve": 5, "morph": 6, "juggle": 16, "life": 6, "blinds": 4,
                              "iris": 5, "flash": 2, "sand": 12, "sand_slow": 14, "snow": 14,
                              "rise_sand": 12, "rise_sand_slow": 14, "rise_snow": 14}  # fmt: skip
+
+# Further settings by type of transition: name -> (default, choices)
+_WIND = {"wind": ("none", ("none", "left", "right"))}
+_STAYS = {"stays": ("medium", ("little", "medium", "all"))}
+_SIDES = ("top", "bottom", "left", "right", "random")
+OPPOSITE = {"top": "bottom", "bottom": "top", "left": "right", "right": "left", "random": "random"}
+TRANSITION_OPTIONS = {
+    "wipe": {"edge": ("straight", ("straight", "diagonal", "jagged", "soft"))},
+    "morph": {"path": ("straight", ("straight", "arc", "swirl")), "timing": ("together", ("together", "one_by_one"))},
+    "juggle": {
+        "height": ("medium", ("low", "medium", "high")),
+        "air": ("medium", ("few", "medium", "many")),
+        "order": ("top", ("top", "left", "right", "middle", "random")),
+        "path": ("mixed", ("mixed", "near", "across")),
+        "bounces": ("0", ("0", "1", "2")),
+    },
+    "blinds": {"stripes": ("horizontal", ("horizontal", "vertical")), "width": ("3", ("2", "3", "4", "5", "8"))},
+    "iris": {"motion": ("open", ("open", "close")), "shape": ("circle", ("circle", "diamond", "rectangle"))},
+    "flash": {"flashes": ("classic", ("classic", "1", "2", "3", "4", "5"))},
+    # "start" is the part of the picture that falls first, or appears first
+    "sand": _WIND,
+    "sand_slow": {"start": ("bottom", _SIDES)} | _WIND,
+    "snow": {"start": ("top", _SIDES)} | _WIND | _STAYS,
+    "rise_sand": _WIND,
+    "rise_sand_slow": {"start": ("top", _SIDES)} | _WIND,
+    "rise_snow": {"start": ("bottom", _SIDES)} | _WIND | _STAYS,
+}
 
 
 def blank() -> Grid:
@@ -206,6 +238,16 @@ def _lit(g: Grid) -> list[tuple[int, int]]:
     return [(x, y) for y in range(H) for x in range(W) if g[y][x]]
 
 
+def transition_options(t: dict, kind: str) -> dict[str, str]:
+    """The settings of a transition besides frames, direction and seed."""
+    options = {}
+    for key, (default, choices) in TRANSITION_OPTIONS.get(kind, {}).items():
+        options[key] = str(t.get(key) or default)
+        if options[key] not in choices:
+            raise ValueError(f"unknown {key} {options[key]!r}")
+    return options
+
+
 def transition(t: dict, a: Grid, b: Grid, inset: int = 0) -> list[Grid]:
     """Frames strictly between a (last frame before) and b (first frame after).
 
@@ -220,209 +262,332 @@ def transition(t: dict, a: Grid, b: Grid, inset: int = 0) -> list[Grid]:
     direction = t.get("direction", "left")
     if direction not in DIRECTIONS:
         raise ValueError(f"unknown direction {direction!r}")
+    options = transition_options(t, kind)
     rng = random.Random(_int(t, "seed", 1, 0, 2**31))
-    if kind in FALLS:
-        return effects.collapse(kind, a, n, rng, inset)
-    if kind in RISES:
-        return effects.collapse(kind.removeprefix("rise_"), b, n, rng, inset)[::-1]
+    if kind in FALLS or kind in RISES:
+        options["wind"] = {"none": 0, "left": -1, "right": 1}[options["wind"]]
+        if "stays" in options:
+            options["stays"] = {"little": 0.15, "medium": 0.35, "all": 1}[options["stays"]]
+        if kind in FALLS:
+            return effects.collapse(kind, a, n, rng, inset, **options)
+        if "start" in options:  # what appears first is what would fall last
+            options["start"] = OPPOSITE[options["start"]]
+        return effects.collapse(kind.removeprefix("rise_"), b, n, rng, inset, **options)[::-1]
+    if kind == "juggle":
+        return effects.juggle(a, b, n, rng, inset, **options | {"bounces": int(options["bounces"])})
     ts = [(k + 1) / (n + 1) for k in range(n)]
-    out: list[Grid] = []
-
     if kind == "wipe":
-        for t_ in ts:
-            f = blank()
-            for y in range(H):
-                for x in range(W):
-                    pos = {"left": (W - 1 - x) / W, "right": x / W, "up": (H - 1 - y) / H, "down": y / H}[direction]
-                    f[y][x] = b[y][x] if pos < _ease(t_) else a[y][x]
-            out.append(f)
-    elif kind == "push":
-        horizontal = direction in ("left", "right")
-        size = W if horizontal else H
-        for t_ in ts:
-            off = round(_ease(t_) * size)
-            f = blank()
-            for y in range(H):
-                for x in range(W):
-                    if direction == "left":
-                        sx = x + off
-                        f[y][x] = a[y][sx] if sx < W else b[y][sx - W]
-                    elif direction == "right":
-                        sx = x - off
-                        f[y][x] = a[y][sx] if sx >= 0 else b[y][sx + W]
-                    elif direction == "up":
-                        sy = y + off
-                        f[y][x] = a[sy][x] if sy < H else b[sy - H][x]
-                    else:
-                        sy = y - off
-                        f[y][x] = a[sy][x] if sy >= 0 else b[sy + H][x]
-            out.append(f)
-    elif kind == "dissolve":
+        return _wipe(a, b, ts, direction, options["edge"], rng)
+    if kind == "push":
+        return _push(a, b, ts, direction)
+    if kind == "dissolve":
         cells = [(x, y) for y in range(H) for x in range(W)]
         rng.shuffle(cells)
-        for t_ in ts:
-            f = [r[:] for r in a]
-            for x, y in cells[: round(t_ * len(cells))]:
-                f[y][x] = b[y][x]
-            out.append(f)
-    elif kind == "morph":
-        pa, pb = sorted(_lit(a)), sorted(_lit(b))
-        if not pa or not pb:
+        order = {cell: i for i, cell in enumerate(cells)}
+        return [_mix(a, b, lambda x, y: order[x, y] < round(t_ * len(cells))) for t_ in ts]
+    if kind == "morph":
+        if not _lit(a) or not _lit(b):
             return transition({**t, "type": "dissolve"}, a, b)
-        m = max(len(pa), len(pb))
-        pairs = [(pa[i * len(pa) // m], pb[i * len(pb) // m]) for i in range(m)]
-        for t_ in ts:
-            e = _ease(t_)
-            f = blank()
-            for (ax, ay), (bx, by) in pairs:
-                f[round(ay + (by - ay) * e)][round(ax + (bx - ax) * e)] = 1
-            out.append(f)
-    elif kind == "life":
-        g = a
-        for _ in range(n):
-            g = life_step(g, True)
-            out.append(g)
-    elif kind == "blinds":
-        band = 3
-        for t_ in ts:
-            shown = math.ceil(t_ * band)
-            out.append([(b[y] if y % band < shown else a[y])[:] for y in range(H)])
-    elif kind == "iris":
-        cx, cy = (W - 1) / 2, (H - 1) / 2
-        rmax = math.hypot(cx, cy) + 1
-        for t_ in ts:
-            r = _ease(t_) * rmax
-            out.append([[b[y][x] if math.hypot(x - cx, (y - cy) * 2) <= r * 1.2 else a[y][x]
-                         for x in range(W)] for y in range(H)])  # fmt: skip
-    elif kind == "flash":
-        inv = lambda g: [[1 - v for v in r] for r in g]  # noqa: E731
-        seq = [inv(a), blank(), inv(b)]
-        out = [seq[i % len(seq)] for i in range(n)]
+        return _morph(a, b, ts, options["path"], options["timing"] == "one_by_one")
+    if kind == "life":
+        out = [life_step(a, True)]
+        while len(out) < n:
+            out.append(life_step(out[-1], True))
+        return out
+    if kind == "blinds":
+        width = int(options["width"])
+        vertical = options["stripes"] == "vertical"
+        return [_mix(a, b, lambda x, y: (x if vertical else y) % width < math.ceil(t_ * width)) for t_ in ts]
+    if kind == "iris":
+        return _iris(a, b, ts, options["shape"], options["motion"] == "close")
+    return _flash(a, b, n, options["flashes"])
+
+
+def _mix(a: Grid, b: Grid, new: Callable[[int, int], bool]) -> Grid:
+    """b where new(x, y), else a."""
+    return [[(b if new(x, y) else a)[y][x] for x in range(W)] for y in range(H)]
+
+
+def _wipe(a: Grid, b: Grid, ts: list[float], direction: str, edge: str, rng: random.Random) -> list[Grid]:
+    size = W if direction in ("left", "right") else H
+    when = {}  # share of the way at which the edge reaches a pixel
+    for y in range(H):
+        for x in range(W):
+            along = {"left": W - 1 - x, "right": x, "up": H - 1 - y, "down": y}[direction]
+            across = y if size == W else x
+            late, latest = 0.0, 0.0  # pixels by which the edge arrives later here, and at most
+            if edge == "diagonal":
+                late, latest = (across, H) if size == W else (across / 4, W / 4)
+            elif edge == "jagged":
+                depth = 2 if size == W else 1
+                late, latest = abs(across % 4 - 2) * depth, 2 * depth
+            elif edge == "soft":
+                latest = size / 3
+                late = rng.random() * latest
+            when[x, y] = (along + late) / (size + latest)
+    return [_mix(a, b, lambda x, y: when[x, y] < _ease(t)) for t in ts]
+
+
+def _push(a: Grid, b: Grid, ts: list[float], direction: str) -> list[Grid]:
+    out = []
+    for t in ts:
+        if direction in ("left", "right"):
+            off = round(_ease(t) * W)
+            rows = [(ra + rb)[off : off + W] if direction == "left" else (rb + ra)[W - off : 2 * W - off]
+                    for ra, rb in zip(a, b)]  # fmt: skip
+        else:
+            off = round(_ease(t) * H)
+            rows = (a + b)[off : off + H] if direction == "up" else (b + a)[H - off : 2 * H - off]
+        out.append([row[:] for row in rows])
+    return out
+
+
+def _morph(a: Grid, b: Grid, ts: list[float], path: str, one_by_one: bool) -> list[Grid]:
+    """Lit pixels travel to their places in the new picture."""
+    pa, pb = sorted(_lit(a)), sorted(_lit(b))
+    m = max(len(pa), len(pb))
+    pairs = [(pa[i * len(pa) // m], pb[i * len(pb) // m]) for i in range(m)]
+    cx, cy, stretch = (W - 1) / 2, (H - 1) / 2, W / H
+    out = []
+    for t in ts:
+        f = blank()
+        for i, ((ax, ay), (bx, by)) in enumerate(pairs):
+            # One by one, each pixel takes half of the time.
+            e = _ease(min(1, max(0, 2 * t - i / m))) if one_by_one else _ease(t)
+            x, y = ax + (bx - ax) * e, ay + (by - ay) * e
+            if path == "arc":
+                height = min((ay + by) / 2, 2 + math.hypot(bx - ax, by - ay) / 3)  # not above the display
+                y -= 4 * height * e * (1 - e)
+            elif path == "swirl":  # once around the middle, on an ellipse
+                turn = 2 * math.pi * e
+                dx, dy = x - cx, (y - cy) * stretch
+                x = cx + dx * math.cos(turn) - dy * math.sin(turn)
+                y = cy + (dx * math.sin(turn) + dy * math.cos(turn)) / stretch
+            if 0 <= round(x) < W and 0 <= round(y) < H:
+                f[round(y)][round(x)] = 1
+        out.append(f)
+    return out
+
+
+def _iris(a: Grid, b: Grid, ts: list[float], shape: str, closes: bool) -> list[Grid]:
+    """A shape with the new picture opens, or one with the old picture closes."""
+    cx, cy = (W - 1) / 2, (H - 1) / 2
+    distance, largest = {
+        "circle": (lambda dx, dy: math.hypot(dx, dy * 2), (math.hypot(cx, cy) + 1) * 1.2),
+        "diamond": (lambda dx, dy: dx + 2 * dy, cx + 2 * cy),
+        "rectangle": (lambda dx, dy: max(dx, dy * cx / cy), cx),
+    }[shape]
+    out = []
+    for t in ts:
+        size = (1 - _ease(t) if closes else _ease(t)) * largest
+        out.append(_mix(a, b, lambda x, y: (distance(abs(x - cx), abs(y - cy)) <= size) != closes))
+    return out
+
+
+def _flash(a: Grid, b: Grid, n: int, flashes: str) -> list[Grid]:
+    def inverse(g: Grid) -> Grid:
+        return [[1 - v for v in row] for row in g]
+
+    if flashes == "classic":
+        sequence = [inverse(a), blank(), inverse(b)]
+        return [sequence[i % 3] for i in range(n)]
+    parts = 2 * min(int(flashes), (n + 1) // 2) - 1  # inverted, normal, inverted, ...
+    out = []
+    for i in range(n):
+        picture = a if 2 * i + 1 < n else b
+        out.append(picture if i * parts // n % 2 else inverse(picture))
     return out
 
 
 # ---------------------------------------------------------------- compile
-def _clip_body(show: dict, c: dict, previous: Grid | None) -> list[Grid]:
-    if c["type"] == "text":
-        return _text_clip(c, _inset(show, c) > 0)
-    if c["type"] == "life":
-        return _life_clip(c, previous)
-    drawn = c.get("frames") or []
-    if not isinstance(drawn, list):
-        raise ValueError("the frames of a drawing must be a list")
-    return [_grid(f) for f in drawn[:MAX_TOTAL_FRAMES]] or [blank()]
+Look = tuple[str | None, str | None]  # border and inversion
+Phase = tuple[int, int]  # a frame's number in a run of frames with the same style, and the length of this run
 
 
-def _inset(show: dict, c: dict) -> int:
-    """Width of the clip's border."""
-    return int(clip_look(show, c)[0] is not None)
-
-
-def _next_pile(show: dict, i: int, first: Grid | None) -> Grid | None:
-    """The pile from which a picture rises after clip i, if there are only pauses in between."""
-    clips, loop = show["timeline"]["clips"], show["timeline"].get("loop")
-
-    def pile(trans, picture: Grid, before: dict) -> Grid:
-        return transition(trans, blank(), picture, _inset(show, before))[0]
-
-    for before, c in zip(clips[i:], clips[i + 1 :]):
-        trans = c.get("transition")
-        kind = trans.get("type", "cut") if isinstance(trans, dict) else "cut"
-        if kind in RISES and (c["type"] in ("text", "drawing") or c["type"] == "life" and c.get("start") != "previous"):
-            return pile(trans, _clip_body(show, c, None)[0], before)
-        if kind != "cut" or c["type"] != "hold":
-            return None
-    if isinstance(loop, dict) and loop.get("type") in RISES and first and clips[0]["type"] != "ticker":
-        return pile(loop, first, clips[-1])
-    return None
-
-
-def compile_timeline(show: dict) -> tuple[list[Grid], list[dict]]:
-    """Return (frames, segments). Segments map frame ranges back to clips/transitions."""
-    timeline = show["timeline"]
-    clips = timeline.get("clips", [])
-    if not isinstance(clips, list) or not 1 <= len(clips) <= MAX_CLIPS:
-        raise ValueError(f"a timeline needs 1..{MAX_CLIPS} clips")
-    for i, c in enumerate(clips, 1):
-        if not isinstance(c, dict) or c.get("type") not in CLIP_TYPES:
-            raise ValueError(f"clip {i}: unknown type")
-    frames: list[Grid] = []
-    segments: list[dict] = []
-
-    def add(kind: str, index: int, new: list[Grid], look: tuple):
-        segments.append({"kind": kind, "index": index, "start": len(frames), "length": len(new)})
-        if kind == "clip":
-            segments[-1]["last"] = ["".join(map(str, row)) for row in new[-1]]  # without border and inversion
-        looks.extend([look] * len(new))
-        frames.extend(new)
-        if len(frames) > MAX_TOTAL_FRAMES:
-            raise ValueError(f"more than {MAX_TOTAL_FRAMES} frames")
-
-    looks: list[tuple[str | None, str | None]] = []  # border and inversion of each frame
-    previous: Grid | None = None  # last frame shown; None at the start and after a ticker
-    old = look = (None, None)
-    for i, c in enumerate(clips):
-        old, look = look, clip_look(show, c)
-        if c["type"] == "ticker":
-            ticker_image(c)  # validate
-            segments.append({"kind": "clip", "index": i, "start": len(frames), "length": 0, "ticker": True})
-            previous = None
-            continue
-        trans = c.get("transition") if previous is not None and isinstance(c.get("transition"), dict) else None
-        if c["type"] in ("hold", "juggle"):
-            # These go on with whatever the transition ends on, e.g. the pile of a sand fall.
-            between = transition(trans, previous, previous, int(old[0] is not None)) if trans else []
-            add("transition", i, between, old)
-            last = between[-1] if between and trans.get("type") not in RISES else (previous or blank())
-            n = _int(c, "frames", 4, 1, 200)
-            if c["type"] == "hold":
-                body = [last] * n
-            else:
-                rng = random.Random(_int(c, "seed", 1, 0, 2**31))
-                body = effects.juggle(last, _next_pile(show, i, frames[0] if frames else None), n, rng, _inset(show, c))
-            add("clip", i, body, look)
-            previous = frames[-1]
-            continue
-        body = _clip_body(show, c, previous)
-        if trans:
-            add("transition", i, transition(trans, previous, body[0], int(old[0] is not None)), old)
-        add("clip", i, body, look)
-        previous = frames[-1]
-
-    loop = timeline.get("loop")
-    ends_with_ticker = clips[0].get("type") == "ticker" or clips[-1].get("type") == "ticker"
-    if isinstance(loop, dict) and len(frames) > 1 and not ends_with_ticker:
-        add("loop", -1, transition(loop, frames[-1], frames[0], int(look[0] is not None)), look)
-    return with_looks(frames, looks), segments
-
-
-def clip_look(show: dict, c: dict) -> tuple[str | None, str | None]:
-    """Border and inversion of a clip. Older projects have one "marquee" border for the whole show."""
+def clip_look(show: dict, c: dict) -> Look:
+    """The look that is set for a clip. Older projects have one "marquee" border for the whole show."""
     border = _choice(c, "border", BORDERS) or ("ants" if show.get("marquee") else None)
     return border, _choice(c, "invert", INVERSIONS)
 
 
-def with_looks(frames: list[Grid], looks: list[tuple[str | None, str | None]]) -> list[Grid]:
-    """Draw borders and inversions. Each runs on smoothly as long as consecutive clips use the same style."""
+def _shared_look(a: Look, b: Look) -> Look:
+    """What stays in place during a transition. A border is inverted, too, so it cannot stay if the inversion changes."""
+    if a[1] != b[1]:
+        return None, None
+    return a[0] if a[0] == b[0] else None, a[1]
 
-    def draw(frames: list[Grid], styles: list[str | None], layer) -> list[Grid]:
-        n = len(frames)
+
+def _dressed(picture: Grid, look: Look, without: Look = (None, None), phases: tuple[Phase, Phase] = ((0, 1), (0, 1))) -> Grid:
+    """Draw the border and the inversion into a picture, except for those in `without`."""
+    if look[0] != without[0] and look[0]:
+        picture = effects.with_border(picture, look[0], *phases[0])
+    if look[1] != without[1] and look[1]:
+        picture = effects.inverted(picture, look[1], *phases[1])
+    return picture
+
+
+def _phases(looks: list[Look]) -> list[tuple[Phase, Phase]]:
+    """Animated borders and inversions run on smoothly as long as consecutive frames have the same style."""
+
+    def phases(styles: list[str | None]) -> list[Phase]:
+        n = len(styles)
         # Start where the style changes, so a style that is used at the end and at the beginning runs on, too.
         first = next((i for i in range(n) if styles[i] != styles[i - 1]), 0)
-        out, i = frames[:], 0
+        out: list[Phase] = [(0, 1)] * n
+        i = 0
         while i < n:
-            style, length = styles[(first + i) % n], 1
-            while i + length < n and styles[(first + i + length) % n] == style:
+            length = 1
+            while i + length < n and styles[(first + i + length) % n] == styles[(first + i) % n]:
                 length += 1
-            if style:
-                for k in range(length):
-                    j = (first + i + k) % n
-                    out[j] = layer(frames[j], style, k, length)
+            for k in range(length):
+                out[(first + i + k) % n] = k, length
             i += length
         return out
 
-    frames = draw(frames, [border for border, _ in looks], effects.with_border)
-    return draw(frames, [invert for _, invert in looks], effects.inverted)
+    return list(zip(phases([border for border, _ in looks]), phases([invert for _, invert in looks])))
+
+
+class _Compiler:
+    def __init__(self, show: dict):
+        self.timeline = show["timeline"]
+        self.clips = clips = self.timeline.get("clips", [])
+        if not isinstance(clips, list) or not 1 <= len(clips) <= MAX_CLIPS:
+            raise ValueError(f"a timeline needs 1..{MAX_CLIPS} clips")
+        for i, c in enumerate(clips, 1):
+            if not isinstance(c, dict) or c.get("type") not in CLIP_TYPES:
+                raise ValueError(f"clip {i}: unknown type")
+        self.looks = [clip_look(show, c) for c in clips]
+        for i in [*reversed(range(len(clips)))] * 2:  # twice, because the first clip follows the last one
+            if self.shows_next(i) and self.following(i):
+                border, invert = self.looks[(i + 1) % len(clips)]
+                if invert and clips[i].get("inverted") is False:
+                    # A pile of an inverted clip that is not inverted itself contains the pixels of the border, too.
+                    border, invert = None if self.following(i)[1] in RISES else border, None
+                self.looks[i] = border, invert
+        self.bodies: dict = {}
+
+    def shows_next(self, i: int) -> bool:
+        c = self.clips[i]
+        return c["type"] == "hold" and _choice(c, "show", ("previous", "next")) == "next"
+
+    def following(self, i: int) -> tuple[dict, str] | None:
+        """The transition after clip i and its type; None if the next clip has no first picture that a pause can show."""
+        last = i + 1 == len(self.clips)
+        c = self.clips[0 if last else i + 1]
+        trans = self.timeline.get("loop") if last else c.get("transition")
+        trans = trans if isinstance(trans, dict) else {}
+        kind = trans.get("type", "cut")
+        if c["type"] == "ticker":
+            return None
+        if not last and (  # these depend on the pause itself
+            c["type"] == "life" and c.get("start") == "previous"
+            or c["type"] == "hold" and kind in LEAVES_PICTURE and not self.shows_next(i + 1)
+        ):
+            return None
+        return trans, kind
+
+    def body(self, i: int, previous: Grid | None) -> list[Grid]:
+        """The frames of a clip that is no pause, without its look."""
+        c = self.clips[i]
+        if c["type"] == "life":
+            key = i, str(previous) if c.get("start") == "previous" else None
+        else:
+            key = i, None
+        if key not in self.bodies:
+            if c["type"] == "text":
+                self.bodies[key] = _text_clip(c, self.looks[i][0] is not None)
+            elif c["type"] == "life":
+                self.bodies[key] = _life_clip(c, previous)
+            else:
+                drawn = c.get("frames") or []
+                if not isinstance(drawn, list):
+                    raise ValueError(f"clip {i + 1}: frames must be a list")
+                self.bodies[key] = [_grid(f) for f in drawn[:MAX_TOTAL_FRAMES]] or [blank()]
+        return self.bodies[key]
+
+    def next_picture(self, i: int, first: Grid | None) -> Grid | None:
+        """The first picture after clip i, without its look. After the last clip, the show starts again with `first`."""
+        following = self.following(i)
+        if not following:
+            return None
+        trans, kind = following
+        j = (i + 1) % len(self.clips)
+        if j == 0:
+            picture = first
+        elif self.clips[j]["type"] == "hold":  # another pause shows the same, or what comes after it
+            picture = self.next_picture(j, first)
+        else:
+            picture = self.body(j, None)[0]
+        if picture and kind in RISES:
+            shared = _shared_look(self.looks[i], self.looks[j])
+            return transition(trans, blank(), _dressed(picture, self.looks[j], shared), int(shared[0] is not None))[0]
+        return picture
+
+    def run(self, known: list[Look]) -> tuple[list[Grid], list[dict], list[Look]]:
+        """Frames without looks, segments, and the look of each frame. `known` are the looks found by the run before."""
+        frames: list[Grid] = []
+        segments: list[dict] = []
+        looks: list[Look] = []
+        phases = _phases(known)
+
+        def add(kind: str, index: int, new: list[Grid], look: Look):
+            segments.append({"kind": kind, "index": index, "start": len(frames), "length": len(new)})
+            if kind == "clip":
+                segments[-1]["last"] = ["".join(map(str, row)) for row in new[-1]]  # without border and inversion
+            looks.extend([look] * len(new))
+            frames.extend(new)
+            if len(frames) > MAX_TOTAL_FRAMES:
+                raise ValueError(f"more than {MAX_TOTAL_FRAMES} frames")
+
+        def change(kind: str, index: int, trans: dict, i: int, picture: Grid, j: int) -> list[Grid]:
+            """Add the transition from clip i, which has just ended, to a picture of clip j."""
+            now = len(frames) - 1
+            shared = _shared_look(self.looks[i], self.looks[j])
+            a = _dressed(frames[now], self.looks[i], shared, phases[now] if now < len(phases) else ((0, 1), (0, 1)))
+            new = transition(trans, a, _dressed(picture, self.looks[j], shared), int(shared[0] is not None))
+            add(kind, index, new, shared)
+            return new
+
+        previous: Grid | None = None  # last frame shown; None at the start and after a ticker
+        for i, c in enumerate(self.clips):
+            if c["type"] == "ticker":
+                ticker_image(c)  # validate
+                segments.append({"kind": "clip", "index": i, "start": len(frames), "length": 0, "ticker": True})
+                previous = None
+                continue
+            trans = c.get("transition") if previous is not None and isinstance(c.get("transition"), dict) else None
+            if c["type"] == "hold":
+                following = self.next_picture(i, frames[0] if frames else None) if self.shows_next(i) else None
+                picture = following or previous or blank()
+                between = change("transition", i, trans, i - 1, picture, i) if trans else []
+                if between and not self.shows_next(i) and trans.get("type") in LEAVES_PICTURE:
+                    picture = between[-1]
+                body = [picture] * _int(c, "frames", 4, 1, 200)
+            else:
+                body = self.body(i, previous)
+                if trans:
+                    change("transition", i, trans, i - 1, body[0], i)
+            add("clip", i, body, self.looks[i])
+            previous = frames[-1]
+
+        loop = self.timeline.get("loop")
+        ends_with_ticker = self.clips[0]["type"] == "ticker" or self.clips[-1]["type"] == "ticker"
+        if isinstance(loop, dict) and len(frames) > 1 and not ends_with_ticker:
+            change("loop", -1, loop, len(self.clips) - 1, frames[0], 0)
+        return frames, segments, looks
+
+
+def compile_timeline(show: dict) -> tuple[list[Grid], list[dict]]:
+    """Return (frames, segments). Segments map frame ranges back to clips/transitions."""
+    compiler, known = _Compiler(show), []
+    # How far an animated border has moved when a transition begins depends on the length of the show,
+    # and some transitions end early, depending on the picture. So repeat until the lengths are known.
+    for _ in range(4):
+        frames, segments, looks = compiler.run(known)
+        if looks == known:
+            break
+        known = looks
+    return [_dressed(frame, look, phases=p) for frame, look, p in zip(frames, looks, _phases(looks))], segments
 
 
 # ---------------------------------------------------------------- show -> badge messages

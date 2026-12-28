@@ -58,6 +58,7 @@ def info():
         "maxAnimationFrames": MAX_ANIMATION_FRAMES,
         "modes": MODES,
         "animationFps": ANIMATION_FPS,
+        "transitionOptions": tl.TRANSITION_OPTIONS,
         "brightness": sorted(BRIGHTNESS),
         "transitions": tl.TRANSITIONS,
         "transitionFrames": tl.DEFAULT_TRANSITION_FRAMES,

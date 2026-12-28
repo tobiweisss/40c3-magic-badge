@@ -22,9 +22,9 @@ def text_show(args) -> dict:
             "motion": args.motion, "from": args.from_, "hold": args.hold, "move": args.move, "step": args.step}  # fmt: skip
     clips, loop = [clip], None
     if args.collapse:
-        # If the text rises again, its pixels hop into the pile that it rises from.
-        rest = {"type": "juggle", "frames": 16, "seed": args.seed} if args.rise else {"type": "hold", "frames": 6}
-        clips.append(rest | {"transition": {"type": args.collapse, "seed": args.seed}})
+        clips.append({"type": "hold", "frames": 3, "transition": {"type": args.collapse, "seed": args.seed}})
+    if args.collapse and args.rise:  # from one pile to the other
+        clips.append({"type": "hold", "frames": 3, "show": "next", "transition": {"type": "juggle", "seed": args.seed}})
     if args.rise:
         loop = {"type": f"rise_{args.rise}", "seed": args.seed}
     return {"timeline": {"clips": clips, "loop": loop}}

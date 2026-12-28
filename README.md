@@ -28,14 +28,14 @@ Open <http://127.0.0.1:8000>. You build one **show**: a timeline of **clips** jo
   - *Text:* four fonts, letter gap, outline (solid, marching ants, blinking). It stands still, scrolls, is typed, the letters run in and out or jump one after the other, or single pixels jump out of them.
   - *Drawing:* your own frames
   - *Game of Life:* from your own or a random start picture, from the last picture of the previous clip, or one of three streams of gliders that never collide. It can show several generations per frame and play backwards.
-  - *Pause:* holds the last picture
-  - *Juggle:* the pixels of the last picture hop around, and into the pile from which the next clip rises
+  - *Pause:* holds how the previous clip ended, or how the next clip begins. If the next clip is inverted, you choose whether the pause is, too.
   - *Scrolling text:* scrolled by the badge itself, so long texts need no frames
-- **Look of a clip:** a border (solid, marching ants, chasing lines, blinking) and inversion (always, blinking, sweeping band). A transition keeps the look of the clip before it. Scrolling texts can only have the badge's own border.
-- **Transitions:** cut, wipe, push, dissolve, morph, life, blinds, iris, flash, plus an optional loop transition back to the start
-  - *Collapse:* the picture falls down as fast sand, slow sand or snow. Follow it with a pause to show the pile, or with a juggle clip.
-  - *Resurrection:* the same three backwards, so the next picture rises from a pile. Put a juggle clip before it to turn one pile into the other.
+- **Look of a clip:** a border (solid, marching ants, chasing lines, blinking) and inversion (always, blinking, sweeping band). A transition changes one finished picture into the other, including their looks; a border or inversion that both have stays in place. Scrolling texts can only have the badge's own border.
+- **Transitions:** cut, wipe, push, dissolve, morph, juggle (the pixels hop to their new places), life, blinds, iris, flash, plus an optional loop transition back to the start. Most have settings, e.g. the edge of a wipe, the shape of an iris, the path of morphing pixels, or how high, in which order and how often juggled pixels hop and bounce.
+  - *Collapse:* the picture falls down as fast sand, slow sand or snow. Follow it with a pause to show the pile. You choose what falls first, how much snow stays, and whether wind blows it to one side.
+  - *Resurrection:* the same three backwards, so the next picture rises from a pile. To turn one pile into the other, put a second pause in between that shows how the next clip begins, and juggle (or morph) into it.
 - **Whole show:** speed, brightness, blinking
+- **Preview speed:** the published frame rates are rough. If your badge plays faster or slower, open *Preview faster or slower than the badge?* below the speed and tap along with the badge; the preview then uses the measured speed.
 
 Templates get you started. Click **Upload to badge**: if the badge is plugged in, the show is sent over USB, else over Bluetooth (press the badge button when asked). The menu at the top selects one of them, or a certain badge.
 

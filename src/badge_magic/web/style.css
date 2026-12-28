@@ -266,7 +266,6 @@ input[type=checkbox] { accent-color: var(--accent); }
 .clip[data-type=drawing] { box-shadow: inset 3px 0 0 #ff9f0a; }
 .clip[data-type=life] { box-shadow: inset 3px 0 0 #30d158; }
 .clip[data-type=hold] { box-shadow: inset 3px 0 0 #8e8e93; }
-.clip[data-type=juggle] { box-shadow: inset 3px 0 0 #bf5af2; }
 
 .trans {
   flex: none; align-self: center; display: flex; flex-direction: column; align-items: center;
@@ -302,6 +301,9 @@ input[type=checkbox] { accent-color: var(--accent); }
 .clip-actions { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; }
 .clip-actions button { width: auto !important; margin: 0 !important; }
 .drawing-frames { margin-top: 14px; border-top: 1px solid var(--border); padding-top: 12px; }
+.timing { margin-bottom: 12px; }
+.timing summary { cursor: pointer; color: var(--muted); font-size: 12.5px; }
+#timingTap { width: 100%; padding: 14px; touch-action: manipulation; }
 .info-box { background: var(--panel-2); border: 1px solid var(--border); border-radius: 8px; padding: 10px; font-size: 12.5px; color: var(--muted); margin-bottom: 12px; }
 #stampSelect { padding: 5px 8px; }
 

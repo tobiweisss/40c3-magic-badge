@@ -68,7 +68,6 @@
           <button data-clip="drawing">✎ Drawing</button>
           <button data-clip="life">✦ Game of Life</button>
           <button data-clip="hold">⏸ Pause</button>
-          <button data-clip="juggle">🤹 Juggle</button>
           <button data-clip="ticker">⇠ Scrolling text</button>
           <button data-clip="cancel" class="ghost small">Cancel</button>
         </div>
@@ -153,6 +152,17 @@
         <label class="field">Speed <span id="speedLabel" class="muted"></span>
           <input type="range" id="showSpeed" min="1" max="8" step="1">
         </label>
+        <details class="timing">
+          <summary>Preview faster or slower than the badge?</summary>
+          <p class="hint">Upload this show and let the badge play it (M1-8). Tap each time the show starts again, about ten times. A show of a few seconds works best. Do not change it meanwhile.</p>
+          <button id="timingTap">Tap at every restart</button>
+          <p class="hint" id="timingResult" aria-live="polite"></p>
+          <div class="row">
+            <button class="ghost" id="timingSave">Use for the preview</button>
+            <button class="ghost" id="timingRestart">Start over</button>
+            <button class="ghost" id="timingReset">Back to standard speeds</button>
+          </div>
+        </details>
         <label class="field">Brightness <span class="muted">(whole badge)</span>
           <select id="showBrightness"></select>
         </label>
@@ -168,7 +178,7 @@
         <p class="hint" id="messagesHint"></p>
         <details class="explainer" id="explainer">
           <summary>How does this work?</summary>
-          <p>Your <strong>show</strong> is a row of <em>clips</em> (text, drawing, Game of Life, pause, juggle, scrolling text) joined by <em>transitions</em> (wipe, dissolve, sand…).</p>
+          <p>Your <strong>show</strong> is a row of <em>clips</em> (text, drawing, Game of Life, pause, scrolling text) joined by <em>transitions</em> (wipe, dissolve, sand…).</p>
           <p>The badge stores up to 8 <strong>messages</strong> with at most 42 frames each. On upload the show is split into messages. Press the badge button until it briefly shows <strong>M1-8</strong>: then it plays all messages in a row without a pause, so the split is invisible.</p>
           <p>In <strong>manual</strong> mode you decide where a new message starts. Without M1-8, the badge button then switches between them.</p>
         </details>

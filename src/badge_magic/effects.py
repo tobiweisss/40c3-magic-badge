@@ -60,7 +60,7 @@ def run(letters: list[Pixels], hold: int, move: int, from_right: bool) -> list[P
     return came_in + [join(letters)] * hold + goes_out
 
 
-def _hop(step: float, duration: int, height: int) -> int:
+def _hop(step: float, duration: float, height: int) -> int:
     """Height above the ground of something that started to hop `step` frames ago."""
     u = step / duration
     return round(4 * height * u * (1 - u)) if 0 < u < 1 else 0
@@ -123,11 +123,40 @@ def _fall(falling: Pixels, blocked: Pixels, w: int, h: int, rng: random.Random, 
     return done
 
 
-def _sand(picture: Pixels, n: int, w: int, h: int, rng: random.Random) -> list[Pixels]:
+def _blow(loose: Pixels, blocked: Pixels, w: int, wind: int, rng: random.Random) -> Pixels:
+    """The wind (-1: to the left, 1: to the right) moves pixels with nothing above them sideways."""
+    if not wind:
+        return loose
+    for _ in range(2):
+        taken = loose | blocked
+        for x, y in sorted(loose, key=lambda p: (p[1], -wind * p[0])):
+            to = x + wind
+            if (x, y - 1) not in taken and 0 <= to < w and (to, y) not in taken and rng.random() < 0.75:
+                taken = taken - {(x, y)} | {(to, y)}
+        loose = taken - blocked
+    return loose
+
+
+def _lateness(picture: Pixels, start: str, share: float, rng: random.Random) -> dict[tuple[int, int], float]:
+    """When each pixel begins to move, from 0 to 1: how far it is from the side where it starts, and chance."""
+    xs, ys = [x for x, _ in picture], [y for _, y in picture]
+    left, right, top, bottom = min(xs), max(xs), min(ys), max(ys)
+    lateness = {}
+    for x, y in sorted(picture):
+        if start == "random":
+            lateness[x, y] = rng.random()
+            continue
+        distance = {"top": y - top, "bottom": bottom - y, "left": x - left, "right": right - x}[start]
+        size = max(1, right - left if start in ("left", "right") else bottom - top)
+        lateness[x, y] = share * (distance / size) + (1 - share) * rng.random()
+    return lateness
+
+
+def _sand(picture: Pixels, n: int, w: int, h: int, rng: random.Random, wind: int = 0) -> list[Pixels]:
     """Everything falls at once. Stops as soon as the heap has settled, so it can take less than n frames."""
     pictures: list[Pixels] = []
     while len(pictures) < n:
-        after = _fall(picture, set(), w, h, rng, spreads=False)
+        after = _blow(_fall(picture, set(), w, h, rng, spreads=False), set(), w, wind, rng)
         if after == picture:
             break
         pictures.append(after)
@@ -135,10 +164,11 @@ def _sand(picture: Pixels, n: int, w: int, h: int, rng: random.Random) -> list[P
     return pictures or [picture]
 
 
-def _sand_slow(picture: Pixels, n: int, w: int, h: int, rng: random.Random) -> list[Pixels]:
-    """The picture drips down grain by grain, beginning at the bottom, and piles up in heaps."""
-    top, bottom = min(y for _, y in picture), max(y for _, y in picture)
-    lot = {p: 0.6 * (bottom - p[1]) / max(1, bottom - top) + 0.4 * rng.random() for p in sorted(picture)}
+def _sand_slow(
+    picture: Pixels, n: int, w: int, h: int, rng: random.Random, wind: int = 0, start: str = "bottom"
+) -> list[Pixels]:
+    """The picture drips down grain by grain and piles up in heaps."""
+    lot = _lateness(picture, start, 0.6, rng)
     pictures: list[Pixels] = []
     # As slow as possible, but the heaps must be complete in the end.
     for substeps, share in ((s, share) for s in range(1, 9) for share in (0.9, 0.8, 0.7, 0.6)):
@@ -147,7 +177,7 @@ def _sand_slow(picture: Pixels, n: int, w: int, h: int, rng: random.Random) -> l
         for step in range(total):
             loose = {p for p in still if lot[p] * total * share <= step}
             still, before = still - loose, falling | loose
-            falling = _fall(before, still, w, h, rng, spreads=False)
+            falling = _blow(_fall(before, still, w, h, rng, spreads=False), still, w, wind, rng)
             if step % substeps == substeps - 1:
                 pictures.append(still | falling)
         if not still and falling == before:
@@ -155,48 +185,81 @@ def _sand_slow(picture: Pixels, n: int, w: int, h: int, rng: random.Random) -> l
     return pictures
 
 
-def _snow(picture: Pixels, n: int, w: int, h: int, rng: random.Random) -> list[Pixels]:
-    """The picture melts like snow, beginning at the top: it gets thinner, drips, and leaves a flat puddle."""
-    top, bottom = min(y for _, y in picture), max(y for _, y in picture)
+def _snow(
+    picture: Pixels, n: int, w: int, h: int, rng: random.Random, wind: int = 0, start: str = "top", stays: float = 0.35
+) -> list[Pixels]:
+    """The picture melts like snow: it gets thinner, drips, and leaves a flat puddle of a share of its pixels."""
     substeps = 1 if n >= 20 else 2 if n >= 8 else 4
     total = n * substeps
-    melting = {}
-    for x, y in sorted(picture):
-        depth = (y - top) / max(1, bottom - top)
-        melting[x, y] = (0.55 * depth + 0.45 * rng.random()) * (total - 3)
+    melting = {p: late * (total - 3) for p, late in _lateness(picture, start, 0.55, rng).items()}
     snowy, water, pictures = picture, set(), []
     for step in range(total):
         melted = {p for p in snowy if melting[p] <= step}
         snowy = snowy - melted
-        water |= {p for p in sorted(melted) if rng.random() < 0.35}  # snow is mostly air
-        water = _fall(water, snowy, w, h, rng, spreads=True)
+        water |= {p for p in sorted(melted) if rng.random() < stays}  # snow is mostly air
+        water = _blow(_fall(water, snowy, w, h, rng, spreads=True), snowy, w, wind, rng)
         if step % substeps == substeps - 1:
             pictures.append(snowy | water)
     return pictures
 
 
-def _hopping_change(before: Pixels, after: Pixels, n: int, w: int, rng: random.Random) -> list[Pixels]:
-    """n frames between two piles: pixels jump from where there are too many to where some are missing."""
+def _lowest_first(targets: list) -> list:
+    """Reorder the places where pixels land one after the other, so that each column fills from the bottom."""
+    columns: dict[int, list] = {}
+    for x, y in targets:
+        columns.setdefault(x, []).append((x, y))
+    for column in columns.values():
+        column.sort(key=lambda p: p[1])  # the last one is taken first
+    return [columns[x].pop() for x, _ in targets]
+
+
+def _hopping_change(
+    before: Pixels, after: Pixels, n: int, w: int, rng: random.Random,
+    height: str = "medium", air: str = "medium", order: str = "top", path: str = "mixed", bounces: int = 0,
+) -> list[Pixels]:  # fmt: skip
+    """n frames between two pictures: pixels jump from where there are too many to where some are missing."""
     steps = n + 1
-    duration = min(steps, max(5, min(10, steps // 4)))
+    # The longer a jump takes, the more pixels are in the air at the same time.
+    duration = {"few": max(3, steps // 8), "medium": max(5, min(10, steps // 4)), "many": max(5, steps * 3 // 4)}[air]
+    shares = (1, 0.6, 0.4)[: 1 + bounces]  # duration of the jump and of each bounce after it
+    duration = min(duration, steps / sum(shares))
+    busy = duration * sum(shares)
     common = before & after
-    surplus = sorted(before - after, key=lambda p: (p[1], rng.random()))  # the top of the pile leaves first
-    missing = sorted(after - before, key=lambda p: (-p[1], rng.random()))  # and it grows from the bottom
+    leaves = {
+        "top": lambda p: p[1], "left": lambda p: p[0], "right": lambda p: -p[0],
+        "middle": lambda p: abs(p[0] - (w - 1) / 2), "random": lambda p: 0,
+    }[order]  # fmt: skip
+    surplus = sorted(before - after, key=lambda p: (leaves(p), rng.random()))
+    missing = sorted(after - before, key=lambda p: (-p[1], rng.random()))  # the new pile grows from the bottom
+    if order != "top":
+        missing = _lowest_first(sorted(missing, key=lambda p: (leaves(p), rng.random())))
     # If the piles differ in size, some pixels split up or merge on the way.
     count = max(len(surplus), len(missing))
     sources = [surplus[i * len(surplus) // count] for i in range(count)] if surplus else missing
     targets = [missing[i * len(missing) // count] for i in range(count)] if missing else surplus
+    if path != "mixed" and before and after:
+        # Give each source a target in about the same column, or in the mirrored one. If one of the pictures
+        # contains the other, there is nothing to leave or to fill: pixels split off or merge then.
+        first = surplus or sorted(before, key=lambda p: (leaves(p), rng.random()))
+        last = missing or sorted(after)
+        sources = [first[i * len(first) // count] for i in range(count)]
+        ends = sorted((last[i * len(last) // count] for i in range(count)), key=lambda p: -p[0] if path == "across" else p[0])
+        nearest = dict(zip(sorted(range(count), key=lambda i: (sources[i][0], i)), ends))
+        targets = _lowest_first([nearest[i] for i in range(count)])
     jumps = []  # start, from, to, height
     left: dict[tuple[int, int], float] = {}
     landed: dict[tuple[int, int], float] = {}
     for i, (source, target) in enumerate(zip(sources, targets)):
-        start = (steps - duration) * i / max(1, count - 1)
-        jumps.append((start, source, target, rng.uniform(0.5, 1) * (source[1] + target[1]) / 2))
+        start = (steps - busy) * i / max(1, count - 1)
+        share = rng.uniform(0.5, 1)  # 1: up to the top edge
+        share = {"low": 0.4 * share, "medium": share, "high": 0.8 + 0.2 * share}[height]
+        jumps.append((start, source, target, share * (source[1] + target[1]) / 2))
         left.setdefault(source, start)
         landed.setdefault(target, start + duration)
 
     # Pixels of the surface that stay in place hop, too, while nothing lies on them.
     hops = []
+    highest = {"low": 2, "medium": 5, "high": H}[height]
     for x in range(w):
         column = [y for px, y in common if px == x]
         if not column:
@@ -205,20 +268,27 @@ def _hopping_change(before: Pixels, after: Pixels, n: int, w: int, rng: random.R
         end = min((landed[p] for p in missing if p[0] == x), default=steps)
         start = begin + rng.uniform(0, 12)
         while start + 6 <= end:
-            hops.append((x, min(column), start, rng.randint(2, max(2, min(5, min(column))))))
+            hops.append((x, min(column), start, rng.randint(2, max(2, min(highest, min(column))))))
             start += rng.uniform(8, 20)
 
     pictures = []
     for t in range(1, steps):
         picture = common | {p for p in surplus if t <= left[p]} | {p for p in missing if t >= landed[p]}
-        for x, y, start, height in hops:
-            hop = _hop(t - start, 6, height)
+        for x, y, start, high in hops:
+            hop = _hop(t - start, 6, high)
             if hop:
                 picture = picture - {(x, y)} | {(x, y - hop)}
-        for start, (x0, y0), (x1, y1), height in jumps:
+        for start, _, (x, y), high in jumps if bounces else ():
+            start += duration
+            for share, lower in zip(shares[1:], (0.4, 0.15)):
+                hop = _hop(t - start, duration * share, max(1, round(high * lower)))
+                if hop and (x, y - 1) not in picture:  # nothing has landed on it yet
+                    picture = picture - {(x, y)} | {(x, max(0, y - hop))}
+                start += duration * share
+        for start, (x0, y0), (x1, y1), high in jumps:
             u = (t - start) / duration
             if 0 < u < 1:
-                y = y0 + (y1 - y0) * u - 4 * height * u * (1 - u)
+                y = y0 + (y1 - y0) * u - 4 * high * u * (1 - u)
                 picture = picture | {(round(x0 + (x1 - x0) * u), max(0, round(y)))}
         pictures.append(picture)
     return pictures
@@ -231,20 +301,21 @@ def _inside(grid: Grid, inset: int) -> Pixels:
     }
 
 
-def collapse(kind: str, a: Grid, n: int, rng: random.Random, inset: int = 0) -> list[Grid]:
-    """The picture falls apart; the last frame shows what is left on the ground (inside the border, if any)."""
+def collapse(kind: str, a: Grid, n: int, rng: random.Random, inset: int = 0, **options) -> list[Grid]:
+    """The picture falls apart; the last frame shows what is left on the ground (inside the border, if any).
+
+    Options: wind (-1, 0, 1), start (not for "sand") and stays (only for "snow").
+    """
     picture = _inside(a, inset)
     if not picture:
         return [to_grid(set())]
     simulate = {"sand": _sand, "sand_slow": _sand_slow, "snow": _snow}[kind]
-    return [to_grid(shifted(p, inset, inset)) for p in simulate(picture, n, W - 2 * inset, H - 2 * inset, rng)]
+    return [to_grid(shifted(p, inset, inset)) for p in simulate(picture, n, W - 2 * inset, H - 2 * inset, rng, **options)]
 
 
-def juggle(a: Grid, b: Grid | None, n: int, rng: random.Random, inset: int = 0) -> list[Grid]:
-    """The pixels of `a` hop until they form `b` in the last frame; without `b` they hop in place."""
-    before = _inside(a, inset)
-    after = _inside(b, inset) if b else before
-    pictures = _hopping_change(before or after, after, n - 1, W - 2 * inset, rng) + [after]
+def juggle(a: Grid, b: Grid, n: int, rng: random.Random, inset: int = 0, **options) -> list[Grid]:
+    """n frames in which the pixels of `a` hop to their places in `b`; those that have a place already hop there."""
+    pictures = _hopping_change(_inside(a, inset), _inside(b, inset), n, W - 2 * inset, rng, **options)
     return [to_grid(shifted(p, inset, inset)) for p in pictures]
 
 

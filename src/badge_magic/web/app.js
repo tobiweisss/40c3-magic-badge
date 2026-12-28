@@ -10,6 +10,7 @@ const W = 44, H = 11;
 const STORAGE_KEY = 'badge-studio-project-v1';
 const ADDRESS_KEY = 'badge-studio-address'; // the Bluetooth badge that was used last
 const CONNECTION_KEY = 'badge-studio-connection'; // auto | usb | ble
+const FPS_KEY = 'badge-studio-fps'; // frames per second that the user timed on the badge, by speed
 const MAX_UNDO = 100;
 // Columns per second of the badge's own scroll effects, timed on real badges: speeds 1, 3, 5, 7 (and roughly 8) by
 // https://github.com/nghorbani/led-badge, 4 and 6 by https://github.com/dlehmann/ledbadge; 2 lies in between.
@@ -19,7 +20,6 @@ const CLIP_INFO = {
   drawing: {icon: '✎', name: 'Drawing', color: '#ff9f0a'},
   life: {icon: '✦', name: 'Game of Life', color: '#30d158'},
   hold: {icon: '⏸', name: 'Pause', color: '#8e8e93'},
-  juggle: {icon: '🤹', name: 'Juggle', color: '#bf5af2'},
   ticker: {icon: '⇠', name: 'Scrolling text', color: '#64d2ff'},
 };
 const TRANS_INFO = {
@@ -28,6 +28,7 @@ const TRANS_INFO = {
   push: ['⇥', 'Push', 'The old picture slides out, the new one slides in.'],
   dissolve: ['▒', 'Dissolve', 'Random pixels switch over.'],
   morph: ['⤳', 'Morph', 'Lit pixels travel to their place in the new picture.'],
+  juggle: ['🤹', 'Juggle', 'The pixels hop to their places in the new picture.'],
   life: ['✦', 'Life', 'The old picture evolves as Game of Life, then cuts.'],
   blinds: ['☰', 'Blinds', 'Horizontal stripes switch over.'],
   iris: ['◎', 'Iris', 'A circle opens to the new picture.'],
@@ -40,10 +41,30 @@ const TRANS_INFO = {
   rise_snow: ['❅', 'Snow', 'The new picture freezes out of a puddle.'],
 };
 const TRANS_GROUPS = [
-  ['', ['cut', 'wipe', 'push', 'dissolve', 'morph', 'life', 'blinds', 'iris', 'flash']],
+  ['', ['cut', 'wipe', 'push', 'dissolve', 'morph', 'juggle', 'life', 'blinds', 'iris', 'flash']],
   ['Collapse', ['sand', 'sand_slow', 'snow']],
   ['Resurrection', ['rise_sand', 'rise_sand_slow', 'rise_snow']],
 ];
+// Labels of the settings in TRANSITION_OPTIONS (timeline.py)
+const SIDES = {top: 'Top', bottom: 'Bottom', left: 'Left', right: 'Right', random: 'Everywhere (random)'};
+const TRANS_OPTIONS = {
+  edge: ['Edge', {straight: 'Straight', diagonal: 'Diagonal', jagged: 'Jagged', soft: 'Soft (dissolving)'}],
+  path: ['Path', {straight: 'Straight', arc: 'Arc', swirl: 'Swirl', mixed: 'Mixed', near: 'To a place nearby', across: 'Across to the other side'}],
+  timing: ['Pixels start', {together: 'Together', one_by_one: 'One after the other'}],
+  height: ['Hop height', {low: 'Low', medium: 'Medium', high: 'High (up to the top)'}],
+  air: ['Pixels in the air', {few: 'Few', medium: 'Medium', many: 'Many'}],
+  order: ['Which hop first', {top: 'Top of the pile', left: 'Left', right: 'Right', middle: 'Middle', random: 'Random'}],
+  bounces: ['Bounces', {0: 'None', 1: 'Once', 2: 'Twice'}],
+  stripes: ['Stripes', {horizontal: 'Horizontal', vertical: 'Vertical'}],
+  width: ['Stripe width', {2: '2 pixels', 3: '3 pixels', 4: '4 pixels', 5: '5 pixels', 8: '8 pixels'}],
+  motion: ['Motion', {open: 'Opens to the new picture', close: 'Closes on the old picture'}],
+  shape: ['Shape', {circle: 'Circle', diamond: 'Diamond', rectangle: 'Rectangle'}],
+  flashes: ['Flashes', {classic: 'Classic', 1: '1', 2: '2', 3: '3', 4: '4', 5: '5'}],
+  start: ['Falls first', SIDES],
+  wind: ['Wind', {none: 'None', left: 'To the left', right: 'To the right'}],
+  stays: ['Puddle', {little: 'Small', medium: 'Medium', all: 'Everything stays'}],
+};
+const RISE_OPTIONS = {start: ['Appears first', SIDES], wind: ['Pile', {none: 'Where it fell', left: 'Blown to the left', right: 'Blown to the right'}]};
 const transName = type => (type.startsWith('rise_') ? 'Rise: ' : '') + TRANS_INFO[type][1];
 const MOTIONS = {
   still: 'Still', scroll_in: 'Scroll in and stop', scroll_through: 'Scroll through', typewriter: 'Typewriter',
@@ -56,6 +77,7 @@ const LIFE_STARTS = {
   previous: 'Last picture of the previous clip', own: 'Own picture (draw, stamp or random)',
   squadron: 'Gliders: squadron', crossing: 'Gliders: crossing streams', opposing: 'Gliders: opposing streams',
 };
+const PAUSE_SHOWS = {previous: 'How the previous clip ended', next: 'How the next clip begins'};
 const SCENE_FRAMES = {squadron: 20, crossing: 40, opposing: 24}; // generations until the glider scenes repeat
 const BORDERS = {none: 'None', solid: 'Solid', ants: 'Marching ants', chase: 'Chasing lines', blink: 'Blinking'};
 const INVERSIONS = {none: 'None', solid: 'Whole clip', blink: 'Blinking', wipe: 'Sweeping band'};
@@ -141,6 +163,7 @@ const PATTERNS = [
 /* ================================================================ model */
 const NO_LOOK = {border: 'none', invert: 'none'};
 const lookOf = c => ({border: c?.border || 'none', invert: c?.invert || 'none'});
+const showsNext = c => c?.type === 'hold' && c.show === 'next'; // such a pause also has the look of the next clip
 const state = {
   project: null,               // {version: 4, ledColor, show}
   sel: {kind: 'clip', index: 0}, // clip | transition | loop
@@ -162,8 +185,7 @@ function newClip(type) {
   if (type === 'drawing') return {...base, frames: [blank()]};
   if (type === 'life') return {...base, start: 'previous', grid: blank(), generations: 20, wrap: true, every: 1, skip: 0, stop_on_repeat: true, backwards: false, density: 0.25, seed: ''};
   if (type === 'ticker') return {...base, text: 'Hello badge!', font: 'normal', gap: '', raise: 0, direction: 'left', speed: 4, custom: false, image: blank(1, H)};
-  if (type === 'juggle') return {...base, frames: 16, seed: randSeed()};
-  return {...base, frames: 6};
+  return {...base, show: 'previous', frames: 6};
 }
 function newShow(clips, loop = null, speed = 4) {
   return {speed, brightness: 100, blink: false, messages: 'auto', timeline: {clips, loop}};
@@ -203,8 +225,9 @@ function livelyGrid(density) {
 function template(type) {
   if (type === 'sand') {
     const text = (t, extra) => Object.assign(newClip('text'), {text: t, font: 'large', hold: 10, ...extra});
-    const juggle = type => Object.assign(newClip('juggle'), {transition: newTransition(type)});
-    return {clips: [text('Hello'), juggle('sand_slow'), text('Badge', {transition: newTransition('rise_snow')}), juggle('snow')],
+    const pause = (type, show) => Object.assign(newClip('hold'), {show, frames: 2, transition: newTransition(type)});
+    return {clips: [text('Hello'), pause('sand_slow', 'previous'), pause('juggle', 'next'),
+      text('Badge', {transition: newTransition('rise_snow')}), pause('snow', 'previous'), pause('juggle', 'next')],
       loop: newTransition('rise_sand_slow'), speed: 7};
   }
   if (type === 'life') {
@@ -224,7 +247,14 @@ function newProject() {
 const show = () => state.project.show;
 const clips = () => show().timeline.clips;
 const selClip = () => (state.sel.kind === 'clip' ? clips()[state.sel.index] : null);
-const fps = () => INFO.animationFps[show().speed - 1];
+/** Frames per second at the show's speed: timed on the user's badge, or else the published (rough) value. */
+function fps(speed = show().speed) {
+  if (timing.fps[speed]) return timing.fps[speed];
+  // If other speeds were timed, assume that this one is off by the same factor.
+  const factors = Object.entries(timing.fps).map(([s, value]) => Math.log(value / INFO.animationFps[s - 1]));
+  return INFO.animationFps[speed - 1] * Math.exp(factors.reduce((a, b) => a + b, 0) / (factors.length || 1));
+}
+const fpsText = (value = fps()) => String(Math.round(value * 10) / 10);
 const isTicker = c => c?.type === 'ticker';
 
 /* ---------- (de)serialization: grids <-> row strings */
@@ -264,7 +294,9 @@ function showFromJSON(o = {}) {
   s.brightness = INFO.brightness.includes(o.brightness) ? o.brightness : 100;
   s.blink = !!o.blink;
   s.messages = o.messages === 'manual' ? 'manual' : 'auto';
-  s.timeline.clips = (o.timeline?.clips || []).map(clipFromJSON).filter(Boolean).slice(0, 40);
+  // "juggle" was a clip for a short time: it becomes the pile before, the transition, and the pile after
+  s.timeline.clips = (o.timeline?.clips || []).flatMap(c => (c?.type !== 'juggle' ? [c]
+    : [{...c, type: 'hold', frames: 1}, {...c, id: '', type: 'hold', show: 'next', frames: 1, new_message: false, transition: {type: 'juggle', frames: Math.min(60, c.frames), seed: c.seed}}])).map(clipFromJSON).filter(Boolean).slice(0, 40);
   if (o.marquee) s.timeline.clips.forEach(c => { c.border = 'ants'; }); // from before every clip had its own border
   if (!s.timeline.clips.length) s.timeline.clips.push(newClip('text'));
   return s;
@@ -528,8 +560,9 @@ function previewTick(now) {
   requestAnimationFrame(previewTick);
 }
 function updatePreviewInfo() {
+  renderTiming(); // depends on the number of frames, too
   const n = plan?.frames.length || 0, m = plan?.parts.length || 0;
-  let txt = `${n} frame${n === 1 ? '' : 's'} · ${m} badge message${m === 1 ? '' : 's'} · ${fps()} fps · loop ${playlist.total.toFixed(1)} s`;
+  let txt = `${n} frame${n === 1 ? '' : 's'} · ${m} badge message${m === 1 ? '' : 's'} · ${fpsText()} fps · loop ${playlist.total.toFixed(1)} s`;
   const part = state.rehearse && selectedItem();
   if (!state.playing) txt = `Paused at frame ${(state.pausedFrame ?? 0) + 1} · ${txt}`;
   else if (part) txt = `Looping ${part.kind === 'ticker' ? 'the scrolling text' : `frames ${part.start + 1}–${part.start + part.length}`} (${part.dur.toFixed(1)} s) · ${txt}`;
@@ -561,6 +594,7 @@ function loopFixed() { return isTicker(clips()[0]) || isTicker(clips()[clips().l
 
 function clipLabel(c) {
   if (c.type === 'text' || c.type === 'ticker') return `${CLIP_INFO[c.type].icon} “${c.text || (c.custom ? 'picture' : ' ')}”`;
+  if (showsNext(c)) return '⏸ Pause (shows next)';
   if (c.type === 'life') return SCENE_FRAMES[c.start] ? `✦ ${LIFE_STARTS[c.start]}` : `✦ Life${c.start === 'previous' ? ' (from previous)' : ''}`;
   return `${CLIP_INFO[c.type].icon} ${CLIP_INFO[c.type].name}`;
 }
@@ -776,7 +810,9 @@ function addClip(type) {
       const seg = segmentFor('clip', at - 1).at(-1);
       if (seg?.last) c.frames = [fromRows(seg.last)]; // continue from the previous picture
     }
-    Object.assign(c, lookOf(clips()[at - 1]));
+    let before = at - 1;
+    while (showsNext(clips()[before]) && before + 1 < clips().length) before++;
+    Object.assign(c, lookOf(clips()[before]));
     clips().splice(at, 0, c);
     state.sel = {kind: 'clip', index: at};
     state.drawFrame = 0;
@@ -1109,10 +1145,18 @@ function fontFields(c) {
 }
 function lookFields(c) {
   const n = clips().length;
+  if (showsNext(c)) {
+    let next = clips().indexOf(c);
+    for (let k = 0; k < n && showsNext(clips()[next]); k++) next = (next + 1) % n;
+    return lookOf(clips()[next]).invert === 'none' ? '<p class="hint">Border and inversion are those of the next clip.</p>'
+      : `<label class="check"><input type="checkbox" data-k="inverted" ${c.inverted === false ? '' : 'checked'}> Inverted like the next clip</label>
+        <p class="hint">Otherwise, the inversion comes with the transition after this pause.</p>`;
+  }
   return `<h3>Look</h3>
     ${isTicker(c) ? selectField('Border', 'border', {none: 'None', ants: 'Marching ants'}, lookOf(c).border === 'none' ? 'none' : 'ants')
       : `<div class="row2">${selectField('Border', 'border', BORDERS, c.border)}${selectField('Invert', 'invert', INVERSIONS, c.invert)}</div>`}
-    ${n > 1 ? '<button class="ghost" data-act="lookForAll" title="Use this border and inversion for the whole show">Use this look for all clips</button>' : ''}`;
+    ${n > 1 ? `<div class="row2"><button class="ghost" data-act="borderForAll" title="Use this border for the whole show">For all clips</button>
+      ${isTicker(c) ? '' : '<button class="ghost" data-act="invertForAll" title="Use this inversion for the whole show">For all clips</button>'}</div>` : ''}`;
 }
 
 function inspectorForClip(c, i) {
@@ -1155,13 +1199,11 @@ function inspectorForClip(c, i) {
       ${SCENE_FRAMES[c.start] ? '' : selectField('Edges', 'wrap', {1: 'Wrap around (torus)', 0: 'Open (patterns fly away)'}, c.wrap ? '1' : '0')}
       <label class="check"><input type="checkbox" data-k="stop_on_repeat" ${c.stop_on_repeat ? 'checked' : ''}> Stop when it repeats</label>
       <label class="check"><input type="checkbox" data-k="backwards" ${c.backwards ? 'checked' : ''}> Then play it backwards</label>`;
-  } else if (c.type === 'juggle') {
-    body = `${numberField('Juggle for (frames)', 'frames', 1, 200, c.frames, secs(c.frames))}
-      <button class="ghost" data-act="reseedClip">🎲 Shuffle randomness</button>
-      <p class="hint">The pixels of the last picture hop around. If the next clip starts with a <em>Resurrection</em>, they hop into the pile it rises from. Best after a <em>Collapse</em>.</p>`;
   } else {
     body = `<label class="field">Pause for (frames) <span class="muted">${secs(c.frames)}</span><input type="number" data-k="frames" min="1" max="200" value="${c.frames}"></label>
-      <p class="hint">Freezes the last picture. With a transition into this pause (e.g. sand), it freezes the end of that transition.</p>`;
+      ${selectField('Show', 'show', PAUSE_SHOWS, c.show)}
+      <p class="hint">${c.show === 'next' ? 'Shows the first picture of what follows: the pile, if the next clip rises from one (<em>Resurrection</em>). After the last clip, the show starts again.'
+        : 'Freezes the last picture. After a <em>Collapse</em> into this pause, that is the pile.'}</p>`;
   }
   if (show().messages === 'manual' && i > 0 && !isTicker(c) && !isTicker(clips()[i - 1])) {
     body += `<label class="check new-msg"><input type="checkbox" data-k="new_message" ${c.new_message ? 'checked' : ''}> Start a new badge message here</label>`;
@@ -1175,22 +1217,38 @@ function inspectorForClip(c, i) {
     </div>`;
 }
 
+function transitionFields(t) {
+  const fields = Object.entries(INFO.transitionOptions[t.type] || {}).map(([key, [standard, choices]]) => {
+    const [label, names] = (t.type.startsWith('rise_') && RISE_OPTIONS[key]) || TRANS_OPTIONS[key];
+    const chosen = String(t[key] ?? standard);
+    return `<label class="field">${label} <select data-tk="${key}">${choices.map(v => `<option value="${v}" ${v === chosen ? 'selected' : ''}>${names[v]}</option>`).join('')}</select></label>`;
+  });
+  return fields.length ? `<div class="row2">${fields.join('')}</div>` : '';
+}
+/** Change the type, and keep only the settings that the new type has, too. */
+function setTransitionType(t, type) {
+  const known = INFO.transitionOptions[type] || {};
+  for (const key of Object.keys(TRANS_OPTIONS)) if (!known[key]?.[1].includes(t[key])) delete t[key];
+  Object.assign(t, {type, frames: INFO.transitionFrames[type] || t.frames});
+}
+const flashFrames = t => (t.type === 'flash' && Number(t.flashes) ? 2 * t.flashes - 1 : 1); // needed at least
+
 function inspectorForTransition(t, isLoop) {
   t ||= {type: 'cut'};
   const dir = ['wipe', 'push'].includes(t.type);
-  let before = isLoop ? clips().length - 1 : state.sel.index - 1;
-  while (before > 0 && clips()[before].type === 'hold') before--;
-  const pileAppears = t.type.startsWith('rise_') && clips()[before].type !== 'juggle';
-  const seeded = t.type === 'dissolve' || /sand|snow/.test(t.type);
+  const before = clips()[isLoop ? clips().length - 1 : state.sel.index - 1];
+  const pileAppears = t.type.startsWith('rise_') && !showsNext(before);
+  const seeded = /dissolve|juggle|sand|snow/.test(t.type) || t.type === 'wipe' && t.edge === 'soft';
   return `
     <p class="hint">${isLoop ? 'Plays after the last clip, back to the first frame, so the loop is smooth.' : 'Plays between the previous clip and this one.'}</p>
     ${TRANS_GROUPS.map(([title, types]) => `${title && `<h4>${title}</h4>`}<div class="type-grid">${types.map(k =>
       `<button class="${t.type === k ? 'active' : 'ghost'}" data-trans-type="${k}" title="${TRANS_INFO[k][2]}">${TRANS_INFO[k][0]} ${TRANS_INFO[k][1]}</button>`).join('')}</div>`).join('')}
     <p class="hint">${TRANS_INFO[t.type][2]}</p>
-    ${pileAppears ? '<p class="info-box">The pile appears at once. To get there smoothly, put a <em>Juggle</em> clip before this, with a <em>Collapse</em> as its transition.</p>' : ''}
+    ${pileAppears ? '<p class="info-box">The pile appears at once. To get there smoothly, put a <em>Pause</em> before this that shows how the next clip begins, with <em>Juggle</em> as its transition.</p>' : ''}
     ${dir ? `<label class="field">Direction <select data-tk="direction">${['left', 'right', 'up', 'down'].map(d => `<option ${t.direction === d ? 'selected' : ''}>${d}</option>`).join('')}</select></label>` : ''}
+    ${transitionFields(t)}
     ${t.type !== 'cut' ? `<label class="field">${t.type === 'sand' ? 'Frames at most (stops when settled)' : 'Frames'} <span class="muted">${secs(t.frames)}</span>
-      <input type="number" data-tk="frames" min="1" max="60" value="${t.frames}"></label>` : ''}
+      <input type="number" data-tk="frames" min="${flashFrames(t)}" max="60" value="${t.frames}"></label>` : ''}
     ${seeded ? '<button class="ghost" data-act="reseed">🎲 Shuffle randomness</button>' : ''}`;
 }
 
@@ -1198,7 +1256,8 @@ function renderInspector() {
   if (postponed(renderInspector)) return;
   const s = show();
   $('#showSpeed').value = s.speed;
-  $('#speedLabel').textContent = `${s.speed} (${fps()} frames/s)`;
+  $('#speedLabel').textContent = `${s.speed} (${fpsText()} frames/s${timing.fps[s.speed] ? ', timed' : ''})`;
+  renderTiming();
   $('#showBrightness').value = s.brightness;
   $('#showBlink').checked = s.blink;
   $('#showMessages').value = s.messages;
@@ -1249,7 +1308,8 @@ function setupInspector() {
       changed({inspector: !live});
     } else if (el.dataset.tk) {
       const t = currentTransition(true), k = el.dataset.tk;
-      t[k] = k === 'frames' ? num(el.value, 1, 60, t.frames) : el.value;
+      t[k] = k === 'frames' ? num(el.value, flashFrames(t), 60, t.frames) : el.value;
+      if (k === 'flashes') t.frames = Math.max(t.frames, flashFrames(t));
       changed({inspector: !live});
     }
   };
@@ -1260,8 +1320,7 @@ function setupInspector() {
     if (!b) return;
     if (b.dataset.transType) {
       return edit(() => {
-        const t = currentTransition(true), type = b.dataset.transType;
-        Object.assign(t, {type, frames: INFO.transitionFrames[type] || t.frames});
+        setTransitionType(currentTransition(true), b.dataset.transType);
       });
     }
     const i = state.sel.index, act = b.dataset.act;
@@ -1272,8 +1331,10 @@ function setupInspector() {
       if (isTicker(src)) copy.image = clone(src.image);
       edit(() => { clips().splice(i + 1, 0, copy); state.sel.index = i + 1; });
     } else if (act === 'delete') deleteClip(i);
-    else if (act === 'lookForAll') edit(() => { const look = lookOf(selClip()); clips().forEach(c => Object.assign(c, look)); });
-    else if (act === 'reseedClip') edit(() => { selClip().seed = randSeed(); });
+    else if (act === 'borderForAll' || act === 'invertForAll') edit(() => {
+      const k = act === 'borderForAll' ? 'border' : 'invert', value = lookOf(selClip())[k];
+      clips().forEach(c => { c[k] = value; });
+    });
     else if (act === 'reseed') edit(() => { currentTransition(true).seed = randSeed(); });
     else if (act === 'randomize') edit(() => { const c = selClip(); c.grid = String(c.seed).trim() ? randomGrid(c.density, seedFrom(c.seed)) : livelyGrid(c.density); });
     else if (act === 'resetTicker') { const c = selClip(); edit(() => { c.custom = false; }); scheduleTextImage(c); }
@@ -1281,10 +1342,57 @@ function setupInspector() {
 
   $('#showSpeed').addEventListener('pointerdown', () => pushUndo());
   $('#showSpeed').addEventListener('input', e => { show().speed = Number(e.target.value); pv.t0 = performance.now(); changed({compile: false}); });
+  setupTiming();
   INFO.brightness.forEach(b => $('#showBrightness').add(new Option(`${b} %`, b)));
   $('#showBrightness').addEventListener('change', e => { pushUndo(); show().brightness = Number(e.target.value); changed({compile: false}); });
   $('#showBlink').addEventListener('change', e => edit(() => { show().blink = e.target.checked; }));
   $('#showMessages').addEventListener('change', e => edit(() => { show().messages = e.target.value; }));
+}
+
+/* ================================================================ timing the badge */
+// The badge cannot tell how fast it plays, so the user taps along. Kept in the browser, not in the project.
+const timing = {fps: {}, taps: [], speed: 0};
+/** Frames per second according to the taps, or null. */
+function tappedFps() {
+  const {taps} = timing, n = plan?.frames.length || 0;
+  return taps.length > 1 && n ? n * (taps.length - 1) * 1000 / (taps[taps.length - 1] - taps[0]) : null;
+}
+function renderTiming() {
+  const speed = show().speed, n = plan?.frames.length || 0;
+  if (timing.speed !== speed) Object.assign(timing, {speed, taps: []});
+  const problem = clips().some(isTicker) ? 'This does not work with a scrolling text in the show.' : n < 2 ? 'The show needs at least two frames.' : '';
+  const loops = timing.taps.length - 1, value = tappedFps();
+  $('#timingTap').disabled = !!problem;
+  $('#timingSave').disabled = !!problem || loops < 3;
+  $('#timingRestart').disabled = loops < 0;
+  $('#timingReset').hidden = !Object.keys(timing.fps).length;
+  $('#timingResult').textContent = problem || (loops < 0 ? '' : loops === 0 ? 'Started. Tap at every restart.'
+    : `${loops} loop${loops === 1 ? '' : 's'}: ${fpsText(value)} frames/s at speed ${speed} (preview: ${fpsText()})${loops < 3 ? `, ${3 - loops} more to go` : ''}`);
+}
+function setupTiming() {
+  try {
+    for (const [speed, value] of Object.entries(JSON.parse(localStorage.getItem(FPS_KEY)) || {}))
+      if (INFO.animationFps[speed - 1] && value > 0.1 && value < 200) timing.fps[speed] = value;
+  } catch { /* not timed yet */ }
+  const use = measured => {
+    timing.fps = measured;
+    timing.taps = [];
+    localStorage.setItem(FPS_KEY, JSON.stringify(measured));
+    rebuildPlaylist();
+    pv.t0 = performance.now();
+    renderAll();
+    updatePreviewInfo();
+  };
+  const tap = () => { timing.taps.push(performance.now()); renderTiming(); };
+  $('#timingTap').addEventListener('pointerdown', e => { if (e.button === 0) tap(); });
+  $('#timingTap').addEventListener('keydown', e => {
+    if (e.key !== ' ' && e.key !== 'Enter') return;
+    e.preventDefault(); e.stopPropagation(); // the space bar would pause the preview
+    if (!e.repeat) tap();
+  });
+  $('#timingSave').addEventListener('click', () => use({...timing.fps, [show().speed]: tappedFps()}));
+  $('#timingRestart').addEventListener('click', () => { timing.taps = []; renderTiming(); });
+  $('#timingReset').addEventListener('click', () => use({}));
 }
 
 /* ================================================================ extras */
