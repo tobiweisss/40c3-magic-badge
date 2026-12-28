@@ -1,6 +1,7 @@
 'use strict';
-/* Badge Studio: timeline editor and uploader for 11x44 Badge Magic LED badges.
- * Frames of animations are compiled by the server (/api/render, badge_magic/timeline.py). */
+/* Badge Studio: show editor and uploader for 11x44 Badge Magic LED badges.
+ * A show is one timeline of clips and transitions. The server compiles it into frames and
+ * splits it into badge messages (/api/render, badge_magic/timeline.py). */
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -10,12 +11,12 @@ const STORAGE_KEY = 'badge-studio-project-v1';
 const ADDRESS_KEY = 'badge-studio-address';
 const MAX_UNDO = 100;
 const SCROLL_PPS = [4, 6, 8, 11, 15, 20, 26, 32]; // rough px/s of the badge's own scroll effects
-const MODE_NAMES = {0: 'Scroll left', 1: 'Scroll right', 2: 'Scroll up', 3: 'Scroll down', 4: 'Fixed', 6: 'Snowflake', 7: 'Picture', 8: 'Laser'};
 const CLIP_INFO = {
   text: {icon: 'Aa', name: 'Text', color: '#5e9eff'},
   drawing: {icon: '✎', name: 'Drawing', color: '#ff9f0a'},
   life: {icon: '✦', name: 'Game of Life', color: '#30d158'},
   hold: {icon: '⏸', name: 'Pause', color: '#8e8e93'},
+  ticker: {icon: '⇠', name: 'Scrolling text', color: '#64d2ff'},
 };
 const TRANS_INFO = {
   cut: ['✂', 'Cut', 'Switch instantly.'],
@@ -44,7 +45,6 @@ const isEmpty = g => g.every(r => r.every(v => !v));
 const uid = () => Math.random().toString(36).slice(2, 10);
 const randSeed = () => Math.floor(Math.random() * 1e9);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
-const fps = slot => INFO.animationFps[slot.speed - 1];
 
 function resize(g, w) {
   return g.map(r => (r.length >= w ? r.slice(0, w) : r.concat(new Array(w - r.length).fill(0))));
@@ -113,16 +113,16 @@ const PATTERNS = [
 
 /* ================================================================ model */
 const state = {
-  project: null,
-  slot: 0,
+  project: null,               // {version: 4, ledColor, show}
   sel: {kind: 'clip', index: 0}, // clip | transition | loop
   drawFrame: 0,
   tool: 'pen', stamp: null, stampLabel: '',
   onion: true, playing: true, pausedFrame: null,
-  clipboard: null, history: [], uploading: false,
+  clipboard: null, history: {undo: [], redo: []}, uploading: false,
 };
-const compiled = new WeakMap(); // slot -> {frames, segments, error}
-const pending = new Map();      // slot -> {timer, seq, promise}
+const emptyPlan = () => ({frames: [], segments: [], parts: [], bytes: 64, maxFrames: INFO.maxAnimationFrames, problems: [], error: null});
+let plan = null; // last /api/render result
+const pending = {timer: null, seq: 0, promise: Promise.resolve()};
 
 function newTransition(type = 'cut') {
   return {type, direction: 'left', frames: INFO.transitionFrames[type] || 4, seed: randSeed()};
@@ -132,208 +132,197 @@ function newClip(type) {
   if (type === 'text') return {...base, text: 'Hello', bold: false, raise: 0, motion: 'still', step: 3, hold: 8};
   if (type === 'drawing') return {...base, frames: [blank()]};
   if (type === 'life') return {...base, start: 'previous', grid: blank(), generations: 20, wrap: true, skip: 0, stop_on_repeat: true, density: 0.25, seed: ''};
+  if (type === 'ticker') return {...base, text: 'Hello badge!', bold: false, raise: 0, direction: 'left', speed: 4, custom: false, image: blank(1, H)};
   return {...base, frames: 6};
 }
-function newAnimation(name, clips, loop = null, speed = 4) {
-  return {name, kind: 'animation', speed, blink: false, marquee: false, timeline: {clips, loop}};
-}
-function newTicker(name = 'Scrolling text') {
-  return {name, kind: 'ticker', speed: 4, mode: 0, blink: false, marquee: false, text: 'Hello badge!', bold: false, raise: 0, image: blank(1, H), custom: false};
+function newShow(clips, loop = null, speed = 4) {
+  return {speed, blink: false, marquee: false, messages: 'auto', timeline: {clips, loop}};
 }
 function randomGrid(density, seed) {
   const rng = mulberry32(seed);
   return Array.from({length: H}, () => Array.from({length: W}, () => (rng() < density ? 1 : 0)));
 }
+/** Ready-made sequences; added at the end of the show. */
 function template(type) {
-  if (type === 'ticker') return newTicker();
   if (type === 'sand') {
     const text = Object.assign(newClip('text'), {text: 'Hello', hold: 12});
     const pile = Object.assign(newClip('hold'), {frames: 6, transition: {...newTransition('sand'), frames: 14}});
-    return newAnimation('Text → sand', [text, pile], newTransition('morph'), 6);
+    return {clips: [text, pile], loop: newTransition('morph'), speed: 6};
   }
   if (type === 'life') {
-    const life = Object.assign(newClip('life'), {start: 'own', grid: randomGrid(0.25, randSeed()), generations: 40});
-    return newAnimation('Game of Life', [life], null, 5);
+    return {clips: [Object.assign(newClip('life'), {start: 'own', grid: randomGrid(0.25, randSeed()), generations: 40})], loop: null, speed: 5};
   }
-  if (type === 'gun') {
-    const gun = patternFromRows(PATTERNS.find(p => p.name === 'Glider gun').rows), grid = blank();
-    gun.forEach((row, y) => row.forEach((v, x) => { grid[y][x + 1] = v; }));
-    const life = Object.assign(newClip('life'), {start: 'own', grid, generations: 30, wrap: false, skip: 120});
-    return newAnimation('Glider gun', [life], null, 3);
-  }
-  return newAnimation('Animation', [newClip('text')]);
+  const gun = patternFromRows(PATTERNS.find(p => p.name === 'Glider gun').rows), grid = blank();
+  gun.forEach((row, y) => row.forEach((v, x) => { grid[y][x + 1] = v; }));
+  return {clips: [Object.assign(newClip('life'), {start: 'own', grid, generations: 30, wrap: false, skip: 120})], loop: null, speed: 3};
 }
 function newProject() {
-  return {version: 3, ledColor: '#ff3b30', slots: [newAnimation('Message 1', [newClip('text')])]};
+  return {version: 4, ledColor: '#ff3b30', show: newShow([newClip('text')])};
 }
 
-const cur = () => state.project.slots[state.slot];
-const clips = () => cur().timeline?.clips || [];
+const show = () => state.project.show;
+const clips = () => show().timeline.clips;
 const selClip = () => (state.sel.kind === 'clip' ? clips()[state.sel.index] : null);
+const fps = () => INFO.animationFps[show().speed - 1];
+const isTicker = c => c?.type === 'ticker';
 
 /* ---------- (de)serialization: grids <-> row strings */
-function slotToJSON(s) {
-  const o = JSON.parse(JSON.stringify(s, (k, v) => v));
-  if (s.kind === 'ticker') o.image = toRows(s.image);
-  else {
-    o.timeline.clips = s.timeline.clips.map(c => {
-      const j = {...c};
-      if (c.type === 'drawing') j.frames = c.frames.map(toRows);
-      if (c.type === 'life') j.grid = toRows(c.grid);
-      return j;
-    });
-  }
-  return o;
+function validGrid(g, w = W) { return Array.isArray(g) && g.length === H && g.every(r => r.length === (w ?? g[0].length)) && g[0].length > 0; }
+function clipToJSON(c) {
+  const j = {...c};
+  if (c.type === 'drawing') j.frames = c.frames.map(toRows);
+  if (c.type === 'life') j.grid = toRows(c.grid);
+  if (c.type === 'ticker') { if (c.custom) j.image = toRows(c.image); else delete j.image; }
+  return j;
 }
-function validGrid(g, w = W) { return Array.isArray(g) && g.length === H && g.every(r => r.length === (w ?? r.length)); }
-function slotFromJSON(o, i) {
-  // v1/v2 projects: frames/image without a timeline
-  if (o.kind === 'image') {
-    const t = newTicker(o.name || `Message ${i + 1}`);
-    const img = o.image ? fromRows(o.image) : null;
-    return Object.assign(t, {speed: o.speed || 4, mode: o.mode ?? 0, blink: !!o.blink, marquee: !!o.marquee, text: '', custom: true, image: img && validGrid(img, null) ? img : blank()});
+function clipFromJSON(c) {
+  if (!c || !CLIP_INFO[c.type]) return null;
+  const clip = Object.assign(newClip(c.type), c, {id: c.id || uid()});
+  if (c.type === 'drawing') {
+    clip.frames = (c.frames || []).map(fromRows).filter(g => validGrid(g));
+    if (!clip.frames.length) clip.frames = [blank()];
   }
-  if (o.kind === 'animation' && !o.timeline) {
-    const frames = (o.frames || []).map(fromRows).filter(g => validGrid(g));
-    const c = Object.assign(newClip('drawing'), {frames: frames.length ? frames : [blank()]});
-    return Object.assign(newAnimation(o.name || `Message ${i + 1}`, [c]), {speed: o.speed || 4, blink: !!o.blink, marquee: !!o.marquee});
+  if (c.type === 'life') {
+    clip.grid = c.grid ? fromRows(c.grid) : blank();
+    if (!validGrid(clip.grid)) clip.grid = blank();
   }
-  if (o.kind === 'ticker') {
-    const t = Object.assign(newTicker(), o);
-    t.image = o.image ? fromRows(o.image) : blank(1, H);
-    if (!validGrid(t.image, null)) t.image = blank(1, H);
-    return t;
+  if (c.type === 'ticker') {
+    clip.image = c.image ? fromRows(c.image) : blank(1, H);
+    if (!validGrid(clip.image, null)) { clip.image = blank(1, H); clip.custom = false; }
   }
-  const s = Object.assign(newAnimation(`Message ${i + 1}`, []), o);
-  s.timeline = {clips: [], loop: o.timeline?.loop || null};
-  for (const c of o.timeline?.clips || []) {
-    if (!CLIP_INFO[c.type]) continue;
-    const clip = Object.assign(newClip(c.type), c, {id: c.id || uid()});
-    if (c.type === 'drawing') {
-      clip.frames = (c.frames || []).map(fromRows).filter(g => validGrid(g));
-      if (!clip.frames.length) clip.frames = [blank()];
-    }
-    if (c.type === 'life') clip.grid = c.grid ? fromRows(c.grid) : blank();
-    s.timeline.clips.push(clip);
-  }
+  return clip;
+}
+function showToJSON(s = show()) {
+  return {speed: s.speed, blink: s.blink, marquee: s.marquee, messages: s.messages,
+    timeline: {clips: s.timeline.clips.map(clipToJSON), loop: s.timeline.loop}};
+}
+function showFromJSON(o = {}) {
+  const s = newShow([], o.timeline?.loop || null, Math.min(8, Math.max(1, Number(o.speed) || 4)));
+  s.blink = !!o.blink; s.marquee = !!o.marquee;
+  s.messages = o.messages === 'manual' ? 'manual' : 'auto';
+  s.timeline.clips = (o.timeline?.clips || []).map(clipFromJSON).filter(Boolean).slice(0, 40);
   if (!s.timeline.clips.length) s.timeline.clips.push(newClip('text'));
-  s.speed = Math.min(8, Math.max(1, Number(s.speed) || 4));
   return s;
 }
-function serialize(p) {
-  return JSON.stringify({version: 3, ledColor: p.ledColor, slots: p.slots.map(slotToJSON)});
+/** Projects from before the single show (separate messages) become one show in manual mode. */
+function showFromSlots(slots) {
+  slots = slots.filter(o => o && o.enabled !== false).slice(0, INFO.maxMessages);
+  const out = [];
+  let speed = 4;
+  slots.forEach((o, i) => {
+    let part = [];
+    if (o.kind === 'image' || o.kind === 'ticker') {
+      part = [{type: 'ticker', text: o.text || '', bold: !!o.bold, raise: o.raise || 0, speed: o.speed || 4,
+        direction: o.mode === 1 ? 'right' : 'left', custom: o.kind === 'image' || !!o.custom, image: o.image}];
+    } else if (o.timeline) {
+      part = o.timeline.clips || [];
+      speed = o.speed || speed;
+    } else if (o.frames) {
+      part = [{type: 'drawing', frames: o.frames}];
+      speed = o.speed || speed;
+    }
+    if (part.length && i > 0) part[0] = {...part[0], new_message: true};
+    out.push(...part);
+  });
+  const loop = slots.length === 1 ? slots[0].timeline?.loop || null : null;
+  return showFromJSON({speed, messages: slots.length > 1 ? 'manual' : 'auto', timeline: {clips: out, loop}});
+}
+function serialize(p = state.project) {
+  return JSON.stringify({version: 4, ledColor: p.ledColor, show: showToJSON(p.show)});
 }
 function deserialize(text) {
   const raw = JSON.parse(text);
-  if (!raw || !Array.isArray(raw.slots)) throw new Error('not a Badge Studio project');
-  const kept = raw.slots.filter(s => s.enabled !== false).slice(0, INFO.maxMessages);
-  const slots = (kept.length ? kept : raw.slots.slice(0, 1)).map(slotFromJSON);
-  return {version: 3, ledColor: raw.ledColor || '#ff3b30', slots: slots.length ? slots : newProject().slots};
+  let s;
+  if (raw?.show) s = showFromJSON(raw.show);
+  else if (Array.isArray(raw?.slots)) s = showFromSlots(raw.slots);
+  else if (raw?.timeline) s = showFromJSON(raw);              // show exported for the command line
+  else if (Array.isArray(raw?.clips)) s = showFromJSON({timeline: raw});
+  else throw new Error('not a Badge Studio project');
+  return {version: 4, ledColor: raw.ledColor || '#ff3b30', show: s};
 }
 let saveTimer = null;
 function scheduleSave() {
   clearTimeout(saveTimer);
   saveTimer = setTimeout(() => {
-    try { localStorage.setItem(STORAGE_KEY, serialize(state.project)); } catch { /* quota */ }
+    try { localStorage.setItem(STORAGE_KEY, serialize()); } catch { /* quota */ }
   }, 300);
 }
 
-/* ---------- undo / redo (per message) */
-function hist() { return (state.history[state.slot] ||= {undo: [], redo: []}); }
-function snapshot() { return JSON.stringify({slot: slotToJSON(cur()), sel: state.sel, drawFrame: state.drawFrame}); }
+/* ---------- undo / redo */
+function snapshot() { return JSON.stringify({show: showToJSON(), sel: state.sel, drawFrame: state.drawFrame}); }
 function restore(snap) {
-  const d = JSON.parse(snap), s = cur();
-  const restored = slotFromJSON(d.slot, state.slot);
-  for (const k of Object.keys(s)) delete s[k];
-  Object.assign(s, restored); // keep object identity
+  const d = JSON.parse(snap);
+  state.project.show = showFromJSON(d.show);
   state.sel = d.sel;
   state.drawFrame = d.drawFrame;
+  refreshTickers();
   fixSelection();
 }
 function pushUndo() {
-  const h = hist(), snap = snapshot();
+  const h = state.history, snap = snapshot();
   if (h.undo[h.undo.length - 1] === snap) return;
   h.undo.push(snap);
   if (h.undo.length > MAX_UNDO) h.undo.shift();
   h.redo = [];
 }
-function undo() { const h = hist(); if (!h.undo.length) return; h.redo.push(snapshot()); restore(h.undo.pop()); changed(); }
-function redo() { const h = hist(); if (!h.redo.length) return; h.undo.push(snapshot()); restore(h.redo.pop()); changed(); }
+function undo() { const h = state.history; if (!h.undo.length) return; h.redo.push(snapshot()); restore(h.undo.pop()); changed(); }
+function redo() { const h = state.history; if (!h.redo.length) return; h.undo.push(snapshot()); restore(h.redo.pop()); changed(); }
 function edit(fn) { pushUndo(); fn(); changed(); }
 
 /* ================================================================ compile (server) */
-function timelineJSON(s) { return slotToJSON(s).timeline; }
-
-function scheduleCompile(s = cur(), delay = 120) {
-  if (s.kind !== 'animation') return Promise.resolve();
-  const p = pending.get(s) || {seq: 0};
-  clearTimeout(p.timer);
-  p.promise = new Promise(resolve => {
-    p.timer = setTimeout(async () => {
-      const seq = ++p.seq;
-      if (s === cur()) $('#budgetText').textContent = 'Computing frames…';
+function scheduleCompile(delay = 120) {
+  clearTimeout(pending.timer);
+  pending.promise = new Promise(resolve => {
+    pending.timer = setTimeout(async () => {
+      const seq = ++pending.seq;
+      $('#budgetText').textContent = 'Computing frames…';
       try {
-        const res = await fetch('/api/render', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({timeline: timelineJSON(s)})});
+        const res = await fetch('/api/render', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({show: showToJSON()})});
         const data = await res.json();
-        if (seq !== p.seq) return resolve();
-        if (!res.ok) compiled.set(s, {frames: compiled.get(s)?.frames || [blank()], segments: compiled.get(s)?.segments || [], error: data.detail || 'error'});
-        else compiled.set(s, {frames: data.frames.map(fromRows), segments: data.segments, error: null});
+        if (seq !== pending.seq) return resolve();
+        plan = res.ok ? {...data, frames: data.frames.map(fromRows), error: null}
+          : {...(plan || emptyPlan()), error: typeof data.detail === 'string' ? data.detail : 'The show could not be computed.'};
       } catch (err) {
-        compiled.set(s, {frames: [blank()], segments: [], error: err.message});
+        if (seq !== pending.seq) return resolve();
+        plan = {...emptyPlan(), error: `Server not reachable: ${err.message}`};
       }
-      if (s === cur()) { renderTimeline(); updatePreviewInfo(); pv.lastKey = ''; }
-      renderSlots();
-      updateMemory();
+      rebuildPlaylist();
+      renderTimeline(); updateMemory(); updatePreviewInfo();
+      pv.lastKey = '';
       resolve();
     }, delay);
   });
-  pending.set(s, p);
-  return p.promise;
+  return pending.promise;
 }
 
-const textImageTimers = new WeakMap();
-function scheduleTextImage(s = cur()) {
-  if (s.kind !== 'ticker' || s.custom) return;
-  clearTimeout(textImageTimers.get(s));
-  textImageTimers.set(s, setTimeout(async () => {
-    const res = await fetch('/api/text-image', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({text: s.text || ' ', bold: s.bold, raise: s.raise})});
-    s.image = fromRows((await res.json()).rows);
-    if (s === cur()) { renderEditor(); pv.lastKey = ''; updatePreviewInfo(); }
-    renderSlots(); updateMemory(); scheduleSave();
+const textTimers = new WeakMap();
+/** Render a ticker clip's text into its picture (unless it was edited by hand). */
+function scheduleTextImage(c) {
+  if (!isTicker(c) || c.custom) return;
+  clearTimeout(textTimers.get(c));
+  textTimers.set(c, setTimeout(async () => {
+    const res = await fetch('/api/text-image', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({text: c.text || ' ', bold: c.bold, raise: c.raise})});
+    if (c.custom) return;
+    c.image = fromRows((await res.json()).rows);
+    if (c === selClip()) renderEditor();
+    rebuildPlaylist(); renderTimeline();
+    pv.lastKey = '';
   }, 100));
 }
+function refreshTickers() { clips().forEach(scheduleTextImage); }
 
 /* ================================================================ memory & budget */
-function slotFrames(s) { return compiled.get(s)?.frames || []; }
-function slotBytes(s) {
-  if (s.kind === 'animation') return slotFrames(s).length * (INFO.frameWidth / 8) * H;
-  return Math.ceil(gw(s.image) / 8) * H;
-}
-function usedBytes() {
-  return Math.ceil((64 + state.project.slots.reduce((a, s) => a + slotBytes(s), 0)) / 64) * 64;
-}
-function framesLimit() {
-  const others = state.project.slots.filter(s => s !== cur()).reduce((a, s) => a + slotBytes(s), 0);
-  return Math.max(1, Math.min(INFO.maxAnimationFrames, Math.floor((INFO.maxBytes - 64 - others) / ((INFO.frameWidth / 8) * H))));
-}
 function problems() {
-  const out = [];
-  state.project.slots.forEach((s, i) => {
-    if (s.kind !== 'animation') return;
-    const c = compiled.get(s);
-    if (c?.error) out.push(`Message ${i + 1}: ${c.error}`);
-    else if (slotFrames(s).length > INFO.maxAnimationFrames) out.push(`Message ${i + 1} has ${slotFrames(s).length} frames; the badge plays at most ${INFO.maxAnimationFrames}.`);
-  });
-  if (usedBytes() > INFO.maxBytes) out.push('All messages together are too large for the badge memory.');
-  return out;
+  if (!plan) return ['The show is still being computed.'];
+  return plan.error ? [plan.error] : plan.problems;
 }
 function updateMemory() {
-  const used = usedBytes(), probs = problems();
+  const used = plan?.bytes || 64, probs = problems();
   $('#memFill').style.width = `${Math.min(100, (used / INFO.maxBytes) * 100)}%`;
   $('#memText').textContent = `${used} / ${INFO.maxBytes} B`;
   $('.memory').classList.toggle('over', used > INFO.maxBytes);
   $('#uploadBtn').disabled = state.uploading || probs.length > 0;
-  $('#uploadBtn').title = probs.length ? probs.join('\n') : `Upload all ${state.project.slots.length} message(s) to the badge`;
+  $('#uploadBtn').title = probs.length ? probs.join('\n') : 'Upload the show to the badge';
 }
 
 /* ================================================================ LED rendering */
@@ -377,19 +366,31 @@ function drawThumb(canvas, g, scale = 2) {
 
 /* ================================================================ preview */
 const pv = {t0: performance.now(), lastKey: '', idx: 0};
+let playlist = {items: [], total: 0}; // badge messages in playback order, with durations
 
-function tickerFrame(s, t) {
-  const img = s.image, iw = gw(img), step = Math.floor(t * SCROLL_PPS[s.speed - 1]);
-  const fixed = () => (iw <= W ? centerInto(img) : viewport(img, 0));
-  switch (s.mode) {
-    case 0: return viewport(img, (step % (iw + W)) - W);
-    case 1: return viewport(img, iw - 1 - (step % (iw + W)));
-    case 2: case 3: {
-      const base = fixed(), o = Math.floor(step / 2) % (2 * H + 1), shift = s.mode === 2 ? H - o : o - H;
-      return Array.from({length: H}, (_, y) => (y + shift >= 0 && y + shift < H ? base[y + shift] : new Array(W).fill(0)).slice());
+function tickerDuration(c) { return (gw(c.image) + W) / SCROLL_PPS[c.speed - 1]; }
+function rebuildPlaylist() {
+  const items = [];
+  let t = 0;
+  for (const p of plan?.parts || []) {
+    if (p.kind === 'animation') {
+      const dur = p.length / fps();
+      items.push({...p, dur, t0: t});
+      t += dur;
+    } else {
+      const c = clips()[p.index];
+      if (!isTicker(c)) continue;
+      const dur = tickerDuration(c);
+      items.push({kind: 'ticker', index: p.index, clip: c, dur, t0: t});
+      t += dur;
     }
-    default: return fixed();
   }
+  playlist = {items, total: t};
+}
+/** The badge's own scroll effect, approximated. */
+function tickerFrame(c, t) {
+  const img = c.image, iw = gw(img), step = Math.floor(t * SCROLL_PPS[c.speed - 1]);
+  return viewport(img, c.direction === 'right' ? iw - step : step - W);
 }
 function applyMarquee(g, t) {
   const out = clone(g), per = [];
@@ -402,39 +403,34 @@ function applyMarquee(g, t) {
   return out;
 }
 function previewTick(now) {
-  const s = cur(), t = (now - pv.t0) / 1000;
-  let g;
-  if (s.kind === 'animation') {
-    const frames = slotFrames(s);
-    if (!frames.length) g = blank();
-    else {
-      pv.idx = state.playing ? Math.floor(t * fps(s)) % frames.length : Math.min(state.pausedFrame ?? 0, frames.length - 1);
-      g = frames[pv.idx];
-    }
-  } else g = state.playing ? tickerFrame(s, t) : (gw(s.image) <= W ? centerInto(s.image) : viewport(s.image, 0));
+  const s = show(), t = (now - pv.t0) / 1000, frames = plan?.frames || [];
+  let g = blank(), idx = -1, tickerIdx = -1;
+  if (!state.playing) {
+    idx = Math.min(state.pausedFrame ?? 0, frames.length - 1);
+    if (idx >= 0) g = frames[idx];
+  } else if (playlist.total > 0) {
+    const tt = t % playlist.total;
+    const it = playlist.items.find(x => tt < x.t0 + x.dur) || playlist.items[playlist.items.length - 1];
+    if (it.kind === 'ticker') { g = tickerFrame(it.clip, tt - it.t0); tickerIdx = it.index; }
+    else { idx = it.start + Math.min(it.length - 1, Math.floor((tt - it.t0) * fps())); g = frames[idx] || blank(); }
+  }
+  if (idx >= 0) pv.idx = idx;
   if (state.playing && s.blink && Math.floor(t * 2) % 2) g = blank();
-  if (s.marquee) g = applyMarquee(g, state.playing ? t : 0);
-  const key = `${state.project.ledColor}|${$('#previewCanvas').clientWidth}|${gridKey(g)}|${pv.idx}`;
+  if (s.marquee && tickerIdx >= 0) g = applyMarquee(g, t); // animation frames already contain the border
+  const key = `${state.project.ledColor}|${$('#previewCanvas').clientWidth}|${gridKey(g)}|${idx}|${tickerIdx}`;
   if (key !== pv.lastKey) {
     drawLeds($('#previewCanvas'), g);
     pv.lastKey = key;
-    if (s.kind === 'animation') {
-      $$('.film.playing').forEach(e => e.classList.remove('playing'));
-      $(`.film[data-i="${pv.idx}"]`)?.classList.add('playing');
-    }
+    $$('.film.playing').forEach(e => e.classList.remove('playing'));
+    (idx >= 0 ? $(`.film[data-i="${idx}"]`) : tickerIdx >= 0 ? $(`.film[data-ticker="${tickerIdx}"]`) : null)?.classList.add('playing');
   }
   requestAnimationFrame(previewTick);
 }
 function updatePreviewInfo() {
-  const s = cur();
-  let txt;
-  if (s.kind === 'animation') {
-    const n = slotFrames(s).length;
-    txt = `${n} frame${n === 1 ? '' : 's'} · ${fps(s)} fps · loop ${(n / fps(s)).toFixed(1)} s`;
-    if (!state.playing) txt = `Paused at frame ${(state.pausedFrame ?? 0) + 1} · ${txt}`;
-  } else {
-    txt = `${MODE_NAMES[s.mode]} · ${gw(s.image)} px wide · speed approximated`;
-  }
+  const n = plan?.frames.length || 0, m = plan?.parts.length || 0;
+  let txt = `${n} frame${n === 1 ? '' : 's'} · ${m} badge message${m === 1 ? '' : 's'} · ${fps()} fps · loop ${playlist.total.toFixed(1)} s`;
+  if (!state.playing) txt = `Paused at frame ${(state.pausedFrame ?? 0) + 1} · ${txt}`;
+  if (playlist.items.some(x => x.kind === 'ticker')) txt += ' · scrolling speed approximated';
   $('#previewInfo').textContent = txt;
   $('#playBtn').textContent = state.playing ? '❚❚ Pause' : '▶ Play';
 }
@@ -450,13 +446,15 @@ function togglePlay(forceFrame) {
 
 /* ================================================================ timeline UI */
 function segmentFor(kind, index) {
-  return (compiled.get(cur())?.segments || []).filter(s => s.kind === kind && s.index === index);
+  return (plan?.segments || []).filter(s => s.kind === kind && s.index === index);
 }
-function clipFrameCount(i) { return segmentFor('clip', i).reduce((a, s) => a + s.length, 0); }
-function transFrameCount(i) { return segmentFor('transition', i).reduce((a, s) => a + s.length, 0); }
+const segFrames = (kind, i) => segmentFor(kind, i).reduce((a, s) => a + s.length, 0);
+/** Transitions next to a scrolling text are always cuts (it is its own badge message). */
+function fixedCut(i) { return isTicker(clips()[i]) || isTicker(clips()[i - 1]); }
+function loopFixed() { return isTicker(clips()[0]) || isTicker(clips()[clips().length - 1]); }
 
 function clipLabel(c) {
-  if (c.type === 'text') return `Aa “${c.text || ' '}”`;
+  if (c.type === 'text' || c.type === 'ticker') return `${CLIP_INFO[c.type].icon} “${c.text || (c.custom ? 'picture' : ' ')}”`;
   if (c.type === 'life') return `✦ Life${c.start === 'previous' ? ' (from previous)' : ''}`;
   return `${CLIP_INFO[c.type].icon} ${CLIP_INFO[c.type].name}`;
 }
@@ -468,52 +466,86 @@ function transChip(t, attrs, selected, frames, loop = false) {
   const title = loop ? 'Transition from the last clip back to the first' : 'Transition between these clips';
   return `<button class="trans ${active ? 'active-kind' : ''} ${selected ? 'selected' : ''}" ${attrs} title="${title}. Click to ${active ? 'change' : 'add'}.">${label}</button>`;
 }
+const fixedChip = loop => `<span class="trans fixed" title="Scrolling texts are their own badge message, so they always join with a cut."><b>${loop ? '↺ ' : ''}✂</b><span>Cut</span></span>`;
+function clipThumb(c, i) {
+  if (isTicker(c)) return gw(c.image) > W ? viewport(c.image, 0) : centerInto(c.image);
+  const seg = segmentFor('clip', i)[0];
+  return seg && plan.frames[seg.start] ? plan.frames[seg.start] : blank();
+}
 
 function renderTimeline() {
-  const s = cur();
-  $('#timelinePanel').hidden = s.kind !== 'animation';
-  if (s.kind !== 'animation') return;
-  const c = compiled.get(s), frames = slotFrames(s), limit = framesLimit();
-  const strip = $('#clipStrip');
+  const s = show(), list = clips(), frames = plan?.frames || [];
   let html = '';
-  s.timeline.clips.forEach((clip, i) => {
-    if (i > 0) html += transChip(clip.transition, `data-trans="${i}"`, state.sel.kind === 'transition' && state.sel.index === i, transFrameCount(i));
+  list.forEach((clip, i) => {
+    if (i > 0 && s.messages === 'manual' && clip.new_message && !isTicker(clip) && !isTicker(list[i - 1])) {
+      html += '<span class="msg-break" title="A new badge message starts here">new message</span>';
+    }
+    if (i > 0) html += fixedCut(i) ? fixedChip(false) : transChip(clip.transition, `data-trans="${i}"`, state.sel.kind === 'transition' && state.sel.index === i, segFrames('transition', i));
     const sel = state.sel.kind === 'clip' && state.sel.index === i;
-    const del = s.timeline.clips.length > 1 ? `<button class="clip-del" data-del-clip="${i}" title="Delete this clip (Ctrl+Z undoes)">✕</button>` : '';
+    const del = list.length > 1 ? `<button class="clip-del" data-del-clip="${i}" title="Delete this clip (Ctrl+Z undoes)">✕</button>` : '';
+    const meta = isTicker(clip) ? `scrolls ≈ ${tickerDuration(clip).toFixed(0)} s` : `${segFrames('clip', i)} frames`;
     html += `<div class="clip ${sel ? 'selected' : ''}" data-clip="${i}" data-type="${clip.type}" draggable="true">${del}
       <span class="clip-title">${esc(clipLabel(clip))}</span>
       <canvas></canvas>
-      <span class="clip-meta">${clipFrameCount(i)} frames</span></div>`;
+      <span class="clip-meta">${meta}</span></div>`;
   });
-  html += transChip(s.timeline.loop, 'data-loop="1"', state.sel.kind === 'loop', segmentFor('loop', -1).reduce((a, x) => a + x.length, 0), true);
+  html += loopFixed() ? fixedChip(true) : transChip(s.timeline.loop, 'data-loop="1"', state.sel.kind === 'loop', segFrames('loop', -1), true);
+  const strip = $('#clipStrip');
   strip.innerHTML = html;
-  $$('.clip', strip).forEach(el => {
-    const seg = segmentFor('clip', Number(el.dataset.clip))[0];
-    drawThumb($('canvas', el), seg ? frames[seg.start] : blank());
-  });
+  $$('.clip', strip).forEach(el => { const i = Number(el.dataset.clip); drawThumb($('canvas', el), clipThumb(list[i], i)); });
 
-  // budget
-  const n = frames.length, over = n > limit;
-  $('#budgetFill').style.width = `${Math.min(100, (n / limit) * 100)}%`;
-  $('#budgetText').textContent = c?.error ? `⚠ ${c.error}` : over ? `${n} / ${limit} frames – too long for the badge` : `${n} / ${limit} frames`;
-  $('#budget').classList.toggle('over', over || !!c?.error);
+  // budget: frames of the whole show and badge messages
+  const n = frames.length, max = plan?.maxFrames || INFO.maxAnimationFrames, parts = plan?.parts || [];
+  const probs = problems();
+  $('#budgetFill').style.width = `${Math.min(100, (n / max) * 100)}%`;
+  $('#budgetText').textContent = !plan ? 'Computing frames…' : plan.error ? `⚠ ${plan.error}`
+    : `${n} / ${max} frames · ${parts.length} of ${INFO.maxMessages} badge messages`;
+  $('#budget').classList.toggle('over', probs.length > 0);
+  $('#budget').title = probs.length ? probs.join('\n') : 'Frames of the whole show. The badge memory holds about 123 frames in up to 8 messages.';
 
-  // filmstrip
-  const film = $('#filmstrip'), segs = c?.segments || [];
+  // badge messages
+  const bar = $('#messageBar');
+  bar.innerHTML = parts.map((p, k) => {
+    if (p.kind === 'ticker') {
+      return `<span class="msg ticker" style="flex-grow:6" title="Badge message ${k + 1}: scrolling text, ${p.width} px">M${k + 1} · ⇠ text</span>`;
+    }
+    const over = p.length > INFO.maxAnimationFrames;
+    return `<span class="msg ${over ? 'over' : ''}" style="flex-grow:${p.length}" title="Badge message ${k + 1}: frames ${p.start + 1}–${p.start + p.length}${over ? ` (too many, at most ${INFO.maxAnimationFrames})` : ''}">M${k + 1} · ${p.length}</span>`;
+  }).join('');
+
+  // filmstrip: every frame as the badge plays it, plus one tile per scrolling text
+  const film = $('#filmstrip'), segs = plan?.segments || [];
   film.textContent = '';
-  frames.forEach((g, i) => {
-    const seg = segs.find(x => i >= x.start && i < x.start + x.length);
-    const el = document.createElement('div');
-    el.className = 'film' + (i >= limit ? ' over' : '');
-    el.dataset.i = i;
-    const clipType = seg?.kind === 'clip' ? s.timeline.clips[seg.index]?.type : null; // segments may lag behind edits
-    const color = !seg ? '' : clipType ? CLIP_INFO[clipType].color : '#555a66';
-    el.style.setProperty('--seg', color);
-    const cv = document.createElement('canvas');
-    drawThumb(cv, g, 1);
-    el.append(cv, String(i + 1));
-    film.append(el);
+  parts.forEach((p, k) => {
+    if (p.kind === 'ticker') {
+      const c = list[p.index];
+      if (!isTicker(c)) return;
+      const el = document.createElement('div');
+      el.className = 'film ticker-film msg-start';
+      el.dataset.ticker = p.index;
+      el.dataset.m = `M${k + 1}`;
+      el.style.setProperty('--seg', CLIP_INFO.ticker.color);
+      const cv = document.createElement('canvas');
+      drawThumb(cv, gw(c.image) > W ? viewport(c.image, 0) : centerInto(c.image), 1);
+      el.append(cv, '⇠ scrolls');
+      film.append(el);
+      return;
+    }
+    for (let i = p.start; i < p.start + p.length; i++) {
+      const seg = segs.find(x => i >= x.start && i < x.start + x.length);
+      const el = document.createElement('div');
+      el.className = 'film' + (i === p.start ? ' msg-start' : '') + (i - p.start >= INFO.maxAnimationFrames ? ' over' : '');
+      el.dataset.i = i;
+      if (i === p.start) el.dataset.m = `M${k + 1}`;
+      const clipType = seg?.kind === 'clip' ? list[seg.index]?.type : null; // segments may lag behind edits
+      el.style.setProperty('--seg', !seg ? '' : clipType ? CLIP_INFO[clipType].color : '#555a66');
+      const cv = document.createElement('canvas');
+      drawThumb(cv, frames[i], 1);
+      el.append(cv, String(i + 1));
+      film.append(el);
+    }
   });
+  pv.lastKey = '';
 }
 
 function setupTimeline() {
@@ -551,19 +583,28 @@ function setupTimeline() {
   });
   strip.addEventListener('dragend', () => { dragFrom = null; $$('.clip.drop-target').forEach(x => x.classList.remove('drop-target')); });
 
-  $('#addClipBtn').addEventListener('click', () => { $('#addClipMenu').hidden = !$('#addClipMenu').hidden; });
+  const toggle = (menu, other) => { $(other).hidden = true; $(menu).hidden = !$(menu).hidden; };
+  $('#addClipBtn').addEventListener('click', () => toggle('#addClipMenu', '#templateMenu'));
+  $('#templateBtn').addEventListener('click', () => toggle('#templateMenu', '#addClipMenu'));
   $('#addClipMenu').addEventListener('click', e => {
     const b = e.target.closest('[data-clip]');
     if (!b) return;
     $('#addClipMenu').hidden = true;
     if (b.dataset.clip !== 'cancel') addClip(b.dataset.clip);
   });
+  $('#templateMenu').addEventListener('click', e => {
+    const b = e.target.closest('[data-template]');
+    if (!b) return;
+    $('#templateMenu').hidden = true;
+    if (b.dataset.template !== 'cancel') addTemplate(b.dataset.template);
+  });
   $('#filmstrip').addEventListener('click', e => {
     const f = e.target.closest('.film');
     if (!f) return;
+    if (f.dataset.ticker !== undefined) return select({kind: 'clip', index: Number(f.dataset.ticker)});
     const i = Number(f.dataset.i);
     togglePlay(i);
-    const seg = (compiled.get(cur())?.segments || []).find(x => i >= x.start && i < x.start + x.length);
+    const seg = (plan?.segments || []).find(x => i >= x.start && i < x.start + x.length);
     if (seg) {
       const sel = seg.kind === 'loop' ? {kind: 'loop', index: -1} : {kind: seg.kind, index: seg.index};
       if (seg.kind === 'clip' && clips()[seg.index]?.type === 'drawing') state.drawFrame = Math.min(i - seg.start, clips()[seg.index].frames.length - 1);
@@ -578,16 +619,37 @@ function moveClip(from, to) {
   state.sel = {kind: 'clip', index: to};
 }
 function addClip(type) {
+  if (clips().length >= 40) return showStatus('A show can have at most 40 clips.', 'error', 4000);
   const at = state.sel.kind === 'loop' ? clips().length : state.sel.index + 1;
+  const c = newClip(type);
   edit(() => {
-    const c = newClip(type);
     if (type === 'drawing') {
-      const frames = slotFrames(cur()), seg = segmentFor('clip', at - 1).at(-1);
-      if (seg) c.frames = [clone(frames[seg.start + seg.length - 1])]; // continue from the previous picture
+      const seg = segmentFor('clip', at - 1).at(-1), frames = plan?.frames || [];
+      if (seg && seg.length) c.frames = [clone(frames[seg.start + seg.length - 1])]; // continue from the previous picture
     }
     clips().splice(at, 0, c);
     state.sel = {kind: 'clip', index: at};
     state.drawFrame = 0;
+  });
+  scheduleTextImage(c);
+}
+function isUntouched() {
+  const s = show(), c = s.timeline.clips;
+  return c.length === 1 && c[0].type === 'text' && c[0].text === 'Hello' && c[0].motion === 'still' && !s.timeline.loop;
+}
+function addTemplate(type) {
+  const t = template(type);
+  if (clips().length + t.clips.length > 40) return showStatus('A show can have at most 40 clips.', 'error', 4000);
+  edit(() => {
+    const s = show();
+    if (isUntouched()) {
+      Object.assign(s, {speed: t.speed});
+      s.timeline = {clips: t.clips, loop: t.loop};
+      state.sel = {kind: 'clip', index: 0};
+    } else {
+      s.timeline.clips.push(...t.clips);
+      state.sel = {kind: 'clip', index: s.timeline.clips.length - t.clips.length};
+    }
   });
 }
 function deleteClip(i) {
@@ -596,8 +658,8 @@ function deleteClip(i) {
 }
 function fixSelection() {
   const n = clips().length;
-  if (cur().kind !== 'animation') { state.sel = {kind: 'clip', index: 0}; return; }
-  if (state.sel.kind === 'transition' && (state.sel.index < 1 || state.sel.index >= n)) state.sel = {kind: 'clip', index: 0};
+  if (state.sel.kind === 'transition' && (state.sel.index < 1 || state.sel.index >= n || fixedCut(state.sel.index))) state.sel = {kind: 'clip', index: Math.max(0, Math.min(state.sel.index, n - 1))};
+  if (state.sel.kind === 'loop' && loopFixed()) state.sel = {kind: 'clip', index: n - 1};
   if (state.sel.kind === 'clip' && state.sel.index >= n) state.sel = {kind: 'clip', index: n - 1};
   const c = selClip();
   if (c?.type === 'drawing') state.drawFrame = Math.max(0, Math.min(state.drawFrame, c.frames.length - 1));
@@ -612,9 +674,8 @@ function select(sel, keepPreview = false) {
 /* ================================================================ editor */
 /** The picture the pixel editor works on, or null. */
 function editorTarget() {
-  const s = cur();
-  if (s.kind === 'ticker') return {get: () => s.image, set: g => { s.image = g; s.custom = true; }, wide: true};
   const c = selClip();
+  if (isTicker(c)) return {get: () => c.image, set: g => { c.image = g; c.custom = true; }, wide: true};
   if (c?.type === 'drawing') return {get: () => c.frames[state.drawFrame], set: g => { c.frames[state.drawFrame] = g; }};
   if (c?.type === 'life' && c.start === 'own') return {get: () => c.grid, set: g => { c.grid = g; }};
   return null;
@@ -625,15 +686,15 @@ function setCurGrid(g) { editorTarget()?.set(g); }
 const ed = {cs: 16, drawing: false, value: 1, start: null, hover: null, lastCell: null, shift: false};
 
 function renderEditorPanel() {
-  const s = cur(), target = editorTarget(), c = selClip();
+  const target = editorTarget(), c = selClip();
   $('#editorPanel').hidden = !target;
   if (!target) return;
-  const drawing = c?.type === 'drawing' && s.kind === 'animation';
+  const drawing = c?.type === 'drawing';
   $('#drawingFrames').hidden = !drawing;
   $('#onionWrap').hidden = !drawing;
-  if (s.kind === 'ticker') {
+  if (isTicker(c)) {
     $('#editorTitle').textContent = 'Scrolling text picture';
-    $('#editorHint').textContent = s.custom ? 'Edited by hand. "Reset to text" in the clip settings undoes that.' : 'Generated from the text. Drawing here turns it into a custom picture.';
+    $('#editorHint').textContent = c.custom ? 'Edited by hand. "Reset to text" in the clip settings undoes that.' : 'Generated from the text. Drawing here turns it into a custom picture.';
   } else if (drawing) {
     $('#editorTitle').textContent = 'Draw this clip';
     $('#editorHint').textContent = 'Each frame is one picture of the drawing clip.';
@@ -747,7 +808,7 @@ function floodFill(g, x, y, val) {
 }
 function setCells(pts, v) { const g = curGrid(); for (const [x, y] of pts) if (inGrid([x, y])) g[y][x] = v; }
 function pictureChanged() {
-  if (cur().kind === 'ticker') cur().custom = true;
+  if (isTicker(selClip())) selClip().custom = true;
   renderEditor();
   if (selClip()?.type === 'drawing') {
     const el = $(`.frame-thumb[data-i="${state.drawFrame}"] canvas`);
@@ -881,7 +942,8 @@ function setupEditor() {
 
 /* ================================================================ inspector */
 const num = (v, lo, hi, d) => Math.max(lo, Math.min(hi, Number.isFinite(Number(v)) && v !== '' ? Number(v) : d));
-const secs = n => `≈ ${(n / fps(cur())).toFixed(1)} s`;
+const secs = n => `≈ ${(n / fps()).toFixed(1)} s`;
+const NUMERIC_KEYS = ['raise', 'step', 'hold', 'generations', 'skip', 'frames', 'speed'];
 
 function inspectorForClip(c, i) {
   const n = clips().length;
@@ -894,7 +956,18 @@ function inspectorForClip(c, i) {
       <label class="field">Motion <select data-k="motion">${Object.entries(MOTIONS).map(([k, v]) => `<option value="${k}" ${c.motion === k ? 'selected' : ''}>${v}</option>`).join('')}</select></label>
       ${c.motion.startsWith('scroll') ? `<label class="field">Pixels per frame <span class="muted">(higher = faster, fewer frames)</span><input type="number" data-k="step" min="1" max="8" value="${c.step}"></label>` : ''}
       ${c.motion !== 'scroll_through' ? `<label class="field">${c.motion === 'still' ? 'Show for (frames)' : 'Hold at the end (frames)'} <span class="muted">${secs(c.hold)}</span><input type="number" data-k="hold" min="${c.motion === 'still' ? 1 : 0}" max="200" value="${c.hold}"></label>` : ''}
-      <p class="hint">Long texts that scroll need many frames. For long texts use a <em>Scrolling text</em> message instead: it has no frame limit.</p>`;
+      <p class="hint">Long texts that scroll need many frames. A <em>Scrolling text</em> clip has no frame limit.</p>`;
+  } else if (c.type === 'ticker') {
+    body = `
+      <label class="field">Text <input type="text" data-k="text" value="${esc(c.text)}" maxlength="500"></label>
+      <div class="row"><label class="check"><input type="checkbox" data-k="bold" ${c.bold ? 'checked' : ''}> Bold</label>
+        <label class="check">Raise <input type="number" data-k="raise" min="-3" max="3" value="${c.raise}"></label></div>
+      <div class="row2"><label class="field">Direction <select data-k="direction">
+          <option value="left" ${c.direction === 'left' ? 'selected' : ''}>← to the left</option>
+          <option value="right" ${c.direction === 'right' ? 'selected' : ''}>→ to the right</option></select></label>
+        <label class="field">Scroll speed <input type="number" data-k="speed" min="1" max="8" value="${c.speed}"></label></div>
+      ${c.custom ? '<button class="ghost" data-act="resetTicker">Reset picture to text</button>' : ''}
+      <p class="hint">The badge scrolls this text by itself: no frame limit, even for long texts. It is always its own badge message, so the clips next to it join with a cut.</p>`;
   } else if (c.type === 'drawing') {
     body = `<div class="info-box">Draw the frames of this clip in the editor below. ${c.frames.length} frame${c.frames.length > 1 ? 's' : ''}.</div>`;
   } else if (c.type === 'life') {
@@ -915,6 +988,9 @@ function inspectorForClip(c, i) {
   } else {
     body = `<label class="field">Pause for (frames) <span class="muted">${secs(c.frames)}</span><input type="number" data-k="frames" min="1" max="200" value="${c.frames}"></label>
       <p class="hint">Freezes the last picture. With a transition into this pause (e.g. sand), it freezes the end of that transition.</p>`;
+  }
+  if (show().messages === 'manual' && i > 0 && !isTicker(c) && !isTicker(clips()[i - 1])) {
+    body += `<label class="check new-msg"><input type="checkbox" data-k="new_message" ${c.new_message ? 'checked' : ''}> Start a new badge message here</label>`;
   }
   return `${body}
     <div class="clip-actions">
@@ -941,27 +1017,17 @@ function inspectorForTransition(t, isLoop) {
 }
 
 function renderInspector() {
-  const s = cur();
-  $('#slotName').value = s.name;
-  $('#modeField').hidden = s.kind !== 'ticker';
-  $('#slotMode').value = String(s.mode ?? 0);
-  $('#slotSpeed').value = s.speed;
-  $('#speedLabel').textContent = s.kind === 'animation' ? `${s.speed} (${fps(s)} frames/s)` : `${s.speed} of 8`;
-  $('#slotBlink').checked = s.blink;
-  $('#slotMarquee').checked = s.marquee;
-  $('#deleteSlotBtn').disabled = state.project.slots.length === 1;
+  const s = show();
+  $('#showSpeed').value = s.speed;
+  $('#speedLabel').textContent = `${s.speed} (${fps()} frames/s)`;
+  $('#showBlink').checked = s.blink;
+  $('#showMarquee').checked = s.marquee;
+  $('#showMessages').value = s.messages;
+  $('#messagesHint').textContent = s.messages === 'manual'
+    ? 'Tick “Start a new badge message here” on a clip. Each message holds at most 42 frames. Without M1-8, the badge button switches between messages.'
+    : 'Long shows are split into badge messages automatically. After the upload, press the badge button until it shows M1-8.';
 
   const body = $('#selBody');
-  if (s.kind === 'ticker') {
-    $('#selTitle').textContent = 'Scrolling text';
-    body.innerHTML = `
-      <label class="field">Text <input type="text" data-tick="text" value="${esc(s.text)}" maxlength="500"></label>
-      <div class="row"><label class="check"><input type="checkbox" data-tick="bold" ${s.bold ? 'checked' : ''}> Bold</label>
-        <label class="check">Raise <input type="number" data-tick="raise" min="-3" max="3" value="${s.raise}"></label></div>
-      ${s.custom ? '<button class="ghost" data-act="resetTicker">Reset picture to text</button>' : ''}
-      <p class="hint">The badge moves this picture with the effect chosen below. No frame limit, so long texts are fine.</p>`;
-    return;
-  }
   if (state.sel.kind === 'clip') {
     const c = selClip();
     $('#selTitle').textContent = `Clip ${state.sel.index + 1}: ${CLIP_INFO[c.type].name}`;
@@ -976,7 +1042,7 @@ function renderInspector() {
 }
 
 function currentTransition(create) {
-  const s = cur();
+  const s = show();
   if (state.sel.kind === 'loop') {
     if (!s.timeline.loop && create) s.timeline.loop = newTransition('cut');
     return s.timeline.loop;
@@ -990,23 +1056,15 @@ function setupInspector() {
   const body = $('#selBody');
   body.addEventListener('focusin', () => pushUndo());
   const apply = (e, live) => {
-    const el = e.target, s = cur();
-    if (el.dataset.tick) {
-      const k = el.dataset.tick;
-      s[k] = el.type === 'checkbox' ? el.checked : k === 'raise' ? num(el.value, -3, 3, 0) : el.value;
-      s.custom = false;
-      scheduleTextImage();
-      if (!live) renderInspector();
-      return scheduleSave();
-    }
+    const el = e.target;
     if (el.dataset.k) {
       const c = selClip(), k = el.dataset.k;
-      const v = el.type === 'checkbox' ? el.checked
+      c[k] = el.type === 'checkbox' ? el.checked
         : k === 'wrap' ? el.value === '1'
-        : ['raise', 'step', 'hold', 'generations', 'skip', 'frames'].includes(k) ? num(el.value, Number(el.min), Number(el.max), c[k])
+        : NUMERIC_KEYS.includes(k) ? num(el.value, Number(el.min), Number(el.max), c[k])
         : k === 'density' ? num(el.value, 0.05, 0.8, 0.25)
         : el.value;
-      c[k] = v;
+      if (isTicker(c) && ['text', 'bold', 'raise'].includes(k)) { c.custom = false; scheduleTextImage(c); }
       changed({inspector: !live});
     } else if (el.dataset.tk) {
       const t = currentTransition(true), k = el.dataset.tk;
@@ -1028,106 +1086,21 @@ function setupInspector() {
     const i = state.sel.index, act = b.dataset.act;
     if (act === 'left') edit(() => moveClip(i, i - 1));
     else if (act === 'right') edit(() => moveClip(i, i + 1));
-    else if (act === 'duplicate') edit(() => { const c = JSON.parse(JSON.stringify(slotToJSON(cur()).timeline.clips[i])); clips().splice(i + 1, 0, slotFromJSON({kind: 'animation', timeline: {clips: [c]}}, 0).timeline.clips[0]); state.sel.index = i + 1; });
-    else if (act === 'delete') deleteClip(i);
+    else if (act === 'duplicate') {
+      const src = clips()[i], copy = clipFromJSON(JSON.parse(JSON.stringify({...clipToJSON(src), id: uid()})));
+      if (isTicker(src)) copy.image = clone(src.image);
+      edit(() => { clips().splice(i + 1, 0, copy); state.sel.index = i + 1; });
+    } else if (act === 'delete') deleteClip(i);
     else if (act === 'reseed') edit(() => { currentTransition(true).seed = randSeed(); });
     else if (act === 'randomize') edit(() => { const c = selClip(); c.grid = randomGrid(c.density, seedFrom(c.seed)); });
-    else if (act === 'resetTicker') { pushUndo(); cur().custom = false; scheduleTextImage(); renderInspector(); renderEditorPanel(); }
+    else if (act === 'resetTicker') { const c = selClip(); edit(() => { c.custom = false; }); scheduleTextImage(c); }
   });
 
-  $('#slotName').addEventListener('focus', () => pushUndo());
-  $('#slotName').addEventListener('input', e => { cur().name = e.target.value || `Message ${state.slot + 1}`; renderSlots(); scheduleSave(); });
-  $('#slotMode').addEventListener('change', e => { cur().mode = Number(e.target.value); pv.t0 = performance.now(); changed({compile: false}); });
-  $('#slotSpeed').addEventListener('input', e => { cur().speed = Number(e.target.value); pv.t0 = performance.now(); changed({compile: false}); });
-  $('#slotBlink').addEventListener('change', e => { cur().blink = e.target.checked; changed({compile: false}); });
-  $('#slotMarquee').addEventListener('change', e => { cur().marquee = e.target.checked; changed({compile: false}); });
-  $('#deleteSlotBtn').addEventListener('click', () => deleteSlot(state.slot));
-}
-
-/* ================================================================ messages list */
-function slotSummary(s) {
-  if (s.kind === 'ticker') return `Scrolling text · ${MODE_NAMES[s.mode].toLowerCase()}`;
-  const n = slotFrames(s).length, c = s.timeline.clips.length;
-  return `Animation · ${c} clip${c > 1 ? 's' : ''} · ${n} frames`;
-}
-function renderSlots() {
-  const list = $('#slotList'), slots = state.project.slots;
-  list.textContent = '';
-  slots.forEach((s, i) => {
-    const li = document.createElement('li');
-    li.className = 'slot' + (i === state.slot ? ' selected' : '');
-    li.dataset.i = i;
-    li.innerHTML = `
-      <span class="slot-num">${i + 1}</span><span class="slot-name"></span>
-      <span class="slot-move">
-        <button title="Move up" data-move="-1" ${i === 0 ? 'disabled' : ''}>▲</button>
-        <button title="Move down" data-move="1" ${i === slots.length - 1 ? 'disabled' : ''}>▼</button>
-        <button title="Delete message" class="slot-del" data-del ${slots.length === 1 ? 'disabled' : ''}>✕</button>
-      </span>
-      <canvas class="slot-thumb"></canvas>
-      <span class="slot-meta">${slotSummary(s)}</span>`;
-    $('.slot-name', li).textContent = s.name;
-    const frames = slotFrames(s);
-    const preview = s.kind === 'animation' ? frames[Math.floor(frames.length / 3)] || blank() : (gw(s.image) > W ? viewport(s.image, 0) : centerInto(s.image));
-    drawThumb($('.slot-thumb', li), preview, 2);
-    list.append(li);
-  });
-  $('#slotCount').textContent = `(${slots.length} of ${INFO.maxMessages})`;
-  $('#addSlotBtn').disabled = slots.length >= INFO.maxMessages;
-}
-function selectSlot(i) {
-  state.slot = i;
-  state.sel = {kind: 'clip', index: 0};
-  state.drawFrame = 0;
-  state.playing = true;
-  pv.t0 = performance.now();
-  renderAll();
-}
-function deleteSlot(i) {
-  const slots = state.project.slots;
-  if (slots.length === 1) return;
-  if (!confirm(`Delete message ${i + 1} "${slots[i].name}"? This cannot be undone.`)) return;
-  slots.splice(i, 1);
-  state.history.splice(i, 1);
-  selectSlot(Math.min(state.slot > i ? state.slot - 1 : state.slot, slots.length - 1));
-  scheduleSave();
-}
-function addSlot(type) {
-  const slots = state.project.slots;
-  if (slots.length >= INFO.maxMessages) return;
-  const s = template(type);
-  const only = slots.length === 1 && slots[0];
-  const untouched = only && only.kind === 'animation' && only.name === 'Message 1' && only.timeline.clips.length === 1
-    && only.timeline.clips[0].type === 'text' && only.timeline.clips[0].text === 'Hello' && !only.timeline.loop;
-  if (untouched) { slots[0] = s; state.history = []; selectSlot(0); } else { slots.push(s); selectSlot(slots.length - 1); }
-  scheduleCompile(s, 0);
-  scheduleTextImage(s);
-  scheduleSave();
-}
-function setupSlots() {
-  $('#slotList').addEventListener('click', e => {
-    const li = e.target.closest('.slot');
-    if (!li) return;
-    const i = Number(li.dataset.i);
-    if (e.target.closest('[data-del]')) return deleteSlot(i);
-    const mv = e.target.closest('[data-move]');
-    if (mv) {
-      const j = i + Number(mv.dataset.move), slots = state.project.slots;
-      [slots[i], slots[j]] = [slots[j], slots[i]];
-      [state.history[i], state.history[j]] = [state.history[j], state.history[i]];
-      if (state.slot === i) state.slot = j; else if (state.slot === j) state.slot = i;
-      renderSlots(); scheduleSave();
-      return;
-    }
-    if (i !== state.slot) selectSlot(i);
-  });
-  $('#addSlotBtn').addEventListener('click', () => { $('#addMenu').hidden = false; $('#addSlotBtn').hidden = true; });
-  $('#addMenu').addEventListener('click', e => {
-    const b = e.target.closest('[data-add]');
-    if (!b) return;
-    $('#addMenu').hidden = true; $('#addSlotBtn').hidden = false;
-    if (b.dataset.add !== 'cancel') addSlot(b.dataset.add);
-  });
+  $('#showSpeed').addEventListener('pointerdown', () => pushUndo());
+  $('#showSpeed').addEventListener('input', e => { show().speed = Number(e.target.value); pv.t0 = performance.now(); changed({compile: false}); });
+  $('#showBlink').addEventListener('change', e => edit(() => { show().blink = e.target.checked; }));
+  $('#showMarquee').addEventListener('change', e => edit(() => { show().marquee = e.target.checked; }));
+  $('#showMessages').addEventListener('change', e => edit(() => { show().messages = e.target.value; }));
 }
 
 /* ================================================================ extras */
@@ -1167,29 +1140,28 @@ function setupExtras() {
     a.href = URL.createObjectURL(new Blob([data], {type: 'application/json'}));
     a.download = name; a.click(); URL.revokeObjectURL(a.href);
   };
-  $('#exportBtn').addEventListener('click', () => download(serialize(state.project), 'badge-project.json'));
+  $('#exportBtn').addEventListener('click', () => download(serialize(), 'badge-project.json'));
   $('#exportTimelineBtn').addEventListener('click', () => {
-    if (cur().kind !== 'animation') return showStatus('Select an animation message first.', 'error', 4000);
-    download(JSON.stringify(timelineJSON(cur()), null, 1), 'badge-timeline.json');
-    showStatus('Saved. Upload it with: uv run badge --pattern timeline --timeline badge-timeline.json', 'ok', 8000);
+    download(JSON.stringify(showToJSON(), null, 1), 'badge-show.json');
+    showStatus('Saved. Upload it with: uv run badge --pattern timeline --timeline badge-show.json', 'ok', 8000);
   });
   $('#importFile').addEventListener('change', async e => {
     const file = e.target.files[0];
     if (!file) return;
     try {
-      state.project = deserialize(await file.text());
-      state.history = [];
-      state.project.slots.forEach(s => { scheduleCompile(s, 0); scheduleTextImage(s); });
-      selectSlot(0); applyAccent(); scheduleSave();
-      showStatus('Project imported.', 'ok', 3000);
+      const p = deserialize(await file.text());
+      pushUndo();
+      state.project = p;
+      afterProjectLoad();
+      showStatus('Project imported. Ctrl+Z goes back.', 'ok', 3000);
     } catch (err) { showStatus(`Import failed: ${err.message}`, 'error'); }
     e.target.value = '';
   });
   $('#resetBtn').addEventListener('click', () => {
-    if (!confirm('Delete all messages and start over? Export first if you want to keep them.')) return;
-    state.project = newProject(); state.history = [];
-    scheduleCompile(state.project.slots[0], 0);
-    selectSlot(0); applyAccent(); scheduleSave();
+    if (!confirm('Start over with an empty show? Export first if you want to keep it.')) return;
+    pushUndo();
+    state.project = newProject();
+    afterProjectLoad();
   });
 }
 function applyAccent() {
@@ -1201,7 +1173,7 @@ function applyAccent() {
 function setupKeys() {
   document.addEventListener('keydown', e => {
     if (e.target.closest('input, select, textarea') || !$('#uploadModal').hidden) return;
-    const k = e.key.toLowerCase(), ctrl = e.ctrlKey || e.metaKey, drawing = selClip()?.type === 'drawing' && cur().kind === 'animation';
+    const k = e.key.toLowerCase(), ctrl = e.ctrlKey || e.metaKey, drawing = selClip()?.type === 'drawing';
     let handled = true;
     if (ctrl && k === 'z') (e.shiftKey ? redo : undo)();
     else if (ctrl && k === 'y') redo();
@@ -1274,11 +1246,6 @@ function setupDevice() {
   });
 }
 
-function buildMessages() {
-  return state.project.slots.map(s => (s.kind === 'animation'
-    ? {kind: 'animation', frames: slotFrames(s).map(toRows), speed: s.speed, blink: s.blink, marquee: s.marquee}
-    : {kind: 'image', image: toRows(s.image), mode: s.mode, speed: s.speed, blink: s.blink, marquee: s.marquee}));
-}
 
 const up = {ws: null, timer: null};
 function uploadStep(step, failed = false) {
@@ -1303,7 +1270,7 @@ async function upload() {
   if (state.uploading) return;
   state.uploading = true;
   updateMemory();
-  await Promise.all(state.project.slots.map(s => pending.get(s)?.promise)); // make sure frames are current
+  await pending.promise; // make sure the plan matches the show
   const probs = problems();
   if (probs.length) { state.uploading = false; updateMemory(); return showStatus(probs.join(' '), 'error'); }
   $('#uploadModal').hidden = false;
@@ -1311,15 +1278,16 @@ async function upload() {
   $('#uploadCancel').hidden = false; $('#uploadRetry').hidden = true; $('#uploadClose').hidden = true;
   $('#uploadFill').style.width = '0';
   $('#sendText').textContent = 'Keep the badge close to the computer.';
-  const n = state.project.slots.length;
-  $('#doneText').textContent = n > 1
-    ? `The badge now shows message 1. Press its button until "M1-8" appears to loop through all ${n} messages.`
-    : 'The badge now shows your message.';
+  const n = plan.parts.length;
+  $('#doneText').textContent = n === 1 ? 'The badge now plays your show.'
+    : show().messages === 'manual'
+      ? `The show was stored as ${n} badge messages. Press the badge button to switch between them, or until it briefly shows "M1-8" to play them all in a row.`
+      : `The show was stored as ${n} badge messages. Press the badge button until it briefly shows "M1-8": then it plays the whole show in a row.`;
   uploadStep('wait');
 
   const proto = location.protocol === 'https:' ? 'wss' : 'ws';
   const ws = (up.ws = new WebSocket(`${proto}://${location.host}/api/ws`));
-  ws.onopen = () => ws.send(JSON.stringify({type: 'upload', address: localStorage.getItem(ADDRESS_KEY) || null, messages: buildMessages()}));
+  ws.onopen = () => ws.send(JSON.stringify({type: 'upload', address: localStorage.getItem(ADDRESS_KEY) || null, show: showToJSON()}));
   ws.onmessage = ev => {
     const m = JSON.parse(ev.data);
     if (m.type === 'waiting') {
@@ -1364,15 +1332,14 @@ function setupUpload() {
 }
 
 /* ================================================================ orchestration */
-/** Something in the current message changed. */
+/** Something in the show changed. */
 function changed({compile = true, inspector = true} = {}) {
   fixSelection();
   if (compile) scheduleCompile();
-  if (cur().kind === 'ticker') scheduleTextImage();
+  rebuildPlaylist();
   renderTimeline();
   renderEditorPanel();
   if (inspector) renderInspector();
-  renderSlots();
   updateMemory();
   updatePreviewInfo();
   pv.lastKey = '';
@@ -1380,8 +1347,20 @@ function changed({compile = true, inspector = true} = {}) {
 }
 function renderAll() {
   fixSelection();
-  renderSlots(); renderTimeline(); renderEditorPanel(); renderInspector(); updateMemory(); updatePreviewInfo();
+  rebuildPlaylist();
+  renderTimeline(); renderEditorPanel(); renderInspector(); updateMemory(); updatePreviewInfo();
   pv.lastKey = '';
+}
+function afterProjectLoad() {
+  state.sel = {kind: 'clip', index: 0};
+  state.drawFrame = 0;
+  state.playing = true;
+  pv.t0 = performance.now();
+  applyAccent();
+  refreshTickers();
+  scheduleCompile(0);
+  renderAll();
+  scheduleSave();
 }
 
 async function boot() {
@@ -1392,14 +1371,13 @@ async function boot() {
     state.project = saved ? deserialize(saved) : newProject();
   } catch { state.project = newProject(); }
   if (!saved) $('#explainer').open = true;
-  applyAccent();
-  setupTimeline(); setupEditor(); setupInspector(); setupSlots(); setupExtras(); setupDevice(); setupUpload(); setupKeys();
+  plan = null;
+  setupTimeline(); setupEditor(); setupInspector(); setupExtras(); setupDevice(); setupUpload(); setupKeys();
   $('#playBtn').addEventListener('click', () => togglePlay());
   $('#statusClose').addEventListener('click', () => { $('#statusBar').hidden = true; });
   window.addEventListener('resize', () => { renderEditor(); pv.lastKey = ''; });
   setTool('pen');
-  state.project.slots.forEach(s => { scheduleCompile(s, 0); if (s.kind === 'ticker' && !s.custom) scheduleTextImage(s); });
-  renderAll();
+  afterProjectLoad();
   requestAnimationFrame(previewTick);
 }
 boot().catch(err => {

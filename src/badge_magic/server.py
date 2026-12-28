@@ -18,11 +18,10 @@ from . import timeline as tl
 from .font import CAP_TOP, FONT, SPACING
 from .protocol import (
     ANIMATION_FPS, FRAME_W, H, MAX_ANIMATION_FRAMES, MAX_BYTES, MAX_MESSAGES, MODES, SERVICE_UUID, W,
-    Message, build_payload, find_badge, grid_to_bitmap, upload,
+    build_payload, find_badge, upload,
 )  # fmt: skip
 
 WEB_DIR = Path(__file__).resolve().parent / "web"
-MAX_IMAGE_W = 8 * (MAX_BYTES // H)
 
 app = FastAPI(title="Badge Magic Studio")
 upload_lock = asyncio.Lock()
@@ -74,77 +73,37 @@ async def scan(timeout: float = 6.0):
     return sorted(devices, key=lambda d: -(d["rssi"] or -999))
 
 
-def _parse_grid(rows, width: int | None = None) -> list[list[int]]:
-    if not isinstance(rows, list) or len(rows) != H:
-        raise ValueError(f"grid needs {H} rows")
-    w = len(rows[0])
-    if not 1 <= w <= MAX_IMAGE_W or (width is not None and w != width):
-        raise ValueError("bad grid width")
-    grid = []
-    for row in rows:
-        if not isinstance(row, str) or len(row) != w or set(row) - {"0", "1"}:
-            raise ValueError("rows must be equal-length strings of 0/1")
-        grid.append([c == "1" for c in row])
-    return grid
-
-
-def _parse_message(m: dict) -> Message:
-    speed = int(m.get("speed", 4))
-    blink, marquee = bool(m.get("blink")), bool(m.get("marquee"))
-    if m.get("kind") == "animation":
-        frames = [_parse_grid(f, W) for f in m.get("frames", [])]
-        if not frames:
-            raise ValueError("animation has no frames")
-        msg = Message.animation(frames, speed)
-    else:
-        mode = int(m.get("mode", 0))
-        if mode not in MODES.values() or mode == MODES["animation"]:
-            raise ValueError("bad mode for image")
-        msg = Message(grid_to_bitmap(_parse_grid(m.get("image"))), mode, speed)
-    msg.blink, msg.marquee = blink, marquee
-    return msg
-
-
-def make_payload(messages: list[dict]) -> bytes:
-    parsed = [_parse_message(m) for m in messages]
-    for i, (m, p) in enumerate(zip(messages, parsed), 1):
-        size = f"{len(m.get('frames', []))} frames" if m.get("kind") == "animation" else f"{len(p.bitmap) // H * 8} px wide"
+def make_payload(show: dict) -> bytes:
+    plan = tl.plan_show(show)
+    messages = tl.show_messages(show, plan)
+    for i, (part, m) in enumerate(zip(plan["parts"], messages), 1):
+        size = f"{part['length']} frames" if part["kind"] == "animation" else f"{part['width']} px wide"
         log.info("message %d: %s mode=%d speed=%d blink=%s marquee=%s %s",
-                 i, m.get("kind"), p.mode, p.speed, p.blink, p.marquee, size)
-    return build_payload(parsed)
+                 i, part["kind"], m.mode, m.speed, m.blink, m.marquee, size)
+    return build_payload(messages)
 
 
 @app.post("/api/render")
 def render(body: dict):
-    """Compile a timeline into frames (rows of '0'/'1') plus segment info."""
+    """Compile a show into frames (rows of '0'/'1'), segments and the badge-message layout."""
     try:
-        frames, segments = tl.compile_timeline(body.get("timeline", {}))
-    except ValueError as e:
+        plan = tl.plan_show(body.get("show", {}))
+    except (ValueError, KeyError, TypeError) as e:
         raise HTTPException(400, str(e))
-    return {
-        "frames": [["".join(map(str, r)) for r in f] for f in frames],
-        "segments": segments,
-    }
+    plan["frames"] = [["".join(map(str, r)) for r in f] for f in plan["frames"]]
+    return plan
 
 
 @app.post("/api/text-image")
 def text_image(body: dict):
     """Render text for scrolling messages (same font and options as text clips)."""
-    g = tl.text_image(str(body.get("text", ""))[: tl.MAX_TEXT], bool(body.get("bold")), int(body.get("raise", 0)))
+    g = tl.text_image(str(body.get("text", ""))[: tl.MAX_TICKER_TEXT], bool(body.get("bold")), int(body.get("raise", 0)))
     return {"rows": ["".join(map(str, r)) for r in g]}
-
-
-@app.post("/api/payload-size")
-def payload_size(body: dict):
-    try:
-        return {"bytes": len(make_payload(body.get("messages", [])))}
-    except ValueError as e:
-        raise HTTPException(400, str(e))
 
 
 @app.websocket("/api/ws")
 async def ws_upload(ws: WebSocket):
-    """Client sends {"type": "upload", "address": str|None, "messages": [...]}; {"type": "cancel"} aborts."""
+    """Client sends {"type": "upload", "address": str|None, "show": {...}}; {"type": "cancel"} aborts."""
     await ws.accept()
     job: asyncio.Task | None = None
     try:
@@ -169,8 +128,8 @@ async def _handle_upload(ws: WebSocket, req: dict) -> None:
             pass  # client is gone; the upload itself may still finish
 
     try:
-        payload = make_payload(req.get("messages", []))
-    except ValueError as e:
+        payload = make_payload(req.get("show", {}))
+    except (ValueError, KeyError, TypeError) as e:
         return await send("error", message=str(e))
     if upload_lock.locked():
         return await send("error", message="Another upload is still running. Wait a moment and try again.")

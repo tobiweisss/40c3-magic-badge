@@ -2,13 +2,12 @@
 
 import argparse
 import asyncio
+import json
 import os
 
-import json
-
 from . import patterns
-from .timeline import compile_timeline
-from .protocol import Message, build_payload, find_badge, max_frames, upload
+from .protocol import build_payload, find_badge, upload
+from .timeline import frames_show, plan_show, show_messages
 
 DEFAULT_SPEED = {"random": 3, "gun": 3, "sand": 6, "timeline": 4}
 
@@ -38,9 +37,9 @@ async def send(payload: bytes, address: str | None) -> None:
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--pattern", choices=["random", "gun", "sand", "timeline"], default="random")
-    p.add_argument("--timeline", help="timeline JSON file (pattern timeline), e.g. exported from the web app")
+    p.add_argument("--timeline", help="show or timeline JSON file (pattern timeline), e.g. exported from the web app")
     p.add_argument("--speed", type=int, choices=range(1, 9), help="1..8 (default per pattern)")
-    p.add_argument("--frames", type=int, default=40, help="max generations (random, at most 42)")
+    p.add_argument("--frames", type=int, default=40, help="max generations (random, up to ~120: split into several badge messages)")
     p.add_argument("--density", type=float, default=0.3, help="initial fill ratio (random)")
     p.add_argument("--seed", type=int)
     p.add_argument("--text", default="Hello", help="text (sand)")
@@ -59,18 +58,29 @@ def main() -> None:
         if not args.timeline:
             raise SystemExit("--pattern timeline needs --timeline FILE")
         with open(args.timeline) as f:
-            frames, _ = compile_timeline(json.load(f))
-    elif args.pattern == "gun":
-        frames = patterns.glider_gun()
-    elif args.pattern == "sand":
-        frames = patterns.sand_text(args.text, speed, args.hold, rewind=args.rewind, seed=args.seed)
+            data = json.load(f)
+        show = data if "timeline" in data else {"timeline": data}
+        if args.speed:
+            show["speed"] = args.speed
+        show.setdefault("speed", speed)
     else:
-        frames = patterns.life(patterns.random_grid(args.density, args.seed), args.frames)
+        if args.pattern == "gun":
+            frames = patterns.glider_gun()
+        elif args.pattern == "sand":
+            frames = patterns.sand_text(args.text, speed, args.hold, rewind=args.rewind, seed=args.seed)
+        else:
+            frames = patterns.life(patterns.random_grid(args.density, args.seed), args.frames)
+        show = frames_show(frames, speed)
 
-    if len(frames) > max_frames():
-        raise SystemExit(f"{len(frames)} frames, but at most {max_frames()} are allowed; use --frames {max_frames()}")
-    payload = build_payload([Message.animation(frames, speed)])
-    print(f"{len(frames)} frames, {len(payload)} bytes")
+    try:
+        plan = plan_show(show)
+        payload = build_payload(show_messages(show, plan))
+    except ValueError as e:
+        raise SystemExit(str(e))
+    frames, parts = plan["frames"], plan["parts"]
+    print(f"{len(frames)} frames, {len(parts)} badge message{'s' if len(parts) > 1 else ''}, {len(payload)} bytes")
+    if len(parts) > 1:
+        print("After the upload, press the badge button until it shows M1-8 to play all messages in a row.")
 
     if args.dry_run:
         preview(frames)

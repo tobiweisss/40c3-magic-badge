@@ -15,7 +15,7 @@
       <select id="deviceSelect" title="Which badge to upload to"></select>
       <button id="scanBtn" class="ghost" title="Search for badges nearby (press the badge button first)">Search</button>
     </div>
-    <div class="memory" title="Badge memory used by all messages together">
+    <div class="memory" title="Badge memory used by the whole show">
       <span class="muted">Memory</span>
       <div class="meter"><div id="memFill"></div></div>
       <span id="memText">0 / 8192 B</span>
@@ -29,29 +29,6 @@
   </div>
 
   <main class="layout">
-    <!-- Messages -->
-    <aside class="slots panel">
-      <h2>Messages on the badge <span id="slotCount" class="count"></span></h2>
-      <details class="explainer" id="explainer">
-        <summary>How does this work?</summary>
-        <p><strong>Message</strong>: one thing the badge shows. It is either an <em>animation</em> or a <em>scrolling text</em>. The badge stores up to 8.</p>
-        <p><strong>Animation</strong>: a timeline of <em>clips</em> (text, drawing, Game of Life, pause) joined by <em>transitions</em> (wipe, dissolve, sand…). At most 42 frames.</p>
-        <p><strong>Frame</strong>: one single 44×11 picture. The badge plays frames one after another, like a flip book.</p>
-        <p>After an upload the badge shows <em>message 1</em>. Press its button until it briefly shows <strong>M1-8</strong> to loop through all messages.</p>
-      </details>
-      <ol id="slotList"></ol>
-      <button id="addSlotBtn" class="add-slot">＋ Add message</button>
-      <div class="add-menu" id="addMenu" hidden>
-        <p class="hint">Start from…</p>
-        <button data-add="animation"><b>▶ Animation</b><span>Build a timeline of clips</span></button>
-        <button data-add="sand"><b>⏳ Text → sand</b><span>Text that collapses into sand</span></button>
-        <button data-add="life"><b>✦ Game of Life</b><span>Random cells that live and die</span></button>
-        <button data-add="gun"><b>➹ Glider gun</b><span>Endless stream of gliders</span></button>
-        <button data-add="ticker"><b>Aa Scrolling text</b><span>Long text, no frame limit</span></button>
-        <button data-add="cancel" class="ghost small">Cancel</button>
-      </div>
-    </aside>
-
     <!-- Workspace -->
     <section class="workspace">
       <div class="panel preview-panel">
@@ -65,9 +42,10 @@
       <!-- Timeline (animations) -->
       <div class="panel timeline-panel" id="timelinePanel">
         <div class="timeline-head">
-          <h2>Timeline</h2>
+          <h2>Show</h2>
           <button class="add-clip" id="addClipBtn" title="Add a clip after the selected one">＋ Add clip</button>
-          <div class="budget" id="budget" title="The badge plays at most 42 frames per animation">
+          <button class="add-clip" id="templateBtn" title="Add a ready-made sequence at the end">✨ Templates</button>
+          <div class="budget" id="budget" title="Frames of the whole show; the badge memory holds about 123">
             <div class="meter"><div id="budgetFill"></div></div>
             <span id="budgetText"></span>
           </div>
@@ -79,8 +57,17 @@
           <button data-clip="drawing">✎ Drawing</button>
           <button data-clip="life">✦ Game of Life</button>
           <button data-clip="hold">⏸ Pause</button>
+          <button data-clip="ticker">⇠ Scrolling text</button>
           <button data-clip="cancel" class="ghost small">Cancel</button>
         </div>
+        <div class="add-clip-menu" id="templateMenu" hidden>
+          <span class="muted">Add at the end of the show:</span>
+          <button data-template="sand">⏳ Text → sand</button>
+          <button data-template="life">✦ Game of Life</button>
+          <button data-template="gun">➹ Glider gun</button>
+          <button data-template="cancel" class="ghost small">Cancel</button>
+        </div>
+        <div class="message-bar" id="messageBar" title="How the show is stored on the badge"></div>
         <div class="filmstrip" id="filmstrip" title="All frames as the badge plays them. Click one to inspect it."></div>
       </div>
 
@@ -147,28 +134,27 @@
       </section>
 
       <section class="insp-section">
-        <h2>Message</h2>
-        <label class="field">Name <input type="text" id="slotName" maxlength="40"></label>
-        <label class="field" id="modeField">Effect
-          <select id="slotMode">
-            <option value="0">Scroll left</option>
-            <option value="1">Scroll right</option>
-            <option value="2">Scroll up</option>
-            <option value="3">Scroll down</option>
-            <option value="4">Fixed</option>
-            <option value="6">Snowflake</option>
-            <option value="7">Picture</option>
-            <option value="8">Laser</option>
-          </select>
-        </label>
+        <h2>Show</h2>
         <label class="field">Speed <span id="speedLabel" class="muted"></span>
-          <input type="range" id="slotSpeed" min="1" max="8" step="1">
+          <input type="range" id="showSpeed" min="1" max="8" step="1">
         </label>
         <div class="row">
-          <label class="check"><input type="checkbox" id="slotBlink"> Blink</label>
-          <label class="check"><input type="checkbox" id="slotMarquee"> Marquee border</label>
+          <label class="check"><input type="checkbox" id="showBlink"> Blink</label>
+          <label class="check"><input type="checkbox" id="showMarquee"> Marquee border</label>
         </div>
-        <button id="deleteSlotBtn" class="danger ghost">Delete this message</button>
+        <label class="field">Badge messages
+          <select id="showMessages">
+            <option value="auto">Automatic (one continuous show)</option>
+            <option value="manual">Manual (I set the breaks)</option>
+          </select>
+        </label>
+        <p class="hint" id="messagesHint"></p>
+        <details class="explainer" id="explainer">
+          <summary>How does this work?</summary>
+          <p>Your <strong>show</strong> is a row of <em>clips</em> (text, drawing, Game of Life, pause, scrolling text) joined by <em>transitions</em> (wipe, dissolve, sand…).</p>
+          <p>The badge stores up to 8 <strong>messages</strong> with at most 42 frames each. On upload the show is split into messages. Press the badge button until it briefly shows <strong>M1-8</strong>: then it plays all messages in a row without a pause, so the split is invisible.</p>
+          <p>In <strong>manual</strong> mode you decide where a new message starts. Without M1-8, the badge button then switches between them.</p>
+        </details>
       </section>
 
       <details class="insp-section extras">
@@ -200,7 +186,7 @@
           <label class="button ghost" for="importFile">Import JSON</label>
           <input type="file" id="importFile" accept="application/json,.json" hidden>
         </div>
-        <button id="exportTimelineBtn" class="ghost">Export timeline for the command line</button>
+        <button id="exportTimelineBtn" class="ghost">Export show for the command line</button>
         <button id="resetBtn" class="danger ghost">Reset project</button>
 
         <h3>Shortcuts</h3>
@@ -232,7 +218,7 @@
           <div><b>Sending</b><br><span class="muted" id="sendText">Keep the badge close to the computer.</span>
           <div class="upload-progress"><div id="uploadFill"></div></div></div></li>
         <li data-step="done"><span class="step-icon"></span>
-          <div><b>Done</b><br><span class="muted" id="doneText">The badge now shows message 1.</span></div></li>
+          <div><b>Done</b><br><span class="muted" id="doneText">The badge now shows your show.</span></div></li>
       </ol>
       <p class="modal-error" id="uploadError" hidden></p>
       <div class="modal-actions">

@@ -13,6 +13,18 @@ A timeline is plain JSON so the web app and the CLI share it:
     }
 
 Each clip's "transition" leads into that clip from the previous one.
+
+A "ticker" clip is a scrolling text that the badge scrolls by itself (no frame limit).
+It becomes its own badge message, so transitions into and out of it are always cuts.
+
+A show is a timeline plus playback settings; `show_messages` splits it into badge
+messages (at most 42 frames each). In M1-8 mode the badge plays every message once and
+moves on without a pause, so the split is invisible.
+
+    {"speed": 4, "blink": false, "marquee": false, "messages": "auto", "timeline": {...}}
+
+With "messages": "manual", a clip with "new_message": true starts a new badge message and
+nothing else is split; each message may then hold at most 42 frames.
 """
 
 import math
@@ -20,13 +32,20 @@ import random
 
 from .font import render_text
 from .patterns import life_step, sand_step
-from .protocol import H, W, Grid
+from .protocol import (
+    FRAME_W, H, MAX_ANIMATION_FRAMES, MAX_BYTES, MAX_MESSAGES, MODES, W, Grid,
+    Message, frames_to_strip, grid_to_bitmap,
+)  # fmt: skip
 
 MAX_CLIPS = 40
 MAX_TOTAL_FRAMES = 400  # generous editing limit; the badge itself plays fewer
 MAX_TEXT = 200
+MAX_TICKER_TEXT = 500
+MAX_TICKER_W = 2000
+FRAME_BYTES = FRAME_W // 8 * H
 
-CLIP_TYPES = ("text", "drawing", "life", "hold")
+CLIP_TYPES = ("text", "drawing", "life", "hold", "ticker")
+TICKER_DIRECTIONS = ("left", "right")
 TEXT_MOTIONS = ("still", "scroll_in", "scroll_through", "typewriter")
 TRANSITIONS = ("cut", "wipe", "push", "dissolve", "sand", "morph", "life", "blinds", "iris", "flash")
 DIRECTIONS = ("left", "right", "up", "down")
@@ -95,6 +114,22 @@ def _text_clip(c: dict) -> list[Grid]:
                 frames.append(place(part, center))
         return (frames or [place(img, center)]) + [place(img, center)] * hold
     raise ValueError(f"unknown text motion {motion!r}")
+
+
+def ticker_image(c: dict) -> Grid:
+    """Picture of a ticker clip: a hand-edited image, or the rendered text."""
+    rows = c.get("image")
+    if c.get("custom") and rows:
+        if not isinstance(rows, list) or len(rows) != H or not rows[0] or len(rows[0]) > MAX_TICKER_W or any(
+            not isinstance(r, str) or len(r) != len(rows[0]) or set(r) - {"0", "1"} for r in rows
+        ):
+            raise ValueError(f"a ticker picture must be {H} equal-length strings of '0'/'1'")
+        return [[int(ch) for ch in r] for r in rows]
+    return text_image(str(c.get("text", ""))[:MAX_TICKER_TEXT], bool(c.get("bold")), _int(c, "raise", 0, -3, 3))
+
+
+def ticker_bytes(img: Grid) -> int:
+    return -(-len(img[0]) // 8) * H
 
 
 # ---------------------------------------------------------------- life
@@ -242,10 +277,15 @@ def compile_timeline(timeline: dict) -> tuple[list[Grid], list[dict]]:
         if len(frames) > MAX_TOTAL_FRAMES:
             raise ValueError(f"more than {MAX_TOTAL_FRAMES} frames")
 
+    previous: Grid | None = None  # last frame shown; None at the start and after a ticker
     for i, c in enumerate(clips):
         if not isinstance(c, dict) or c.get("type") not in CLIP_TYPES:
             raise ValueError(f"clip {i + 1}: unknown type")
-        previous = frames[-1] if frames else None
+        if c["type"] == "ticker":
+            ticker_image(c)  # validate
+            segments.append({"kind": "clip", "index": i, "start": len(frames), "length": 0, "ticker": True})
+            previous = None
+            continue
         trans = c.get("transition") if previous is not None and isinstance(c.get("transition"), dict) else None
         if c["type"] == "hold":
             # A pause holds whatever its transition ends on, e.g. the pile of a sand fall.
@@ -253,6 +293,7 @@ def compile_timeline(timeline: dict) -> tuple[list[Grid], list[dict]]:
             add("transition", i, between)
             last = between[-1] if between else (previous or blank())
             add("clip", i, [last] * _int(c, "frames", 4, 1, 200))
+            previous = frames[-1]
             continue
         if c["type"] == "text":
             body = _text_clip(c)
@@ -263,8 +304,141 @@ def compile_timeline(timeline: dict) -> tuple[list[Grid], list[dict]]:
         if trans:
             add("transition", i, transition(trans, previous, body[0]))
         add("clip", i, body)
+        previous = frames[-1]
 
     loop = timeline.get("loop")
-    if isinstance(loop, dict) and len(frames) > 1:
+    ends_with_ticker = clips[0].get("type") == "ticker" or clips[-1].get("type") == "ticker"
+    if isinstance(loop, dict) and len(frames) > 1 and not ends_with_ticker:
         add("loop", -1, transition(loop, frames[-1], frames[0]))
     return [[r[:] for r in f] for f in frames], segments
+
+
+# ---------------------------------------------------------------- show -> badge messages
+def _perimeter() -> list[tuple[int, int]]:
+    return ([(x, 0) for x in range(W)] + [(W - 1, y) for y in range(1, H)]
+            + [(x, H - 1) for x in range(W - 2, -1, -1)] + [(0, y) for y in range(H - 2, 0, -1)])  # fmt: skip
+
+
+def with_border(frames: list[Grid]) -> list[Grid]:
+    """Draw a running dashed border into the frames.
+
+    The badge's own marquee restarts with every message, which stutters when a show is
+    split. Drawn into the frames, it runs on across messages, clockwise, one LED per frame.
+    The dash length is chosen to divide the frame count, so the loop is seamless; if none
+    does, a few frames hold still instead.
+    """
+    n = len(frames)
+    dash = next((d for d in (4, 6, 5, 8, 3) if n % d == 0), 4)
+    moves = n if n % dash == 0 else max(dash, n // dash * dash)  # steps over the whole loop
+    per = _perimeter()
+    out = []
+    for i, f in enumerate(frames):
+        shift = i * moves // n
+        g = [r[:] for r in f]
+        for k, (x, y) in enumerate(per):
+            g[y][x] = 1 if (k - shift) % dash < dash // 2 else 0
+        out.append(g)
+    return out
+
+
+def _chunks(start: int, n: int) -> list[tuple[int, int]]:
+    """Split n frames into as few, evenly sized pieces of at most 42 frames as possible."""
+    k = -(-n // MAX_ANIMATION_FRAMES)
+    sizes = [n // k + (j < n % k) for j in range(k)]
+    out, pos = [], start
+    for size in sizes:
+        out.append((pos, size))
+        pos += size
+    return out
+
+
+def plan_show(show: dict) -> dict:
+    """Compile a show and lay it out as badge messages.
+
+    Returns frames, segments, parts (one per badge message, in playback order) and the
+    memory use. Limits are reported in "problems" instead of raised, so an editor can
+    still preview a show that is too long.
+    """
+    timeline = show.get("timeline", {})
+    frames, segments = compile_timeline(timeline)
+    if show.get("marquee") and frames:
+        frames = with_border(frames)
+    clips = timeline["clips"]
+    manual = show.get("messages", "auto") == "manual"
+    breaks = set()
+    if manual:
+        for i, c in enumerate(clips[1:], 1):
+            if c.get("new_message"):
+                breaks.add(min(sg["start"] for sg in segments if sg["index"] == i and sg["kind"] != "loop"))
+    parts: list[dict] = []
+    run_start = 0
+
+    def flush(end: int):
+        if end <= run_start:
+            return
+        if not manual:
+            parts.extend({"kind": "animation", "start": s, "length": n} for s, n in _chunks(run_start, end - run_start))
+            return
+        cuts = [run_start] + sorted(b for b in breaks if run_start < b < end) + [end]
+        parts.extend({"kind": "animation", "start": a, "length": b - a} for a, b in zip(cuts, cuts[1:]))
+
+    for seg in segments:
+        if seg.get("ticker"):
+            flush(seg["start"])
+            run_start = seg["start"]
+            img = ticker_image(clips[seg["index"]])
+            parts.append({"kind": "ticker", "index": seg["index"], "width": len(img[0]), "bytes": ticker_bytes(img)})
+    flush(len(frames))
+
+    data = 64 + len(frames) * FRAME_BYTES + sum(p["bytes"] for p in parts if p["kind"] == "ticker")
+    used = data + (-data % 64)
+    ticker_total = sum(p["bytes"] for p in parts if p["kind"] == "ticker")
+    problems = []
+    for n, p in enumerate(parts, 1):
+        if p["kind"] == "animation" and p["length"] > MAX_ANIMATION_FRAMES:
+            problems.append(f"Badge message {n} has {p['length']} frames, the badge plays at most "
+                            f"{MAX_ANIMATION_FRAMES} per message. Start a new message earlier or switch to automatic.")
+    if len(parts) > MAX_MESSAGES:
+        problems.append(f"The show needs {len(parts)} badge messages, the badge holds {MAX_MESSAGES}. "
+                        "Use fewer scrolling texts or fewer frames.")
+    if used > MAX_BYTES:
+        problems.append(f"The show needs {used} bytes, the badge holds {MAX_BYTES}. Shorten it.")
+    return {
+        "frames": frames,
+        "segments": segments,
+        "parts": parts,
+        "bytes": used,
+        "maxFrames": (MAX_BYTES - 64 - ticker_total) // FRAME_BYTES,
+        "problems": problems,
+    }
+
+
+def show_messages(show: dict, plan: dict | None = None) -> list[Message]:
+    """Badge messages for a show; raises ValueError if it does not fit."""
+    plan = plan or plan_show(show)
+    if plan["problems"]:
+        raise ValueError(" ".join(plan["problems"]))
+    speed = _int(show, "speed", 4, 1, 8)
+    blink, marquee = bool(show.get("blink")), bool(show.get("marquee"))
+    clips = show["timeline"]["clips"]
+    messages = []
+    for p in plan["parts"]:
+        if p["kind"] == "animation":
+            frames = plan["frames"][p["start"] : p["start"] + p["length"]]
+            m = Message(grid_to_bitmap(frames_to_strip(frames)), MODES["animation"], speed)
+            m.blink = blink  # the border is already drawn into the frames
+        else:
+            c = clips[p["index"]]
+            direction = c.get("direction", "left")
+            if direction not in TICKER_DIRECTIONS:
+                raise ValueError(f"unknown scroll direction {direction!r}")
+            m = Message(grid_to_bitmap(ticker_image(c)), MODES[direction], _int(c, "speed", 4, 1, 8))
+            m.blink, m.marquee = blink, marquee  # scrolling texts use the badge's own border
+        messages.append(m)
+    return messages
+
+
+def frames_show(frames: list[Grid], speed: int) -> dict:
+    """Wrap ready-made frames (e.g. from patterns.py) as a show."""
+    rows = [["".join(map(str, r)) for r in f] for f in frames]
+    return {"speed": speed, "timeline": {"clips": [{"type": "drawing", "frames": rows}]}}
