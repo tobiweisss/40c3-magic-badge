@@ -71,6 +71,11 @@ input[type=checkbox] { accent-color: var(--accent); }
 .field input[type=number] { width: 72px; }
 .field .after { color: var(--muted); font-size: 12.5px; white-space: nowrap; }
 .field .check { margin: 0; }
+/* The text of a slider must never change the slider's width: the value would jump while dragging. */
+.field input[type=range] + .after { min-width: 3ch; text-align: right; font-variant-numeric: tabular-nums; }
+.field .control.stacked { display: block; }
+.field .control.stacked input { display: block; width: 100%; }
+.field .control.stacked .after { display: block; text-align: left; overflow: hidden; text-overflow: ellipsis; }
 .check { display: flex; align-items: center; gap: 7px; margin-bottom: 10px; cursor: pointer; }
 .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 10px; }
 .inspector button:not(.small) { width: 100%; justify-content: center; margin-bottom: 8px; }
@@ -322,7 +327,7 @@ span.trans.joint.fixed:hover { background: none; }
 
 /* settings below the timeline */
 .settings .field { grid-template-columns: auto minmax(0, 1fr); }
-.settings { display: grid; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); gap: 2px 28px; }
+.settings { display: grid; align-items: start; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); gap: 2px 28px; }
 .folds { display: grid; grid-template-columns: repeat(auto-fit, minmax(330px, 1fr)); gap: 10px; align-items: start; }
 .fold { background: var(--panel-2); border: 1px solid var(--border); border-radius: 8px; padding: 8px 11px; }
 .fold summary { cursor: pointer; font-weight: 600; font-size: 13px; }
