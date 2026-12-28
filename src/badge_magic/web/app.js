@@ -24,14 +24,33 @@ const TRANS_INFO = {
   wipe: ['▶', 'Wipe', 'The new picture wipes over the old one.'],
   push: ['⇥', 'Push', 'The old picture slides out, the new one slides in.'],
   dissolve: ['▒', 'Dissolve', 'Random pixels switch over.'],
-  sand: ['⏳', 'Sand', 'The old picture falls down like sand.'],
   morph: ['⤳', 'Morph', 'Lit pixels travel to their place in the new picture.'],
   life: ['✦', 'Life', 'The old picture evolves as Game of Life, then cuts.'],
   blinds: ['☰', 'Blinds', 'Horizontal stripes switch over.'],
   iris: ['◎', 'Iris', 'A circle opens to the new picture.'],
   flash: ['✸', 'Flash', 'An inverted flash between the pictures.'],
+  sand: ['⏳', 'Sand (fast)', 'The old picture falls down at once, like sand.'],
+  sand_slow: ['⏳', 'Sand (slow)', 'The old picture trickles down grain by grain and piles up.'],
+  snow: ['❄', 'Snow', 'The old picture melts like snow and leaves a puddle.'],
+  rise_sand: ['⏫', 'Sand (fast)', 'The old picture hops into a pile, and the new one shoots up from it.'],
+  rise_sand_slow: ['⏫', 'Sand (slow)', 'The old picture hops into a pile, and the new one rises from it grain by grain.'],
+  rise_snow: ['❅', 'Snow', 'The old picture hops into a puddle, and the new one freezes out of it.'],
 };
-const MOTIONS = {still: 'Still', scroll_in: 'Scroll in and stop', scroll_through: 'Scroll through', typewriter: 'Typewriter'};
+const TRANS_GROUPS = [
+  ['', ['cut', 'wipe', 'push', 'dissolve', 'morph', 'life', 'blinds', 'iris', 'flash']],
+  ['Collapse', ['sand', 'sand_slow', 'snow']],
+  ['Resurrection', ['rise_sand', 'rise_sand_slow', 'rise_snow']],
+];
+const transName = type => (type.startsWith('rise_') ? 'Rise: ' : '') + TRANS_INFO[type][1];
+const MOTIONS = {
+  still: 'Still', scroll_in: 'Scroll in and stop', scroll_through: 'Scroll through', typewriter: 'Typewriter',
+  run: 'Letters run in and out', jump: 'Letters jump', pixels: 'Pixels jump',
+};
+const MOVES = ['run', 'jump', 'pixels']; // motions with a duration in frames
+const FONTS = {normal: 'Normal', bold: 'Bold', large: 'Large (capitals)', small: 'Small (capitals)'};
+const OUTLINES = {none: 'None', solid: 'Solid', ants: 'Marching ants', blink: 'Blinking'};
+const BORDERS = {none: 'None', solid: 'Solid', ants: 'Marching ants', chase: 'Chasing lines', blink: 'Blinking'};
+const INVERSIONS = {none: 'None', solid: 'Whole clip', blink: 'Blinking', wipe: 'Sweeping band'};
 
 let INFO = null;
 
@@ -113,6 +132,8 @@ const PATTERNS = [
 ];
 
 /* ================================================================ model */
+const NO_LOOK = {border: 'none', invert: 'none'};
+const lookOf = c => ({border: c?.border || 'none', invert: c?.invert || 'none'});
 const state = {
   project: null,               // {version: 4, ledColor, show}
   sel: {kind: 'clip', index: 0}, // clip | transition | loop
@@ -129,15 +150,15 @@ function newTransition(type = 'cut') {
   return {type, direction: 'left', frames: INFO.transitionFrames[type] || 4, seed: randSeed()};
 }
 function newClip(type) {
-  const base = {id: uid(), type, transition: newTransition('cut')};
-  if (type === 'text') return {...base, text: 'Hello', bold: false, raise: 0, motion: 'still', step: 3, hold: 8};
+  const base = {id: uid(), type, transition: newTransition('cut'), ...NO_LOOK};
+  if (type === 'text') return {...base, text: 'Hello', font: 'normal', gap: '', raise: 0, outline: 'none', motion: 'still', from: 'right', step: 3, hold: 8, move: 24};
   if (type === 'drawing') return {...base, frames: [blank()]};
   if (type === 'life') return {...base, start: 'previous', grid: blank(), generations: 20, wrap: true, skip: 0, stop_on_repeat: true, density: 0.25, seed: ''};
-  if (type === 'ticker') return {...base, text: 'Hello badge!', bold: false, raise: 0, direction: 'left', speed: 4, custom: false, image: blank(1, H)};
+  if (type === 'ticker') return {...base, text: 'Hello badge!', font: 'normal', gap: '', raise: 0, direction: 'left', speed: 4, custom: false, image: blank(1, H)};
   return {...base, frames: 6};
 }
 function newShow(clips, loop = null, speed = 4) {
-  return {speed, brightness: 100, blink: false, marquee: false, messages: 'auto', timeline: {clips, loop}};
+  return {speed, brightness: 100, blink: false, messages: 'auto', timeline: {clips, loop}};
 }
 function randomGrid(density, seed) {
   const rng = mulberry32(seed);
@@ -146,9 +167,9 @@ function randomGrid(density, seed) {
 /** Ready-made sequences; added at the end of the show. */
 function template(type) {
   if (type === 'sand') {
-    const text = Object.assign(newClip('text'), {text: 'Hello', hold: 12});
-    const pile = Object.assign(newClip('hold'), {frames: 6, transition: {...newTransition('sand'), frames: 14}});
-    return {clips: [text, pile], loop: newTransition('morph'), speed: 6};
+    const text = (t, extra) => Object.assign(newClip('text'), {text: t, font: 'large', hold: 12, ...extra});
+    const pile = Object.assign(newClip('hold'), {frames: 6, transition: newTransition('sand_slow')});
+    return {clips: [text('Hello'), pile, text('Badge', {transition: newTransition('rise_snow')})], loop: newTransition('rise_sand'), speed: 7};
   }
   if (type === 'life') {
     return {clips: [Object.assign(newClip('life'), {start: 'own', grid: randomGrid(0.25, randSeed()), generations: 40})], loop: null, speed: 5};
@@ -179,6 +200,8 @@ function clipToJSON(c) {
 function clipFromJSON(c) {
   if (!c || !CLIP_INFO[c.type]) return null;
   const clip = Object.assign(newClip(c.type), c, {id: c.id || uid()});
+  if (c.bold && !c.font) clip.font = 'bold'; // from before there were several fonts
+  delete clip.bold;
   if (c.type === 'drawing') {
     clip.frames = (c.frames || []).map(fromRows).filter(g => validGrid(g));
     if (!clip.frames.length) clip.frames = [blank()];
@@ -194,15 +217,16 @@ function clipFromJSON(c) {
   return clip;
 }
 function showToJSON(s = show()) {
-  return {speed: s.speed, brightness: s.brightness, blink: s.blink, marquee: s.marquee, messages: s.messages,
+  return {speed: s.speed, brightness: s.brightness, blink: s.blink, messages: s.messages,
     timeline: {clips: s.timeline.clips.map(clipToJSON), loop: s.timeline.loop}};
 }
 function showFromJSON(o = {}) {
   const s = newShow([], o.timeline?.loop || null, Math.min(8, Math.max(1, Number(o.speed) || 4)));
   s.brightness = INFO.brightness.includes(o.brightness) ? o.brightness : 100;
-  s.blink = !!o.blink; s.marquee = !!o.marquee;
+  s.blink = !!o.blink;
   s.messages = o.messages === 'manual' ? 'manual' : 'auto';
   s.timeline.clips = (o.timeline?.clips || []).map(clipFromJSON).filter(Boolean).slice(0, 40);
+  if (o.marquee) s.timeline.clips.forEach(c => { c.border = 'ants'; }); // from before every clip had its own border
   if (!s.timeline.clips.length) s.timeline.clips.push(newClip('text'));
   return s;
 }
@@ -304,7 +328,7 @@ function scheduleTextImage(c) {
   if (!isTicker(c) || c.custom) return;
   clearTimeout(textTimers.get(c));
   textTimers.set(c, setTimeout(async () => {
-    const res = await fetch('/api/text-image', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({text: c.text || ' ', bold: c.bold, raise: c.raise})});
+    const res = await fetch('/api/text-image', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({text: c.text || ' ', font: c.font, gap: c.gap, raise: c.raise})});
     if (c.custom) return;
     c.image = fromRows((await res.json()).rows);
     if (c === selClip()) renderEditor();
@@ -421,7 +445,7 @@ function previewTick(now) {
   }
   if (idx >= 0) pv.idx = idx;
   if (state.playing && s.blink && Math.floor(t * 2) % 2) g = blank();
-  if (s.marquee && tickerIdx >= 0) g = applyMarquee(g, t); // animation frames already contain the border
+  if (tickerIdx >= 0 && lookOf(clips()[tickerIdx]).border !== 'none') g = applyMarquee(g, t); // other frames already contain the border
   const key = `${state.project.ledColor}|${$('#previewCanvas').clientWidth}|${gridKey(g)}|${idx}|${tickerIdx}`;
   if (key !== pv.lastKey) {
     drawLeds($('#previewCanvas'), g);
@@ -465,7 +489,7 @@ function clipLabel(c) {
 }
 function transChip(t, attrs, selected, frames, loop = false) {
   const active = t && t.type !== 'cut';
-  const [icon, name] = TRANS_INFO[active ? t.type : 'cut'];
+  const type = active ? t.type : 'cut', icon = TRANS_INFO[type][0], name = transName(type);
   const label = active ? `<b>${loop ? '↺ ' : ''}${icon}</b><span>${name} · ${frames}</span>`
     : `<b>${loop ? '↺ ' : ''}＋</b><span>${loop ? 'Loop transition' : 'Transition'}</span>`;
   const title = loop ? 'Transition from the last clip back to the first' : 'Transition between these clips';
@@ -629,9 +653,10 @@ function addClip(type) {
   const c = newClip(type);
   edit(() => {
     if (type === 'drawing') {
-      const seg = segmentFor('clip', at - 1).at(-1), frames = plan?.frames || [];
-      if (seg && seg.length) c.frames = [clone(frames[seg.start + seg.length - 1])]; // continue from the previous picture
+      const seg = segmentFor('clip', at - 1).at(-1);
+      if (seg?.last) c.frames = [fromRows(seg.last)]; // continue from the previous picture
     }
+    Object.assign(c, lookOf(clips()[at - 1]));
     clips().splice(at, 0, c);
     state.sel = {kind: 'clip', index: at};
     state.drawFrame = 0;
@@ -948,7 +973,24 @@ function setupEditor() {
 /* ================================================================ inspector */
 const num = (v, lo, hi, d) => Math.max(lo, Math.min(hi, Number.isFinite(Number(v)) && v !== '' ? Number(v) : d));
 const secs = n => `≈ ${(n / fps()).toFixed(1)} s`;
-const NUMERIC_KEYS = ['raise', 'step', 'hold', 'generations', 'skip', 'frames', 'speed'];
+const NUMERIC_KEYS = ['raise', 'step', 'hold', 'move', 'generations', 'skip', 'frames', 'speed'];
+
+const options = (names, value) => Object.entries(names).map(([k, v]) => `<option value="${k}" ${value === k ? 'selected' : ''}>${v}</option>`).join('');
+const selectField = (label, k, names, value) => `<label class="field">${label} <select data-k="${k}">${options(names, value)}</select></label>`;
+const numberField = (label, k, lo, hi, value, hint = '') => `<label class="field">${label} <span class="muted">${hint}</span><input type="number" data-k="${k}" min="${lo}" max="${hi}" value="${value}"></label>`;
+function fontFields(c) {
+  const onGround = c.motion === 'jump' || c.motion === 'pixels';
+  return `<div class="row2">${selectField('Font', 'font', FONTS, c.font)}
+      <label class="field">Letter gap <input type="number" data-k="gap" min="0" max="8" value="${c.gap}" placeholder="auto"></label></div>
+    ${onGround ? '' : `<label class="check">Raise <input type="number" data-k="raise" min="-3" max="3" value="${c.raise}"></label>`}`;
+}
+function lookFields(c) {
+  const n = clips().length;
+  return `<h3>Look</h3>
+    ${isTicker(c) ? selectField('Border', 'border', {none: 'None', ants: 'Marching ants'}, lookOf(c).border === 'none' ? 'none' : 'ants')
+      : `<div class="row2">${selectField('Border', 'border', BORDERS, c.border)}${selectField('Invert', 'invert', INVERSIONS, c.invert)}</div>`}
+    ${n > 1 ? '<button class="ghost" data-act="lookForAll" title="Use this border and inversion for the whole show">Use this look for all clips</button>' : ''}`;
+}
 
 function inspectorForClip(c, i) {
   const n = clips().length;
@@ -956,17 +998,18 @@ function inspectorForClip(c, i) {
   if (c.type === 'text') {
     body = `
       <label class="field">Text <input type="text" data-k="text" value="${esc(c.text)}" maxlength="200"></label>
-      <div class="row"><label class="check"><input type="checkbox" data-k="bold" ${c.bold ? 'checked' : ''}> Bold</label>
-        <label class="check">Raise <input type="number" data-k="raise" min="-3" max="3" value="${c.raise}"></label></div>
-      <label class="field">Motion <select data-k="motion">${Object.entries(MOTIONS).map(([k, v]) => `<option value="${k}" ${c.motion === k ? 'selected' : ''}>${v}</option>`).join('')}</select></label>
-      ${c.motion.startsWith('scroll') ? `<label class="field">Pixels per frame <span class="muted">(higher = faster, fewer frames)</span><input type="number" data-k="step" min="1" max="8" value="${c.step}"></label>` : ''}
-      ${c.motion !== 'scroll_through' ? `<label class="field">${c.motion === 'still' ? 'Show for (frames)' : 'Hold at the end (frames)'} <span class="muted">${secs(c.hold)}</span><input type="number" data-k="hold" min="${c.motion === 'still' ? 1 : 0}" max="200" value="${c.hold}"></label>` : ''}
+      ${fontFields(c)}
+      ${selectField('Outline', 'outline', OUTLINES, c.outline)}
+      ${selectField('Motion', 'motion', MOTIONS, c.motion)}
+      ${c.motion.startsWith('scroll') || c.motion === 'run' ? selectField('Enter from', 'from', {right: 'Right', left: 'Left'}, c.from) : ''}
+      ${c.motion.startsWith('scroll') ? numberField('Pixels per frame', 'step', 1, 8, c.step, '(higher = faster, fewer frames)') : ''}
+      ${MOVES.includes(c.motion) ? numberField('Move for (frames)', 'move', 4, 120, c.move, secs(c.move)) : ''}
+      ${c.motion !== 'scroll_through' ? numberField({still: 'Show for (frames)', run: 'Stay in between (frames)', jump: 'Stand still before (frames)', pixels: 'Stand still before (frames)'}[c.motion] || 'Hold at the end (frames)', 'hold', c.motion === 'still' ? 1 : 0, 200, c.hold, secs(c.hold)) : ''}
       <p class="hint">Long texts that scroll need many frames. A <em>Scrolling text</em> clip has no frame limit.</p>`;
   } else if (c.type === 'ticker') {
     body = `
       <label class="field">Text <input type="text" data-k="text" value="${esc(c.text)}" maxlength="500"></label>
-      <div class="row"><label class="check"><input type="checkbox" data-k="bold" ${c.bold ? 'checked' : ''}> Bold</label>
-        <label class="check">Raise <input type="number" data-k="raise" min="-3" max="3" value="${c.raise}"></label></div>
+      ${fontFields(c)}
       <div class="row2"><label class="field">Direction <select data-k="direction">
           <option value="left" ${c.direction === 'left' ? 'selected' : ''}>← to the left</option>
           <option value="right" ${c.direction === 'right' ? 'selected' : ''}>→ to the right</option></select></label>
@@ -997,7 +1040,7 @@ function inspectorForClip(c, i) {
   if (show().messages === 'manual' && i > 0 && !isTicker(c) && !isTicker(clips()[i - 1])) {
     body += `<label class="check new-msg"><input type="checkbox" data-k="new_message" ${c.new_message ? 'checked' : ''}> Start a new badge message here</label>`;
   }
-  return `${body}
+  return `${body}${lookFields(c)}
     <div class="clip-actions">
       <button class="ghost small" data-act="left" ${i === 0 ? 'disabled' : ''}>◀ Earlier</button>
       <button class="ghost small" data-act="right" ${i === n - 1 ? 'disabled' : ''}>Later ▶</button>
@@ -1009,14 +1052,14 @@ function inspectorForClip(c, i) {
 function inspectorForTransition(t, isLoop) {
   t ||= {type: 'cut'};
   const dir = ['wipe', 'push'].includes(t.type);
-  const seeded = ['dissolve', 'sand'].includes(t.type);
+  const seeded = t.type === 'dissolve' || /sand|snow/.test(t.type);
   return `
     <p class="hint">${isLoop ? 'Plays after the last clip, back to the first frame, so the loop is smooth.' : 'Plays between the previous clip and this one.'}</p>
-    <div class="type-grid">${Object.entries(TRANS_INFO).map(([k, [icon, name]]) =>
-      `<button class="${t.type === k ? 'active' : 'ghost'}" data-trans-type="${k}" title="${TRANS_INFO[k][2]}">${icon} ${name}</button>`).join('')}</div>
+    ${TRANS_GROUPS.map(([title, types]) => `${title && `<h4>${title}</h4>`}<div class="type-grid">${types.map(k =>
+      `<button class="${t.type === k ? 'active' : 'ghost'}" data-trans-type="${k}" title="${TRANS_INFO[k][2]}">${TRANS_INFO[k][0]} ${TRANS_INFO[k][1]}</button>`).join('')}</div>`).join('')}
     <p class="hint">${TRANS_INFO[t.type][2]}</p>
     ${dir ? `<label class="field">Direction <select data-tk="direction">${['left', 'right', 'up', 'down'].map(d => `<option ${t.direction === d ? 'selected' : ''}>${d}</option>`).join('')}</select></label>` : ''}
-    ${t.type !== 'cut' ? `<label class="field">${t.type === 'sand' ? 'Max. frames (stops when settled)' : 'Frames'} <span class="muted">${secs(t.frames)}</span>
+    ${t.type !== 'cut' ? `<label class="field">${t.type === 'sand' ? 'Frames at most (stops when settled)' : 'Frames'} <span class="muted">${secs(t.frames)}</span>
       <input type="number" data-tk="frames" min="1" max="60" value="${t.frames}"></label>` : ''}
     ${seeded ? '<button class="ghost" data-act="reseed">🎲 Shuffle randomness</button>' : ''}`;
 }
@@ -1027,7 +1070,6 @@ function renderInspector() {
   $('#speedLabel').textContent = `${s.speed} (${fps()} frames/s)`;
   $('#showBrightness').value = s.brightness;
   $('#showBlink').checked = s.blink;
-  $('#showMarquee').checked = s.marquee;
   $('#showMessages').value = s.messages;
   $('#messagesHint').textContent = s.messages === 'manual'
     ? 'Tick “Start a new badge message here” on a clip. Each message holds at most 42 frames. Without M1-8, the badge button switches between messages.'
@@ -1068,9 +1110,10 @@ function setupInspector() {
       c[k] = el.type === 'checkbox' ? el.checked
         : k === 'wrap' ? el.value === '1'
         : NUMERIC_KEYS.includes(k) ? num(el.value, Number(el.min), Number(el.max), c[k])
+        : k === 'gap' ? (el.value === '' ? '' : num(el.value, 0, 8, ''))
         : k === 'density' ? num(el.value, 0.05, 0.8, 0.25)
         : el.value;
-      if (isTicker(c) && ['text', 'bold', 'raise'].includes(k)) { c.custom = false; scheduleTextImage(c); }
+      if (isTicker(c) && ['text', 'font', 'gap', 'raise'].includes(k)) { c.custom = false; scheduleTextImage(c); }
       changed({inspector: !live});
     } else if (el.dataset.tk) {
       const t = currentTransition(true), k = el.dataset.tk;
@@ -1097,6 +1140,7 @@ function setupInspector() {
       if (isTicker(src)) copy.image = clone(src.image);
       edit(() => { clips().splice(i + 1, 0, copy); state.sel.index = i + 1; });
     } else if (act === 'delete') deleteClip(i);
+    else if (act === 'lookForAll') edit(() => { const look = lookOf(selClip()); clips().forEach(c => Object.assign(c, look)); });
     else if (act === 'reseed') edit(() => { currentTransition(true).seed = randSeed(); });
     else if (act === 'randomize') edit(() => { const c = selClip(); c.grid = randomGrid(c.density, seedFrom(c.seed)); });
     else if (act === 'resetTicker') { const c = selClip(); edit(() => { c.custom = false; }); scheduleTextImage(c); }
@@ -1107,7 +1151,6 @@ function setupInspector() {
   INFO.brightness.forEach(b => $('#showBrightness').add(new Option(`${b} %`, b)));
   $('#showBrightness').addEventListener('change', e => { pushUndo(); show().brightness = Number(e.target.value); changed({compile: false}); });
   $('#showBlink').addEventListener('change', e => edit(() => { show().blink = e.target.checked; }));
-  $('#showMarquee').addEventListener('change', e => edit(() => { show().marquee = e.target.checked; }));
   $('#showMessages').addEventListener('change', e => edit(() => { show().messages = e.target.value; }));
 }
 

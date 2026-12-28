@@ -19,7 +19,6 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from . import timeline as tl
 from . import usb
-from .font import CAP_TOP, FONT, SPACING
 from .protocol import (
     ANIMATION_FPS, BRIGHTNESS, FRAME_W, H, MAX_ANIMATION_FRAMES, MAX_BYTES, MAX_MESSAGES, MODES, SERVICE_UUID, W,
     find_badge, upload,
@@ -62,11 +61,6 @@ def info():
         "brightness": sorted(BRIGHTNESS),
         "transitions": tl.TRANSITIONS,
         "transitionFrames": tl.DEFAULT_TRANSITION_FRAMES,
-        "font": {
-            "capTop": CAP_TOP,
-            "spacing": SPACING,
-            "glyphs": {ch: {"top": top, "rows": rows} for ch, (top, rows) in FONT.items()},
-        },
     }
 
 
@@ -119,7 +113,7 @@ def render(body: dict):
 
 @app.post("/api/text-image")
 def text_image(body: dict):
-    """Render text for scrolling messages (same font and options as text clips)."""
+    """Render text for scrolling messages (same fonts as text clips)."""
     try:
         g = tl.ticker_image({**body, "custom": False})
     except ValueError as e:

@@ -6,7 +6,7 @@ import json
 import os
 
 from . import patterns
-from .protocol import find_badge, upload
+from .protocol import ANIMATION_FPS, find_badge, upload
 from .timeline import frames_show, plan_show, show_payload
 
 DEFAULT_SPEED = {"random": 3, "gun": 3, "sand": 6, "timeline": 4}
@@ -68,10 +68,14 @@ def main() -> None:
         if args.pattern == "gun":
             frames = patterns.glider_gun()
         elif args.pattern == "sand":
-            frames = patterns.sand_text(args.text, speed, args.hold, rewind=args.rewind, seed=args.seed)
+            hold = max(1, round(args.hold * ANIMATION_FPS[speed - 1]))
+            fall = {"type": "hold", "frames": max(1, hold // 2), "transition": {"type": "sand", "seed": args.seed or 1}}
+            timeline = {"clips": [{"type": "text", "text": args.text, "hold": hold}, fall]}
+            if args.rewind:
+                timeline["loop"] = {"type": "rise_sand"}
         else:
             frames = patterns.life(patterns.random_grid(args.density, args.seed), args.frames)
-        show = frames_show(frames, speed)
+        show = {"speed": speed, "timeline": timeline} if args.pattern == "sand" else frames_show(frames, speed)
 
     try:
         plan = plan_show(show)
