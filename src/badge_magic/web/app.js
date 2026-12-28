@@ -1255,7 +1255,6 @@ function setupExtras() {
     }
     pictureOp(() => (target.wide ? full : centerInto(full)));
   });
-  $('#ledColor').addEventListener('change', e => { state.project.ledColor = e.target.value; applyAccent(); renderAll(); scheduleSave(); });
   const download = (data, name) => {
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([data], {type: 'application/json'}));
@@ -1285,9 +1284,28 @@ function setupExtras() {
     afterProjectLoad();
   });
 }
+/** The interface has the color of the LEDs. */
 function applyAccent() {
-  document.documentElement.style.setProperty('--accent', state.project.ledColor);
-  $('#ledColor').value = state.project.ledColor;
+  const color = state.project.ledColor, style = document.documentElement.style;
+  const [r, g, b] = [1, 3, 5].map(i => parseInt(color.slice(i, i + 2), 16));
+  style.setProperty('--accent', color);
+  style.setProperty('--on-accent', 0.299 * r + 0.587 * g + 0.114 * b > 140 ? '#000' : '#fff'); // readable on bright colors
+  $$('#colorMenu button').forEach(el => el.classList.toggle('active', el.dataset.color === color));
+}
+function setupColor() {
+  const btn = $('#colorBtn'), menu = $('#colorMenu');
+  const open = on => { menu.hidden = !on; btn.setAttribute('aria-expanded', on); };
+  $$('button', menu).forEach(el => $('.brand-dot', el).style.setProperty('--accent', el.dataset.color));
+  btn.addEventListener('click', () => open(menu.hidden));
+  menu.addEventListener('click', e => {
+    const el = e.target.closest('button');
+    if (!el) return;
+    state.project.ledColor = el.dataset.color;
+    open(false);
+    applyAccent(); renderAll(); scheduleSave();
+  });
+  document.addEventListener('pointerdown', e => { if (!e.target.closest('.brand')) open(false); });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') open(false); });
 }
 
 /* ================================================================ keys */
@@ -1507,7 +1525,7 @@ async function boot() {
   } catch { state.project = newProject(); }
   if (!saved) $('#explainer').open = true;
   plan = null;
-  setupTimeline(); setupEditor(); setupInspector(); setupExtras(); setupDevice(); setupUpload(); setupKeys();
+  setupTimeline(); setupEditor(); setupInspector(); setupExtras(); setupColor(); setupDevice(); setupUpload(); setupKeys();
   $('#playBtn').addEventListener('click', () => togglePlay());
   $('#statusClose').addEventListener('click', () => { $('#statusBar').hidden = true; });
   window.addEventListener('resize', () => { renderEditor(); pv.lastKey = ''; });

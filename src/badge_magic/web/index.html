@@ -9,7 +9,17 @@
 </head>
 <body>
   <header class="topbar">
-    <div class="brand"><span class="brand-dot"></span>Badge Studio</div>
+    <div class="brand">
+      <button id="colorBtn" class="ghost small" title="Choose the LED color of your badge" aria-label="LED color" aria-expanded="false"><span class="brand-dot"></span>▾</button>
+      Badge Studio
+      <div id="colorMenu" class="color-menu" hidden>
+        <button data-color="#ff3b30"><span class="brand-dot"></span>Red</button>
+        <button data-color="#ffb000"><span class="brand-dot"></span>Amber</button>
+        <button data-color="#30d158"><span class="brand-dot"></span>Green</button>
+        <button data-color="#0a84ff"><span class="brand-dot"></span>Blue</button>
+        <button data-color="#f2f2f7"><span class="brand-dot"></span>White</button>
+      </div>
+    </div>
     <div class="device">
       <span class="muted">Badge</span>
       <select id="deviceSelect" title="Which badge to upload to"></select>
@@ -172,17 +182,6 @@
         </label>
         <label class="check"><input type="checkbox" id="imageInvert"> Invert</label>
         <button id="imageApplyBtn" disabled>Apply to current picture</button>
-
-        <h3>Display</h3>
-        <label class="field">LED color
-          <select id="ledColor">
-            <option value="#ff3b30">Red</option>
-            <option value="#ffb000">Amber</option>
-            <option value="#30d158">Green</option>
-            <option value="#0a84ff">Blue</option>
-            <option value="#f2f2f7">White</option>
-          </select>
-        </label>
 
         <h3>Project</h3>
         <p class="hint">Saved automatically in this browser.</p>

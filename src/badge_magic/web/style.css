@@ -6,6 +6,7 @@
   --text: #e8e9ed;
   --muted: #8b90a0;
   --accent: #ff3b30;
+  --on-accent: #fff;
   --accent-soft: color-mix(in srgb, var(--accent) 18%, transparent);
   --danger: #ff453a;
   --radius: 10px;
@@ -52,7 +53,7 @@ button, .button {
 button:hover:not(:disabled), .button:hover { border-color: #444a59; background: #262a35; }
 button:disabled { opacity: .45; cursor: not-allowed; }
 button.active { background: var(--accent-soft); border-color: var(--accent); }
-button.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+button.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 600; }
 button.primary:hover:not(:disabled) { filter: brightness(1.1); background: var(--accent); }
 button.ghost, .button.ghost { background: transparent; }
 button.small { padding: 3px 8px; font-size: 12.5px; }
@@ -85,7 +86,14 @@ input[type=checkbox] { accent-color: var(--accent); }
   border-bottom: 1px solid var(--border);
   background: var(--panel);
 }
-.brand { font-weight: 700; font-size: 16px; display: flex; align-items: center; gap: 9px; margin-right: auto; }
+.color-menu {
+  position: absolute; top: calc(100% + 6px); left: 0; z-index: 5; display: flex; flex-direction: column; gap: 2px;
+  padding: 6px; background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, .5); font-size: 14px; font-weight: 400;
+}
+.color-menu button { gap: 9px; }
+.color-menu button:not(.active) { background: transparent; border-color: transparent; }
+.brand { position: relative; font-weight: 700; font-size: 16px; display: flex; align-items: center; gap: 9px; margin-right: auto; }
 .brand-dot { width: 12px; height: 12px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 10px var(--accent); }
 .device { display: flex; gap: 6px; align-items: center; }
 .device select { max-width: 260px; }
