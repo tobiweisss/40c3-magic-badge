@@ -20,7 +20,7 @@ from .protocol import (
     Message, build_payload, find_badge, grid_to_bitmap, upload,
 )  # fmt: skip
 
-WEB_DIR = Path(__file__).resolve().parent.parent / "web"
+WEB_DIR = Path(__file__).resolve().parent / "web"
 MAX_IMAGE_W = 8 * (MAX_BYTES // H)
 
 app = FastAPI(title="Badge Magic Studio")

@@ -4,8 +4,8 @@ import argparse
 import asyncio
 import os
 
-from badge import patterns
-from badge.protocol import Message, build_payload, find_badge, max_frames, upload
+from . import patterns
+from .protocol import Message, build_payload, find_badge, max_frames, upload
 
 DEFAULT_SPEED = {"random": 3, "gun": 3, "sand": 6}
 
