@@ -1,15 +1,66 @@
 import json
-import sys
 
+import pytest
 from badge_magic import cli
 
 SHOW = {"speed": 5, "timeline": {"clips": [{"type": "text", "text": "HELLO", "hold": 7}]}}
 
 
-def test_reads_every_export_of_the_web_app(tmp_path, monkeypatch, capsys):
-    for data in ({"version": 4, "ledColor": "#ff3b30", "show": SHOW}, SHOW, SHOW["timeline"]):
-        file = tmp_path / "show.json"
-        file.write_text(json.dumps(data))
-        monkeypatch.setattr(sys, "argv", ["badge", "--pattern", "timeline", "--timeline", str(file), "--dry-run"])
-        cli.main()
-        assert "7 frames, 1 badge message" in capsys.readouterr().out
+@pytest.fixture
+def no_badge(monkeypatch):
+    monkeypatch.setattr(cli.usb, "find", lambda: None)
+
+
+@pytest.mark.parametrize("data", [{"version": 4, "ledColor": "#ff3b30", "show": SHOW}, SHOW, SHOW["timeline"]])
+def test_shows_every_export_of_the_web_app(data, tmp_path, capsys):
+    file = tmp_path / "show.json"
+    file.write_text(json.dumps(data))
+    cli.main(["show", str(file), "--dry-run"])
+    assert "7 frames" in (out := capsys.readouterr().out) and "1 badge message," in out
+
+
+@pytest.mark.parametrize(
+    "args, expected",
+    [
+        (["text", "HELLO"], "12 frames"),
+        (["text", "HELLO", "-m", "run", "--from", "left", "-H", "6", "-O", "ants", "-B", "chase"], "30 frames"),
+        (["text", "HELLO", "--collapse", "snow", "--rise", "sand_slow"], "52 frames"),  # 12 + 14 + 6 + 20
+        (["life", "gun"], "30 frames"),
+        (["life", "crossing", "-I", "wipe"], "40 frames"),
+        (["life", "--seed", "1", "-F", "20", "-e", "2", "-r"], "39 frames"),
+        (["life", "random", "-F", "10"], "10 frames"),
+    ],
+)
+def test_commands(args, expected, capsys):
+    cli.main([*args, "--dry-run"])
+    assert expected in capsys.readouterr().out
+
+
+def test_uploads_over_usb_if_possible(monkeypatch, capsys):
+    sent = []
+    monkeypatch.setattr(cli.usb, "find", lambda: "device")
+    monkeypatch.setattr(cli.usb, "upload", lambda payload, device, progress: sent.append((payload, device)))
+    cli.main(["text", "HI", "-b", "25"])
+    assert sent[0][1] == "device" and sent[0][0][5] == 0x30 and "over USB" in capsys.readouterr().out
+
+
+def test_falls_back_to_bluetooth(no_badge, monkeypatch):
+    async def nothing(address):
+        assert address == "AA:BB:CC:DD:EE:FF"
+
+    monkeypatch.setattr(cli, "find_badge", nothing)
+    with pytest.raises(SystemExit, match="Upload failed: No badge found"):
+        cli.main(["text", "HI", "--address", "AA:BB:CC:DD:EE:FF"])
+    with pytest.raises(SystemExit, match="on USB"):
+        cli.main(["text", "HI", "-c", "usb"])
+
+
+def test_mistakes_are_explained(tmp_path):
+    with pytest.raises(SystemExit, match="badge life gun"):
+        cli.main(["--pattern", "gun"])
+    with pytest.raises(SystemExit, match="400 frames|does not|bytes"):
+        cli.main(["life", "--seed", "3", "-F", "200", "-r", "-n"])
+    for content in ("[]", "{", '{"clips": 3}', '{"clips": ["x"]}'):
+        (file := tmp_path / "bad.json").write_text(content)
+        with pytest.raises(SystemExit, match="Cannot read|cannot be used"):
+            cli.main(["show", str(file), "-n"])

@@ -1,7 +1,7 @@
 [project]
 name = "badge-magic"
 version = "0.1.0"
-description = "Game of Life, falling sand and a web editor for Badge Magic LED name badges, uploaded over BLE with the stock firmware."
+description = "Game of Life, falling sand and a web editor for Badge Magic LED name badges, uploaded over USB or BLE with the stock firmware."
 readme = "README.md"
 license = "MIT"
 requires-python = ">=3.14"

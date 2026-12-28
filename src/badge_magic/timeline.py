@@ -490,9 +490,3 @@ def show_messages(show: dict, plan: dict | None = None) -> list[Message]:
 def show_payload(show: dict, plan: dict | None = None) -> bytes:
     """The complete upload for a show; raises ValueError if it does not fit."""
     return build_payload(show_messages(show, plan), _int(show, "brightness", 100, 0, 100))
-
-
-def frames_show(frames: list[Grid], speed: int) -> dict:
-    """Wrap ready-made frames (e.g. from patterns.py) as a show."""
-    rows = [["".join(map(str, r)) for r in f] for f in frames]
-    return {"speed": speed, "timeline": {"clips": [{"type": "drawing", "frames": rows}]}}

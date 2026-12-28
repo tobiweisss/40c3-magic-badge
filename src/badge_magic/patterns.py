@@ -11,7 +11,6 @@ GOSPER_GUN = [
     (22, 5), (24, 5), (10, 6), (16, 6), (24, 6), (11, 7), (15, 7), (12, 8), (13, 8),
 ]  # fmt: skip
 GLIDER = (".#.", "..#", "###")  # travels down and right
-GUN_PAD = 60  # hidden border so gliders leave the view instead of wrapping
 
 
 def life_step(grid: Grid, wrap: bool = True) -> Grid:
@@ -44,36 +43,22 @@ def life_step(grid: Grid, wrap: bool = True) -> Grid:
     return new
 
 
-def life(grid: Grid, max_frames: int) -> list[Grid]:
-    """Run on a torus until a state repeats or max_frames is reached."""
-    frames, seen = [], set()
-    while len(frames) < max_frames:
-        key = tuple(map(tuple, grid))
-        if key in seen:
-            break
-        seen.add(key)
-        frames.append(grid)
-        grid = life_step(grid)
-    return frames
-
-
 def random_grid(density: float, seed: int | None = None) -> Grid:
-    rng = random.Random(seed)
-    return [[int(rng.random() < density) for _ in range(W)] for _ in range(H)]
+    """The start picture for a seed, or without one the one out of 30 that lives longest."""
 
+    def grid(seed: int | None) -> Grid:
+        rng = random.Random(seed)
+        return [[int(rng.random() < density) for _ in range(W)] for _ in range(H)]
 
-def glider_gun(warmup: int = 120) -> list[Grid]:
-    """Seamless loop of one gun period, after gliders have left the view."""
-    p = GUN_PAD
-    grid = [[0] * (W + 2 * p) for _ in range(H + 2 * p)]
-    for x, y in GOSPER_GUN:
-        grid[p + y][p + x + 1] = 1
-    frames = []
-    for gen in range(warmup + 30):
-        if gen >= warmup:
-            frames.append([row[p : p + W] for row in grid[p : p + H]])
-        grid = life_step(grid, wrap=False)
-    return frames
+    def generations(grid: Grid) -> int:
+        """How long it takes until something repeats."""
+        seen: list[Grid] = []
+        while grid not in seen and len(seen) < 60:
+            seen.append(grid)
+            grid = life_step(grid)
+        return len(seen)
+
+    return grid(seed) if seed is not None else max((grid(None) for _ in range(30)), key=generations)
 
 
 def _squadron() -> tuple[int, int, list]:

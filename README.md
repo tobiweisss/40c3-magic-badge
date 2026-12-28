@@ -1,12 +1,18 @@
 # 40c3 Magic Badge
 
-Do more with a [Badge Magic](https://badgemagic.fossasia.com) LED name badge (11×44 pixels) than the Android app offers: Conway's Game of Life, text that collapses into sand, and a web editor for your own animations. Everything is uploaded over Bluetooth Low Energy with the **stock firmware**: no flashing.
+Do more with a [Badge Magic](https://badgemagic.fossasia.com) LED name badge (11×44 pixels) than the Android app offers: Conway's Game of Life, jumping letters, text that collapses into sand and rises again, and a web editor for your own animations. Everything is uploaded over USB or Bluetooth Low Energy with the **stock firmware**: no flashing.
 
 ## Requirements
 
-- Linux with BlueZ (or another OS supported by [bleak](https://github.com/hbldh/bleak))
+- For Bluetooth: Linux with BlueZ (or another OS supported by [bleak](https://github.com/hbldh/bleak))
+- For USB: a data cable. On Linux, allow your user to access the badge once, then plug it in again:
+
+  ```sh
+  sudo cp udev/99-badge-magic.rules /etc/udev/rules.d/
+  sudo udevadm control --reload
+  ```
 - [uv](https://docs.astral.sh/uv/) and Python ≥ 3.14
-- A Badge Magic badge with Bluetooth (advertises as `LSLED`)
+- A Badge Magic badge (USB ID `0416:5020`; over Bluetooth it advertises as `LSLED`)
 
 ## Quick start
 
@@ -18,29 +24,56 @@ uv run badge-web
 
 Open <http://127.0.0.1:8000>. You build one **show**: a timeline of **clips** joined by **transitions**.
 
-- **Clips:** text (still, scroll in, scroll through, typewriter), drawing (your own frames), Game of Life (from your own start picture or the previous clip), pause, and scrolling text (scrolled by the badge itself, so long texts need no frames)
-- **Transitions:** cut, wipe, push, dissolve, sand, morph, life, blinds, iris, flash, plus an optional loop transition back to the start
+- **Clips**
+  - *Text:* four fonts, letter gap, outline (solid, marching ants, blinking). It stands still, scrolls, is typed, the letters run in and out or jump one after the other, or single pixels jump out of them.
+  - *Drawing:* your own frames
+  - *Game of Life:* from your own or a random start picture, from the last picture of the previous clip, or one of three streams of gliders that never collide. It can show several generations per frame and play backwards.
+  - *Pause:* holds the last picture
+  - *Scrolling text:* scrolled by the badge itself, so long texts need no frames
+- **Look of a clip:** a border (solid, marching ants, chasing lines, blinking) and inversion (always, blinking, sweeping band). A transition keeps the look of the clip before it. Scrolling texts can only have the badge's own border.
+- **Transitions:** cut, wipe, push, dissolve, morph, life, blinds, iris, flash, plus an optional loop transition back to the start
+  - *Collapse:* the picture falls down as fast sand, slow sand or snow. Follow it with a pause to show the pile.
+  - *Resurrection:* the same three backwards. The pixels of the old picture hop into a pile, and the next picture rises from it.
+- **Whole show:** speed, brightness, blinking
 
-Templates (text → sand, Game of Life, glider gun) get you started. Click **Upload to badge** and press the badge button when asked.
+Templates get you started. Click **Upload to badge**: if the badge is plugged in, the show is sent over USB, else over Bluetooth (press the badge button when asked). The menu at the top selects one of them, or a certain badge.
 
 On upload the show is split into badge messages: automatically, or at breaks you set yourself (manual mode).
 
 ### Command line
 
 ```sh
-uv run badge --pattern gun                     # Gosper glider gun, seamless loop
-uv run badge --pattern random --density 0.15 --seed 1
-uv run badge --pattern sand --text "Hello" --hold 5
-uv run badge --pattern sand --dry-run          # preview in the terminal, no upload
-uv run badge --pattern random --frames 100      # longer than 42 frames: split into several messages
-uv run badge --pattern timeline --timeline badge-show.json   # exported from the web app (Extras)
+uv run badge text "Hello" --motion jump --border ants
+uv run badge text "Hello" --collapse sand_slow --rise snow
+uv run badge life                               # a lively random start
+uv run badge life crossing --brightness 50      # or gun, squadron, opposing
+uv run badge show badge-show.json               # exported from the web app (Extras)
+uv run badge text "Hello" --dry-run             # preview in the terminal, no upload
 ```
 
-Press the badge button right before running a command. To skip the scan and always use your badge:
+`uv run badge text --help` (or `life`, `show`) lists all options. These work with every command:
 
-```sh
-export BADGE_ADDRESS=AA:BB:CC:DD:EE:FF   # your badge's Bluetooth address
-```
+| Option | Values | Default |
+| --- | --- | --- |
+| `-s`, `--speed` | 1 (slow) to 8 (fast) | text 7, life 6, show: as in the file |
+| `-b`, `--brightness` | 25, 50, 75, 100 | 100 |
+| `-B`, `--border` | solid, ants, chase, blink | none |
+| `-I`, `--invert` | solid, blink, wipe | none |
+| `-c`, `--connection` | auto (USB if plugged in, else Bluetooth), usb, ble | auto |
+| `--address` | Bluetooth address of your badge | `$BADGE_ADDRESS`, else the first one found |
+| `-n`, `--dry-run` | | |
+
+The commands replace the former `--pattern` option:
+
+| Before | Now |
+| --- | --- |
+| `badge --pattern random` | `badge life` |
+| `badge --pattern gun` | `badge life gun` |
+| `badge --pattern sand --text "Hello"` | `badge text "Hello" --collapse sand` |
+| `badge --pattern sand --text "Hello" --rewind` | `badge text "Hello" --collapse sand --rise sand` |
+| `badge --pattern timeline --timeline FILE` | `badge show FILE` |
+
+`--hold` now counts frames instead of seconds.
 
 ## Good to know
 
@@ -54,12 +87,16 @@ export BADGE_ADDRESS=AA:BB:CC:DD:EE:FF   # your badge's Bluetooth address
 ```
 src/badge_magic/
   protocol.py   badge data format and paced BLE upload
-  font.py       7 px bitmap font
-  patterns.py   Game of Life, glider gun, falling sand
+  usb.py        USB upload
+  font.py       bitmap fonts
+  effects.py    moving letters, falling and rising pictures, outline, border, inversion
+  patterns.py   Game of Life, glider scenes
   timeline.py   clips + transitions -> frames (shared by web app and CLI)
   cli.py        `badge` command
   server.py     `badge-web` backend (FastAPI)
   web/          Badge Studio frontend (plain HTML/CSS/JS, no build step)
+tests/          run them with `uv run pytest`
+udev/           USB access on Linux
 ```
 
 ## Credits

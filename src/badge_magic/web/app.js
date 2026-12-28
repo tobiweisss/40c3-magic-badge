@@ -1228,7 +1228,7 @@ function setupExtras() {
   $('#exportBtn').addEventListener('click', () => download(serialize(), 'badge-project.json'));
   $('#exportTimelineBtn').addEventListener('click', () => {
     download(JSON.stringify(showToJSON(), null, 1), 'badge-show.json');
-    showStatus('Saved. Upload it with: uv run badge --pattern timeline --timeline badge-show.json', 'ok', 8000);
+    showStatus('Saved. Upload it with: uv run badge show badge-show.json', 'ok', 8000);
   });
   $('#importFile').addEventListener('change', async e => {
     const file = e.target.files[0];

@@ -1,4 +1,4 @@
-"""Local web app: serves the editor and uploads to the badge over BLE.
+"""Local web app: serves the editor and uploads to the badge over USB or BLE.
 
 Run with `uv run badge-web`, then open http://127.0.0.1:8000
 """
