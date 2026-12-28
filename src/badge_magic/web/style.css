@@ -266,6 +266,7 @@ input[type=checkbox] { accent-color: var(--accent); }
 .clip[data-type=drawing] { box-shadow: inset 3px 0 0 #ff9f0a; }
 .clip[data-type=life] { box-shadow: inset 3px 0 0 #30d158; }
 .clip[data-type=hold] { box-shadow: inset 3px 0 0 #8e8e93; }
+.clip[data-type=juggle] { box-shadow: inset 3px 0 0 #bf5af2; }
 
 .trans {
   flex: none; align-self: center; display: flex; flex-direction: column; align-items: center;

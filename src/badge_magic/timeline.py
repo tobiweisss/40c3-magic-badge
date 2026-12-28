@@ -15,6 +15,9 @@ A timeline is plain JSON so the web app and the CLI share it:
 Each clip's "transition" leads into that clip from the previous one. "border" and "invert" of a
 clip set its look (see effects.py); a transition keeps the look of the clip before it.
 
+A "hold" clip holds the last picture. In a "juggle" clip, the pixels of the last picture hop over
+into the pile that the next clip rises from (transitions "rise_..."), so that both fit together.
+
 A "ticker" clip is a scrolling text that the badge scrolls by itself (no frame limit).
 It becomes its own badge message, so transitions into and out of it are always cuts.
 
@@ -47,7 +50,7 @@ MAX_TICKER_TEXT = 500
 MAX_TICKER_W = 2000
 FRAME_BYTES = FRAME_W // 8 * H
 
-CLIP_TYPES = ("text", "drawing", "life", "hold", "ticker")
+CLIP_TYPES = ("text", "drawing", "life", "hold", "juggle", "ticker")
 TICKER_DIRECTIONS = ("left", "right")
 TEXT_MOTIONS = ("still", "scroll_in", "scroll_through", "typewriter", "run", "jump", "pixels")
 RISES = tuple(f"rise_{kind}" for kind in FALLS)
@@ -55,7 +58,7 @@ TRANSITIONS = ("cut", "wipe", "push", "dissolve", "morph", "life", "blinds", "ir
 DIRECTIONS = ("left", "right", "up", "down")
 DEFAULT_TRANSITION_FRAMES = {"wipe": 5, "push": 5, "dissolve": 5, "morph": 6, "life": 6, "blinds": 4,
                              "iris": 5, "flash": 2, "sand": 12, "sand_slow": 14, "snow": 14,
-                             "rise_sand": 20, "rise_sand_slow": 20, "rise_snow": 20}  # fmt: skip
+                             "rise_sand": 12, "rise_sand_slow": 14, "rise_snow": 14}  # fmt: skip
 
 
 def blank() -> Grid:
@@ -221,7 +224,7 @@ def transition(t: dict, a: Grid, b: Grid, inset: int = 0) -> list[Grid]:
     if kind in FALLS:
         return effects.collapse(kind, a, n, rng, inset)
     if kind in RISES:
-        return effects.resurrect(kind.removeprefix("rise_"), a, b, n, rng, inset)
+        return effects.collapse(kind.removeprefix("rise_"), b, n, rng, inset)[::-1]
     ts = [(k + 1) / (n + 1) for k in range(n)]
     out: list[Grid] = []
 
@@ -299,12 +302,50 @@ def transition(t: dict, a: Grid, b: Grid, inset: int = 0) -> list[Grid]:
 
 
 # ---------------------------------------------------------------- compile
+def _clip_body(show: dict, c: dict, previous: Grid | None) -> list[Grid]:
+    if c["type"] == "text":
+        return _text_clip(c, _inset(show, c) > 0)
+    if c["type"] == "life":
+        return _life_clip(c, previous)
+    drawn = c.get("frames") or []
+    if not isinstance(drawn, list):
+        raise ValueError("the frames of a drawing must be a list")
+    return [_grid(f) for f in drawn[:MAX_TOTAL_FRAMES]] or [blank()]
+
+
+def _inset(show: dict, c: dict) -> int:
+    """Width of the clip's border."""
+    return int(clip_look(show, c)[0] is not None)
+
+
+def _next_pile(show: dict, i: int, first: Grid | None) -> Grid | None:
+    """The pile from which a picture rises after clip i, if there are only pauses in between."""
+    clips, loop = show["timeline"]["clips"], show["timeline"].get("loop")
+
+    def pile(trans, picture: Grid, before: dict) -> Grid:
+        return transition(trans, blank(), picture, _inset(show, before))[0]
+
+    for before, c in zip(clips[i:], clips[i + 1 :]):
+        trans = c.get("transition")
+        kind = trans.get("type", "cut") if isinstance(trans, dict) else "cut"
+        if kind in RISES and (c["type"] in ("text", "drawing") or c["type"] == "life" and c.get("start") != "previous"):
+            return pile(trans, _clip_body(show, c, None)[0], before)
+        if kind != "cut" or c["type"] != "hold":
+            return None
+    if isinstance(loop, dict) and loop.get("type") in RISES and first and clips[0]["type"] != "ticker":
+        return pile(loop, first, clips[-1])
+    return None
+
+
 def compile_timeline(show: dict) -> tuple[list[Grid], list[dict]]:
     """Return (frames, segments). Segments map frame ranges back to clips/transitions."""
     timeline = show["timeline"]
     clips = timeline.get("clips", [])
     if not isinstance(clips, list) or not 1 <= len(clips) <= MAX_CLIPS:
         raise ValueError(f"a timeline needs 1..{MAX_CLIPS} clips")
+    for i, c in enumerate(clips, 1):
+        if not isinstance(c, dict) or c.get("type") not in CLIP_TYPES:
+            raise ValueError(f"clip {i}: unknown type")
     frames: list[Grid] = []
     segments: list[dict] = []
 
@@ -321,8 +362,6 @@ def compile_timeline(show: dict) -> tuple[list[Grid], list[dict]]:
     previous: Grid | None = None  # last frame shown; None at the start and after a ticker
     old = look = (None, None)
     for i, c in enumerate(clips):
-        if not isinstance(c, dict) or c.get("type") not in CLIP_TYPES:
-            raise ValueError(f"clip {i + 1}: unknown type")
         old, look = look, clip_look(show, c)
         if c["type"] == "ticker":
             ticker_image(c)  # validate
@@ -330,23 +369,21 @@ def compile_timeline(show: dict) -> tuple[list[Grid], list[dict]]:
             previous = None
             continue
         trans = c.get("transition") if previous is not None and isinstance(c.get("transition"), dict) else None
-        if c["type"] == "hold":
-            # A pause holds whatever its transition ends on, e.g. the pile of a sand fall.
+        if c["type"] in ("hold", "juggle"):
+            # These go on with whatever the transition ends on, e.g. the pile of a sand fall.
             between = transition(trans, previous, previous, int(old[0] is not None)) if trans else []
             add("transition", i, between, old)
             last = between[-1] if between and trans.get("type") not in RISES else (previous or blank())
-            add("clip", i, [last] * _int(c, "frames", 4, 1, 200), look)
+            n = _int(c, "frames", 4, 1, 200)
+            if c["type"] == "hold":
+                body = [last] * n
+            else:
+                rng = random.Random(_int(c, "seed", 1, 0, 2**31))
+                body = effects.juggle(last, _next_pile(show, i, frames[0] if frames else None), n, rng, _inset(show, c))
+            add("clip", i, body, look)
             previous = frames[-1]
             continue
-        if c["type"] == "text":
-            body = _text_clip(c, look[0] is not None)
-        elif c["type"] == "drawing":
-            drawn = c.get("frames") or []
-            if not isinstance(drawn, list):
-                raise ValueError(f"clip {i + 1}: frames must be a list")
-            body = [_grid(f) for f in drawn[:MAX_TOTAL_FRAMES]] or [blank()]
-        else:  # life
-            body = _life_clip(c, previous)
+        body = _clip_body(show, c, previous)
         if trans:
             add("transition", i, transition(trans, previous, body[0], int(old[0] is not None)), old)
         add("clip", i, body, look)

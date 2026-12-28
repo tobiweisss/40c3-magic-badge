@@ -240,14 +240,11 @@ def collapse(kind: str, a: Grid, n: int, rng: random.Random, inset: int = 0) -> 
     return [to_grid(shifted(p, inset, inset)) for p in simulate(picture, n, W - 2 * inset, H - 2 * inset, rng)]
 
 
-def resurrect(kind: str, a: Grid, b: Grid, n: int, rng: random.Random, inset: int = 0) -> list[Grid]:
-    """The pixels of `a` hop into a pile, and `b` rises from it: the collapse of `b`, played backwards."""
+def juggle(a: Grid, b: Grid | None, n: int, rng: random.Random, inset: int = 0) -> list[Grid]:
+    """The pixels of `a` hop until they form `b` in the last frame; without `b` they hop in place."""
     before = _inside(a, inset)
-    change = 0 if not before else n * 2 // 5
-    fall = [_inside(g, inset) for g in collapse(kind, b, max(1, n - change), rng, inset)]
-    if before:
-        change = max(0, n - len(fall))  # sand settles early, which leaves more time for the hops
-    pictures = _hopping_change(before, fall[-1], change, W - 2 * inset, rng) + fall[::-1]
+    after = _inside(b, inset) if b else before
+    pictures = _hopping_change(before or after, after, n - 1, W - 2 * inset, rng) + [after]
     return [to_grid(shifted(p, inset, inset)) for p in pictures]
 
 

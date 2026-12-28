@@ -17,6 +17,7 @@ const CLIP_INFO = {
   drawing: {icon: '✎', name: 'Drawing', color: '#ff9f0a'},
   life: {icon: '✦', name: 'Game of Life', color: '#30d158'},
   hold: {icon: '⏸', name: 'Pause', color: '#8e8e93'},
+  juggle: {icon: '🤹', name: 'Juggle', color: '#bf5af2'},
   ticker: {icon: '⇠', name: 'Scrolling text', color: '#64d2ff'},
 };
 const TRANS_INFO = {
@@ -32,9 +33,9 @@ const TRANS_INFO = {
   sand: ['⏳', 'Sand (fast)', 'The old picture falls down at once, like sand.'],
   sand_slow: ['⏳', 'Sand (slow)', 'The old picture trickles down grain by grain and piles up.'],
   snow: ['❄', 'Snow', 'The old picture melts like snow and leaves a puddle.'],
-  rise_sand: ['⏫', 'Sand (fast)', 'The old picture hops into a pile, and the new one shoots up from it.'],
-  rise_sand_slow: ['⏫', 'Sand (slow)', 'The old picture hops into a pile, and the new one rises from it grain by grain.'],
-  rise_snow: ['❅', 'Snow', 'The old picture hops into a puddle, and the new one freezes out of it.'],
+  rise_sand: ['⏫', 'Sand (fast)', 'The new picture shoots up from a pile.'],
+  rise_sand_slow: ['⏫', 'Sand (slow)', 'The new picture rises from a pile, grain by grain.'],
+  rise_snow: ['❅', 'Snow', 'The new picture freezes out of a puddle.'],
 };
 const TRANS_GROUPS = [
   ['', ['cut', 'wipe', 'push', 'dissolve', 'morph', 'life', 'blinds', 'iris', 'flash']],
@@ -159,6 +160,7 @@ function newClip(type) {
   if (type === 'drawing') return {...base, frames: [blank()]};
   if (type === 'life') return {...base, start: 'previous', grid: blank(), generations: 20, wrap: true, every: 1, skip: 0, stop_on_repeat: true, backwards: false, density: 0.25, seed: ''};
   if (type === 'ticker') return {...base, text: 'Hello badge!', font: 'normal', gap: '', raise: 0, direction: 'left', speed: 4, custom: false, image: blank(1, H)};
+  if (type === 'juggle') return {...base, frames: 16, seed: randSeed()};
   return {...base, frames: 6};
 }
 function newShow(clips, loop = null, speed = 4) {
@@ -198,9 +200,10 @@ function livelyGrid(density) {
 /** Ready-made sequences; added at the end of the show. */
 function template(type) {
   if (type === 'sand') {
-    const text = (t, extra) => Object.assign(newClip('text'), {text: t, font: 'large', hold: 12, ...extra});
-    const pile = Object.assign(newClip('hold'), {frames: 6, transition: newTransition('sand_slow')});
-    return {clips: [text('Hello'), pile, text('Badge', {transition: newTransition('rise_snow')})], loop: newTransition('rise_sand'), speed: 7};
+    const text = (t, extra) => Object.assign(newClip('text'), {text: t, font: 'large', hold: 10, ...extra});
+    const juggle = type => Object.assign(newClip('juggle'), {transition: newTransition(type)});
+    return {clips: [text('Hello'), juggle('sand_slow'), text('Badge', {transition: newTransition('rise_snow')}), juggle('snow')],
+      loop: newTransition('rise_sand_slow'), speed: 7};
   }
   if (type === 'life') {
     return {clips: [Object.assign(newClip('life'), {start: 'own', grid: livelyGrid(0.25), generations: 40})], loop: null, speed: 5};
@@ -1150,6 +1153,10 @@ function inspectorForClip(c, i) {
       ${SCENE_FRAMES[c.start] ? '' : selectField('Edges', 'wrap', {1: 'Wrap around (torus)', 0: 'Open (patterns fly away)'}, c.wrap ? '1' : '0')}
       <label class="check"><input type="checkbox" data-k="stop_on_repeat" ${c.stop_on_repeat ? 'checked' : ''}> Stop when it repeats</label>
       <label class="check"><input type="checkbox" data-k="backwards" ${c.backwards ? 'checked' : ''}> Then play it backwards</label>`;
+  } else if (c.type === 'juggle') {
+    body = `${numberField('Juggle for (frames)', 'frames', 1, 200, c.frames, secs(c.frames))}
+      <button class="ghost" data-act="reseedClip">🎲 Shuffle randomness</button>
+      <p class="hint">The pixels of the last picture hop around. If the next clip starts with a <em>Resurrection</em>, they hop into the pile it rises from. Best after a <em>Collapse</em>.</p>`;
   } else {
     body = `<label class="field">Pause for (frames) <span class="muted">${secs(c.frames)}</span><input type="number" data-k="frames" min="1" max="200" value="${c.frames}"></label>
       <p class="hint">Freezes the last picture. With a transition into this pause (e.g. sand), it freezes the end of that transition.</p>`;
@@ -1169,12 +1176,16 @@ function inspectorForClip(c, i) {
 function inspectorForTransition(t, isLoop) {
   t ||= {type: 'cut'};
   const dir = ['wipe', 'push'].includes(t.type);
+  let before = isLoop ? clips().length - 1 : state.sel.index - 1;
+  while (before > 0 && clips()[before].type === 'hold') before--;
+  const pileAppears = t.type.startsWith('rise_') && clips()[before].type !== 'juggle';
   const seeded = t.type === 'dissolve' || /sand|snow/.test(t.type);
   return `
     <p class="hint">${isLoop ? 'Plays after the last clip, back to the first frame, so the loop is smooth.' : 'Plays between the previous clip and this one.'}</p>
     ${TRANS_GROUPS.map(([title, types]) => `${title && `<h4>${title}</h4>`}<div class="type-grid">${types.map(k =>
       `<button class="${t.type === k ? 'active' : 'ghost'}" data-trans-type="${k}" title="${TRANS_INFO[k][2]}">${TRANS_INFO[k][0]} ${TRANS_INFO[k][1]}</button>`).join('')}</div>`).join('')}
     <p class="hint">${TRANS_INFO[t.type][2]}</p>
+    ${pileAppears ? '<p class="info-box">The pile appears at once. To get there smoothly, put a <em>Juggle</em> clip before this, with a <em>Collapse</em> as its transition.</p>' : ''}
     ${dir ? `<label class="field">Direction <select data-tk="direction">${['left', 'right', 'up', 'down'].map(d => `<option ${t.direction === d ? 'selected' : ''}>${d}</option>`).join('')}</select></label>` : ''}
     ${t.type !== 'cut' ? `<label class="field">${t.type === 'sand' ? 'Frames at most (stops when settled)' : 'Frames'} <span class="muted">${secs(t.frames)}</span>
       <input type="number" data-tk="frames" min="1" max="60" value="${t.frames}"></label>` : ''}
@@ -1260,6 +1271,7 @@ function setupInspector() {
       edit(() => { clips().splice(i + 1, 0, copy); state.sel.index = i + 1; });
     } else if (act === 'delete') deleteClip(i);
     else if (act === 'lookForAll') edit(() => { const look = lookOf(selClip()); clips().forEach(c => Object.assign(c, look)); });
+    else if (act === 'reseedClip') edit(() => { selClip().seed = randSeed(); });
     else if (act === 'reseed') edit(() => { currentTransition(true).seed = randSeed(); });
     else if (act === 'randomize') edit(() => { const c = selClip(); c.grid = String(c.seed).trim() ? randomGrid(c.density, seedFrom(c.seed)) : livelyGrid(c.density); });
     else if (act === 'resetTicker') { const c = selClip(); edit(() => { c.custom = false; }); scheduleTextImage(c); }

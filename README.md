@@ -29,11 +29,12 @@ Open <http://127.0.0.1:8000>. You build one **show**: a timeline of **clips** jo
   - *Drawing:* your own frames
   - *Game of Life:* from your own or a random start picture, from the last picture of the previous clip, or one of three streams of gliders that never collide. It can show several generations per frame and play backwards.
   - *Pause:* holds the last picture
+  - *Juggle:* the pixels of the last picture hop around, and into the pile from which the next clip rises
   - *Scrolling text:* scrolled by the badge itself, so long texts need no frames
 - **Look of a clip:** a border (solid, marching ants, chasing lines, blinking) and inversion (always, blinking, sweeping band). A transition keeps the look of the clip before it. Scrolling texts can only have the badge's own border.
 - **Transitions:** cut, wipe, push, dissolve, morph, life, blinds, iris, flash, plus an optional loop transition back to the start
-  - *Collapse:* the picture falls down as fast sand, slow sand or snow. Follow it with a pause to show the pile.
-  - *Resurrection:* the same three backwards. The pixels of the old picture hop into a pile, and the next picture rises from it.
+  - *Collapse:* the picture falls down as fast sand, slow sand or snow. Follow it with a pause to show the pile, or with a juggle clip.
+  - *Resurrection:* the same three backwards, so the next picture rises from a pile. Put a juggle clip before it to turn one pile into the other.
 - **Whole show:** speed, brightness, blinking
 
 Templates get you started. Click **Upload to badge**: if the badge is plugged in, the show is sent over USB, else over Bluetooth (press the badge button when asked). The menu at the top selects one of them, or a certain badge.

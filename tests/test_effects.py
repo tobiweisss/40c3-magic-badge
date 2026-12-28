@@ -99,10 +99,37 @@ def test_resurrection_is_a_collapse_backwards(kind):
     assert up == down["frames"][1 : n + 1][::-1]
 
 
-def test_previous_picture_hops_into_the_pile():
-    result = plan(text("ABC", hold=1), text("XYZ", hold=1, transition={"type": "rise_snow", "frames": 24}))
-    assert length(result, "transition", 1) == 24
-    assert len({str(f) for f in result["frames"]}) > 23
+# ---------------------------------------------------------------- juggling
+def clip_frames(result, index):
+    start = next(s["start"] for s in result["segments"] if (s["kind"], s["index"]) == ("clip", index))
+    return result["frames"][start : start + length(result, "clip", index)]
+
+
+def juggle(**options):
+    return {"type": "juggle", "frames": 24, "transition": {"type": "sand_slow"}} | options
+
+
+@pytest.mark.parametrize("kind", tl.RISES)
+@pytest.mark.parametrize("border", [None, "solid"])
+def test_juggling_turns_one_pile_into_the_next(kind, border):
+    look, rise = {"border": border}, {"type": kind, "seed": 7}
+    pause = {"type": "hold", "frames": 2} | look
+    direct = plan(text("ABC") | look, juggle(**look), text("XYZ", transition=rise) | look)
+    paused = plan(text("ABC") | look, juggle(**look), pause, text("XYZ", transition=rise) | look)
+    looped = plan(text("XYZ") | look, text("ABC") | look, juggle(**look), loop=rise)
+    for result, index in ((direct, 1), (paused, 1), (looped, 2)):
+        frames = clip_frames(result, index)
+        after = next(s for s in result["segments"] if s["kind"] in ("transition", "loop") and s["start"] > 20)
+        assert len(frames) == 24 and len({str(f) for f in frames}) > 18
+        assert frames[-1] == result["frames"][after["start"]]  # where the next text begins to rise
+
+
+def test_juggling_in_place():
+    result = plan(text("ABC"), juggle())
+    pile = result["frames"][result["segments"][2]["start"] - 1]
+    frames = clip_frames(result, 1)
+    assert frames[-1] == pile and {lit(f) for f in frames} <= {lit(pile), lit(pile) - 1, lit(pile) - 2}
+    assert plan(juggle(frames=3))["frames"] == [BLANK] * 3
 
 
 # ---------------------------------------------------------------- looks
