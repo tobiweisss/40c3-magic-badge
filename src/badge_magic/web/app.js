@@ -11,7 +11,9 @@ const STORAGE_KEY = 'badge-studio-project-v1';
 const ADDRESS_KEY = 'badge-studio-address'; // the Bluetooth badge that was used last
 const CONNECTION_KEY = 'badge-studio-connection'; // auto | usb | ble
 const MAX_UNDO = 100;
-const SCROLL_PPS = [4, 6, 8, 11, 15, 20, 26, 32]; // rough px/s of the badge's own scroll effects
+// Columns per second of the badge's own scroll effects, timed on real badges: speeds 1, 3, 5, 7 (and roughly 8) by
+// https://github.com/nghorbani/led-badge, 4 and 6 by https://github.com/dlehmann/ledbadge; 2 lies in between.
+const SCROLL_PPS = [5.2, 7.5, 10.6, 13, 19.3, 30, 45.7, 95];
 const CLIP_INFO = {
   text: {icon: 'Aa', name: 'Text', color: '#5e9eff'},
   drawing: {icon: '✎', name: 'Drawing', color: '#ff9f0a'},
@@ -497,7 +499,7 @@ function applyMarquee(g, t) {
   for (let y = 1; y < H; y++) per.push([W - 1, y]);
   for (let x = W - 2; x >= 0; x--) per.push([x, H - 1]);
   for (let y = H - 2; y > 0; y--) per.push([0, y]);
-  const step = Math.floor(t * 8);
+  const step = Math.floor(t * 10); // also timed by ledbadge
   per.forEach(([x, y], i) => { if ((i + step) % 4 < 2) out[y][x] = 1; });
   return out;
 }
