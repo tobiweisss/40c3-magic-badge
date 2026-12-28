@@ -371,7 +371,7 @@ function scheduleTextImage(c) {
     if (c.custom) return;
     c.image = fromRows((await res.json()).rows);
     if (c === selClip()) renderEditor();
-    rebuildPlaylist(); renderTimeline();
+    rebuildPlaylist(); renderTimeline(); updatePreviewInfo();
     pv.lastKey = '';
   }, 100));
 }
