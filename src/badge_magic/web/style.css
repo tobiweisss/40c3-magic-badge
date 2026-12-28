@@ -231,7 +231,7 @@ input[type=checkbox] { accent-color: var(--accent); }
 .budget.over #budgetFill { background: var(--danger); }
 .budget.over #budgetText { color: var(--danger); font-weight: 600; }
 
-.clip-strip { display: flex; align-items: stretch; gap: 6px; overflow-x: auto; padding: 4px 2px 10px; }
+.clip-strip { display: flex; align-items: stretch; gap: 6px; overflow-x: auto; padding: 4px 6px 10px; }
 .clip {
   flex: none; display: flex; flex-direction: column; gap: 4px;
   min-width: 108px; padding: 8px; border-radius: 10px; cursor: pointer;
@@ -239,8 +239,12 @@ input[type=checkbox] { accent-color: var(--accent); }
 }
 .clip:hover { border-color: #444a59; }
 .clip.selected { border-color: var(--accent); background: var(--accent-soft); }
-.clip.drop-target { border-style: dashed; border-color: var(--text); }
 .clip { position: relative; }
+.clip.drop-before::before, .clip.drop-after::after {
+  content: ""; position: absolute; top: 0; bottom: 0; width: 4px; border-radius: 2px; background: var(--text);
+}
+.clip.drop-before::before { left: -6px; }
+.clip.drop-after::after { right: -6px; }
 .clip-del {
   position: absolute; top: 4px; right: 4px; padding: 0 6px; font-size: 12px; line-height: 18px;
   background: var(--panel); border-color: var(--border); color: var(--muted); opacity: 0; transition: opacity .12s;

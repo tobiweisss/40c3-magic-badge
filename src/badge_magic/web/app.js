@@ -536,7 +536,22 @@ function clipThumb(c, i) {
   return seg && plan.frames[seg.start] ? plan.frames[seg.start] : blank();
 }
 
+/** Redraws wait while the mouse button is down: replacing the element under it would end the click or drag.
+ * That happens when a text field loses the focus, and when the server answers during a drag. */
+const redraw = {pressed: false, waiting: new Set()};
+function postponed(render) {
+  if (redraw.pressed) redraw.waiting.add(render);
+  return redraw.pressed;
+}
+function releaseRedraw() {
+  const waiting = [...redraw.waiting];
+  redraw.pressed = false;
+  redraw.waiting.clear();
+  waiting.forEach(render => render());
+}
+
 function renderTimeline() {
+  if (postponed(renderTimeline)) return;
   const s = show(), list = clips(), frames = plan?.frames || [];
   let html = '';
   list.forEach((clip, i) => {
@@ -614,6 +629,12 @@ function renderTimeline() {
 function setupTimeline() {
   const strip = $('#clipStrip');
   let dragFrom = null;
+  document.addEventListener('pointerdown', e => { redraw.pressed = !!e.target.closest('button, select, .clip, .film'); }, true);
+  window.addEventListener('pointerup', () => setTimeout(releaseRedraw)); // after the click
+  window.addEventListener('pointercancel', () => { if (dragFrom === null) releaseRedraw(); }); // also comes when a drag starts
+  document.addEventListener('change', e => { // the list of a select may swallow the pointerup
+    if (e.target.matches('select')) { redraw.pressed = false; setTimeout(releaseRedraw); }
+  }, true);
   strip.addEventListener('click', e => {
     const d = e.target.closest('[data-del-clip]');
     if (d) { e.stopPropagation(); return deleteClip(Number(d.dataset.delClip)); }
@@ -622,29 +643,43 @@ function setupTimeline() {
     else if (t) select({kind: 'transition', index: Number(t.dataset.trans)});
     else if (l) select({kind: 'loop', index: -1});
   });
+
+  /** New position of the dragged clip: that of the clip under the mouse, or the gap between two clips. */
+  const landing = e => {
+    const el = e.target.closest ? e.target : e.target.parentElement; // Firefox may report a text node
+    const over = el.closest('[data-clip]');
+    if (over) return Number(over.dataset.clip);
+    const middle = c => { const r = c.getBoundingClientRect(); return r.left + r.width / 2; };
+    const before = $$('.clip', strip).filter(c => middle(c) < e.clientX).length;
+    return before > dragFrom ? before - 1 : before;
+  };
+  const mark = to => $$('.clip', strip).forEach((c, i) => {
+    c.classList.toggle('drop-before', i === to && to < dragFrom);
+    c.classList.toggle('drop-after', i === to && to > dragFrom);
+  });
   strip.addEventListener('dragstart', e => {
     const c = e.target.closest('[data-clip]');
     if (!c) return;
     dragFrom = Number(c.dataset.clip);
     e.dataTransfer.effectAllowed = 'move';
+    e.dataTransfer.setData('text/plain', clipLabel(clips()[dragFrom])); // some browsers do not drag without data
   });
   strip.addEventListener('dragover', e => {
-    const c = e.target.closest('[data-clip]');
-    if (!c || dragFrom === null) return;
+    if (dragFrom === null) return;
     e.preventDefault();
-    $$('.clip.drop-target').forEach(x => x.classList.remove('drop-target'));
-    c.classList.add('drop-target');
+    mark(landing(e));
   });
+  strip.addEventListener('dragleave', e => { if (!strip.contains(e.relatedTarget)) mark(-1); });
   strip.addEventListener('drop', e => {
-    const c = e.target.closest('[data-clip]');
-    if (!c || dragFrom === null) return;
+    if (dragFrom === null) return;
     e.preventDefault();
-    const to = Number(c.dataset.clip), from = dragFrom;
+    const from = dragFrom, to = landing(e);
+    mark(-1);
     dragFrom = null;
+    releaseRedraw();
     if (to !== from) edit(() => moveClip(from, to));
-    else renderTimeline();
   });
-  strip.addEventListener('dragend', () => { dragFrom = null; $$('.clip.drop-target').forEach(x => x.classList.remove('drop-target')); });
+  strip.addEventListener('dragend', () => { mark(-1); dragFrom = null; releaseRedraw(); });
 
   const toggle = (menu, other) => { $(other).hidden = true; $(menu).hidden = !$(menu).hidden; };
   $('#addClipBtn').addEventListener('click', () => toggle('#addClipMenu', '#templateMenu'));
@@ -1098,6 +1133,7 @@ function inspectorForTransition(t, isLoop) {
 }
 
 function renderInspector() {
+  if (postponed(renderInspector)) return;
   const s = show();
   $('#showSpeed').value = s.speed;
   $('#speedLabel').textContent = `${s.speed} (${fps()} frames/s)`;
