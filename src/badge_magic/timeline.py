@@ -28,7 +28,8 @@ not set, only pauses that show what follows have the look of that clip. ("invert
 older way to say that such a pause is not inverted.)
 
 A "pong" or "snake" clip is a game that plays itself (see games.py). With "ending": "fails" the player
-fails at the end of the clip.
+fails at the end of the clip. A "generator" clip makes Matrix rain, a starfield, fireworks or an
+equalizer that loops without a jump (see generators.py).
 
 A "ticker" clip is a scrolling text that the badge scrolls by itself (no frame limit).
 It becomes its own badge message, so transitions into and out of it are always cuts.
@@ -42,7 +43,7 @@ import random
 from collections.abc import Callable
 from functools import lru_cache
 
-from . import effects, games
+from . import effects, games, generators
 from .effects import (
     BORDER_DIRECTIONS, BORDER_PRESETS, BORDERS, FALLS, INVERSIONS, OUTLINES, Border, Inversion, Pixels, join, shifted,
     to_grid,
@@ -70,7 +71,8 @@ LOOK_DEFAULTS = {"border_dash": 2, "border_gap": 2, "border_speed": 1, "border_d
                  "invert_blink": 8, "invert_sweep": 32}  # fmt: skip
 
 GAMES = ("pong", "snake")
-CLIP_TYPES = ("text", "drawing", "life", "hold", "ticker", *GAMES)
+MADE = (*GAMES, "generator")  # clips that make their frames by themselves from a few settings
+CLIP_TYPES = ("text", "drawing", "life", "hold", "ticker", *MADE)
 TICKER_DIRECTIONS = ("left", "right")
 SECOND_TEXTS = ("alternate", "line")
 TEXT_MOTIONS = ("still", "scroll_in", "scroll_through", "typewriter", "run", "jump", "pixels")
@@ -291,20 +293,26 @@ def _life_clip(c: dict, previous: Grid | None) -> list[Grid]:
     return frames + frames[-2::-1] if c.get("backwards") and len(frames) > 1 else frames
 
 
-# ---------------------------------------------------------------- games
+# ---------------------------------------------------------------- games and generators
 GAME_SETTINGS = ("type", "length", "every", "paddle", "net", "ending", "loser", "seed", "start_length")
 
 
-def _game_clip(c: dict, border: bool) -> list[Grid]:
-    """A game that plays itself; with a border, it is played inside it. Fast if its settings have not changed,
+def _made_clip(c: dict, border: bool) -> list[Grid]:
+    """A game that plays itself or a generator; with a border, inside it. Fast if its settings have not changed,
     since every edit compiles the whole show again. The frames must not be modified."""
-    settings = json.dumps({k: c.get(k) for k in GAME_SETTINGS if k in c}, sort_keys=True)
-    return list(_remembered_game(settings, border))
+    if c["type"] == "generator":
+        kind = c.get("effect", "matrix")
+        keys = ("type", "effect", "length", "seed", *generators.GENERATOR_OPTIONS.get(kind, ()))
+    else:
+        keys = GAME_SETTINGS
+    return list(_remembered_clip(json.dumps({k: c.get(k) for k in keys if k in c}, sort_keys=True), border))
 
 
 @lru_cache(maxsize=64)
-def _remembered_game(settings: str, border: bool) -> list[Grid]:
+def _remembered_clip(settings: str, border: bool) -> list[Grid]:
     c = json.loads(settings)
+    if c["type"] == "generator":
+        return generators.generate(c, _int(c, "length", 40, *RANGES["length"]), int(border))
     _choice(c, "ending", games.ENDINGS)
     length = _int(c, "length", 60, *RANGES["length"])
     every = _int(c, "every", 1, *RANGES["every"])
@@ -639,8 +647,8 @@ class _Compiler:
                 self.bodies[key] = _text_clip(c, self.looks[i][0] is not None)
             elif c["type"] == "life":
                 self.bodies[key] = _life_clip(c, previous)
-            elif c["type"] in GAMES:
-                self.bodies[key] = _game_clip(c, self.looks[i][0] is not None)
+            elif c["type"] in MADE:
+                self.bodies[key] = _made_clip(c, self.looks[i][0] is not None)
             else:
                 drawn = c.get("frames") or []
                 if not isinstance(drawn, list):

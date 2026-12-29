@@ -30,7 +30,7 @@ test('new clips have the defaults of the server', () => {
 });
 
 test('every new game plays differently', () => {
-  for (const type of ['pong', 'snake']) {
+  for (const type of ['pong', 'snake', 'generator']) {
     const a = M.newClip(type), b = M.newClip(type);
     assert.match(a.seed, /^\d+$/);
     assert.notEqual(a.seed, b.seed);
