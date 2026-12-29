@@ -79,7 +79,8 @@ class _Pong:
             aim = self.aims[len(self.contacts) % len(self.aims)]
         if self.fail == (side, self.approaches[side]):
             below, above = at + 1, at - self.p  # the paddle ends just next to the ball
-            fits = [t for t in (below, above) if 0 <= t <= self.h - self.p]
+            # A long paddle in a small field may have no room beside the ball: then as far away as it can get.
+            fits = [t for t in (below, above) if 0 <= t <= self.h - self.p] or [0 if 2 * at >= self.h else self.h - self.p]
             self.target = min(fits, key=lambda t: abs(t - self.top[side]))
         else:
             self.target = max(0, min(self.h - self.p, at - aim))

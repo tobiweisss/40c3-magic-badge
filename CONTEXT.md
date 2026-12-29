@@ -10,6 +10,10 @@ Badge Studio builds animations for an 11×44 LED badge: a **show** is edited as 
 Everything that is uploaded: a **timeline** plus playback settings (speed, brightness, how it is split into badge messages).
 _Avoid_: Project (that is the saved file around a show), animation
 
+**Ready-made show**:
+A finished show to open, or to add to one's own.
+_Avoid_: Template, preset (that is a named setting of a border)
+
 **Timeline**:
 The **blocks** of a show in playing order, plus its **look lanes**. It loops: after the last block the first one follows.
 
@@ -20,7 +24,7 @@ _Avoid_: Image, slide
 ### Blocks
 
 **Block**:
-One piece of the timeline that makes frames: a text, a drawing, a game, an effect, a pause or a transition. Every block has a **start** and an **end**.
+One piece of the timeline that makes frames: a text, a drawing, a simulation, an effect, a pause or a transition. Every block has a **start** and an **end**.
 _Avoid_: Clip (the former name), segment
 
 **Start** / **End**:
@@ -37,21 +41,25 @@ A block whose start comes from the previous block and whose end leads into the n
 _Avoid_: Connector
 
 **Collapse** / **Rise**:
-A block in which the previous picture falls into a pile (start from previous, own end), or in which the next picture rises from a pile (own start, into next).
+The two ways of a **sand and snow** block: the previous picture falls into a pile (start from previous, own end), or the next picture rises from a pile (own start, into next). A rise is a collapse played backwards.
+
+**Material**:
+What a picture falls apart into: fast sand, slow sand or snow. All fall by the same rules and differ only in a few settings, such as whether the grains let go one after the other, flow like water, or partly melt away.
+_Avoid_: Effect, kind of collapse
 
 **Pause**:
 A block that holds the previous end or the next start for some frames.
 _Avoid_: Hold (the name in the data), still
 
 **Simulation**:
-A block that computes its pictures step by step from rules: Game of Life, Pong and Snake.
+A block that computes its pictures step by step from rules: Game of Life, Pong, Snake, and sand and snow.
 _Avoid_: Game (only Pong and Snake are games)
 
 **Seed**:
 A number or text that decides everything random in a block. The same seed and settings always give the same frames.
 
 **Playing field**:
-The area a game, effect, collapse, rise or jumping text uses: the display minus a **margin** of 0–3 pixels. A border does not change it.
+The area a game, effect, sand and snow, or a jumping text uses: the display minus a **margin** of 0–3 pixels. A border does not change it.
 
 ### Looks
 
@@ -60,7 +68,7 @@ A track above the blocks for one kind of look (border, inversion, blink). It hol
 _Avoid_: Layer, effect track
 
 **Look segment**:
-A stretch of a look lane with its settings. Each end is attached to the start or the end of a block, optionally shifted by some frames, so it moves along when blocks change.
+A stretch of a look lane with its settings. It can begin and end at any frame. Each end is attached to the nearest start or end of a block, shifted by the frames in between, so it moves along when blocks change.
 
 **Look**:
 What a look lane draws over the finished frames: a border around the display, inverted pixels, or blinking. A look never changes a block's pictures, unless the block **takes looks along**.

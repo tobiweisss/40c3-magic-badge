@@ -11,13 +11,13 @@ from urllib.parse import urlsplit
 
 import uvicorn
 from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from . import catalogue
+from . import catalogue, samples
 from .show import compile_show
-from .timeline import text_picture
+from .timeline import TooLong, text_picture
 from .uploader import UploadError, find_badges, upload_to_badge
 
 WEB_DIR = Path(__file__).resolve().parent / "web"
@@ -54,6 +54,22 @@ def random_picture(body: dict):
         raise HTTPException(400, str(e)) from e
 
 
+@app.get("/api/ready-made")
+def ready_made():
+    """The ready-made shows: name, description, show, and its frames as a preview."""
+    return samples.ready_made()
+
+
+@app.post("/api/previews")
+def previews(body: dict):
+    """What each entry of the block picker would look like between two pictures:
+    {"before": rows, "after": rows} -> a list of frames for each entry, in the order of the picker."""
+    try:
+        return samples.previews(body.get("before"), body.get("after"))
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
+
+
 @app.get("/api/scan")
 async def scan(timeout: float = 6.0):
     """Badges in reach: whether one is connected by USB, and those that are visible over Bluetooth."""
@@ -72,6 +88,8 @@ def render(body: dict):
     """Compile a show into frames (rows of '0'/'1'), segments and the badge-message layout."""
     try:
         return compile_show(body.get("show")).to_json()
+    except TooLong as e:  # with the lengths of the blocks, so the web app can offer to shorten them
+        return JSONResponse({"detail": str(e), "lengths": e.lengths}, 400)
     except (ValueError, KeyError, TypeError) as e:
         raise HTTPException(400, str(e))
 

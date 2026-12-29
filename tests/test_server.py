@@ -125,3 +125,18 @@ def test_random_picture(client):
     assert client.post("/api/random-picture", json={"density": 0.3, "seed": new["seed"]}).json() == new
     assert len(rows) == 11 and rows == client.post("/api/random-picture", json={"density": 0.3, "seed": "7"}).json()["rows"]
     assert client.post("/api/random-picture", json={"density": "much"}).status_code == 400
+
+
+def test_too_long_shows_tell_the_lengths_of_their_blocks(client):
+    show = {"timeline": {"blocks": [{"type": "text", "text": "A", "hold": hold} for hold in (200, 50, 180)]}}
+    answer = client.post("/api/render", json={"show": show})
+    assert answer.status_code == 400
+    assert "400" in answer.json()["detail"] and answer.json()["lengths"] == [200, 50, 180]
+
+
+def test_ready_made_shows_and_previews(client):
+    shows = client.get("/api/ready-made").json()
+    assert all(client.post("/api/render", json={"show": s["show"]}).json()["problems"] == [] for s in shows)
+    entries = sum(len(group) for _, group in client.get("/api/info").json()["picker"])
+    assert len(client.post("/api/previews", json={}).json()) == entries
+    assert client.post("/api/previews", json={"before": ["1"], "after": None}).status_code < 500

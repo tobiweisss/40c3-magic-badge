@@ -36,6 +36,14 @@ def block(kind, **options):
     return {"type": kind} | options
 
 
+def fall(material="sand", **options):
+    return block("grains", material=material) | options
+
+
+def rise(material="sand", **options):
+    return fall(material, way="rises") | options
+
+
 def whole(lane, **settings):
     """Looks with one segment over the whole show."""
     return {lane: [settings]}
@@ -100,9 +108,9 @@ def test_automatic_gap_makes_room_for_outlines():
 
 
 # ---------------------------------------------------------------- collapse and rise
-@pytest.mark.parametrize("kind", fx.FALLS)
+@pytest.mark.parametrize("kind", fx.MATERIALS)
 def test_collapse_ends_on_the_ground(kind):
-    result = plan(text(hold=1), block(kind, frames=20), pause())
+    result = plan(text(hold=1), fall(kind, frames=20), pause())
     frames = result.frames
     assert frames[-1] == frames[-2] == frames[-3]  # the pause keeps the pile
     assert not any(map(any, frames[-1][:5])) and any(frames[-1][H - 1])
@@ -110,16 +118,16 @@ def test_collapse_ends_on_the_ground(kind):
         assert lit(frames[-1]) == lit(frames[0])
 
 
-@pytest.mark.parametrize("kind", fx.FALLS)
+@pytest.mark.parametrize("kind", fx.MATERIALS)
 def test_a_rise_is_a_collapse_backwards(kind):
-    up = plan(text(hold=1), block(f"rise_{kind}", frames=20, seed=3))  # rises into the text, which follows again
-    down = plan(text(hold=1), block(kind, frames=20, seed=3))
+    up = plan(text(hold=1), rise(kind, frames=20, seed=3))  # rises into the text, which follows again
+    down = plan(text(hold=1), fall(kind, frames=20, seed=3))
     assert frames_of(up, 1) == frames_of(down, 1)[::-1]
 
 
 @pytest.mark.parametrize("margin", [0, 2])
 def test_a_collapse_stays_in_its_playing_field(margin):
-    result = plan(text(hold=1), block("sand", frames=30, margin=margin))
+    result = plan(text(hold=1), fall("sand", frames=30, margin=margin))
     pile = result.frames[-1]
     assert any(pile[H - 1 - margin]) and not any(map(any, pile[H - margin :]))
     assert not any(row[x] for row in pile for x in [*range(margin), *range(W - margin, W)])
@@ -127,19 +135,19 @@ def test_a_collapse_stays_in_its_playing_field(margin):
 
 
 # ---------------------------------------------------------------- bindings
-@pytest.mark.parametrize("kind", tl.RISES)
+@pytest.mark.parametrize("kind", fx.MATERIALS)
 @pytest.mark.parametrize("margin", [0, 1])
 def test_juggling_turns_one_pile_into_the_next(kind, margin):
     field = {"margin": margin}
-    piles = [block("sand_slow", **field), block("juggle", **field)]
-    direct = plan(text("ABC"), *piles, block(kind, seed=7, **field), text("XYZ"))
-    paused = plan(text("ABC"), *piles, pause("next"), block(kind, seed=7, **field), text("XYZ"))
-    looped = plan(text("XYZ"), text("ABC"), *piles, block(kind, seed=7, **field))  # rises into the first block
-    for result, fall, rise in ((direct, 1, 3), (paused, 1, 4), (looped, 2, 4)):
-        pile = frames_of(result, rise)[0]  # where the text begins to rise
-        hops = frames_of(result, fall + 1)
+    piles = [fall("sand_slow", **field), block("juggle", **field)]
+    direct = plan(text("ABC"), *piles, rise(kind, seed=7, **field), text("XYZ"))
+    paused = plan(text("ABC"), *piles, pause("next"), rise(kind, seed=7, **field), text("XYZ"))
+    looped = plan(text("XYZ"), text("ABC"), *piles, rise(kind, seed=7, **field))  # rises into the first block
+    for result, down, up in ((direct, 1, 3), (paused, 1, 4), (looped, 2, 4)):
+        pile = frames_of(result, up)[0]  # where the text begins to rise
+        hops = frames_of(result, down + 1)
         assert len(hops) == 16 and len({str(f) for f in hops}) > 12 and differences(hops[-1], pile) <= 12
-        assert differences(hops[0], frames_of(result, fall)[-1]) <= 12
+        assert differences(hops[0], frames_of(result, down)[-1]) <= 12
         assert not result.problems
     assert frames_of(paused, 3) == [frames_of(paused, 4)[0]] * 2
 
@@ -154,7 +162,7 @@ def test_a_pause_shows_the_previous_end_or_the_next_start():
         plan(text(), {"type": "hold", "show": "sparkles"})
 
 
-@pytest.mark.parametrize("follower", [pause(), block("snow"), block("wipe"), block("life", start="previous")])
+@pytest.mark.parametrize("follower", [pause(), fall("snow"), block("wipe"), block("life", start="previous")])
 def test_bindings_in_a_circle_are_reported(follower):
     result = plan(text("ABC"), pause("next"), follower)
     assert result.segments[1]["issue"] == "next" and result.segments[2]["issue"] == "previous"
@@ -165,7 +173,7 @@ def test_bindings_in_a_circle_are_reported(follower):
 
 def test_two_transitions_need_an_own_picture_between_them():
     assert "issue" in plan(text("A"), block("morph"), block("wipe"), text("B")).segments[2]
-    fine = plan(text("A"), block("sand"), block("morph"), block("rise_sand"), text("B"))
+    fine = plan(text("A"), fall(), block("morph"), rise(), text("B"))
     assert not fine.problems and [s["needs"] for s in fine.segments] == [[], ["previous"], ["previous", "next"], ["next"], []]
 
 
@@ -175,9 +183,10 @@ def test_juggling_between_texts_and_in_place():
     assert len(plan(text("ABC"), block("juggle")).frames) > 3  # from the text back into it
 
 
-@pytest.mark.parametrize("kind", ["wipe", "dissolve", "juggle", "morph", "rise_sand_slow", "rise_snow"])
+@pytest.mark.parametrize("kind", ["wipe", "dissolve", "juggle", "morph", "sand_slow", "snow"])
 def test_transitions_lead_to_the_next_start(kind):
-    result = plan(text("ABC"), block(kind, frames=30), text("XYZ", outline="solid"))
+    change = rise(kind, frames=30) if kind in fx.MATERIALS else block(kind, frames=30)
+    result = plan(text("ABC"), change, text("XYZ", outline="solid"))
     assert differences(frames_of(result, 1)[-1], frames_of(result, 2)[0]) <= 12
 
 
@@ -205,7 +214,7 @@ def test_a_look_segment_can_end_at_either_edge_of_a_block():
 
 
 def test_looks_stay_in_place_during_transitions():
-    blocks = [text("ABC"), block("sand", frames=12), block("juggle"), block("rise_snow"), text("XYZ")]
+    blocks = [text("ABC"), fall("sand", frames=12), block("juggle"), rise("snow"), text("XYZ")]
     plain = plan(*blocks).frames
     framed = plan(*blocks, looks=whole("border", style="solid")).frames
     assert all(all(ring(f)) for f in framed)
@@ -215,7 +224,8 @@ def test_looks_stay_in_place_during_transitions():
 
 @pytest.mark.parametrize("kind", ["sand", "wipe"])
 def test_a_transition_can_take_the_looks_along(kind):
-    blocks = [text("ABC", hold=4), block(kind, frames=20, take_looks=True), text("XYZ", hold=4)]
+    change = fall() if kind == "sand" else block(kind)
+    blocks = [text("ABC", hold=4), change | {"frames": 20, "take_looks": True}, text("XYZ", hold=4)]
     result = plan(*blocks, looks=whole("border", style="solid"))
     inside = frames_of(result, 1)
     if kind == "sand":  # the border falls with the sand
@@ -258,6 +268,40 @@ def test_dashes_move_in_the_chosen_direction_at_the_chosen_speed():
 
     assert [after_a_frame(border_speed=s) for s in (0, 1, 3)] == [0, 1, 3]
     assert after_a_frame(border_speed=2, border_direction="counterclockwise") == -2
+
+
+@pytest.mark.parametrize("sides", [["top"], ["bottom", "top"], ["left", "right"], ["left", "bottom"], []])
+def test_borders_can_leave_out_sides(sides):
+    clip = {"type": "text", "text": "HELLO WORLD", "font": "large", "motion": "scroll_through", "step": 4}
+    bare = plan(clip).frames
+    solid = plan(clip, looks=whole("border", style="solid", border_sides=sides)).frames
+    blinking = plan(clip, looks=whole("border", style="blink", border_blink=4, border_sides=sides)).frames
+    on = {"top": lambda x, y: y == 0, "bottom": lambda x, y: y == H - 1, "left": lambda x, y: x == 0, "right": lambda x, y: x == W - 1}
+    states = set()
+    for frame, lit, blinks in zip(bare, solid, blinking, strict=True):
+        line = [(x, y) for y in range(H) for x in range(W) if any(on[side](x, y) for side in sides)]
+        states |= {blinks[y][x] for x, y in line}
+        for y in range(H):
+            for x in range(W):
+                assert lit[y][x] == (1 if (x, y) in line else frame[y][x])  # the text runs on at the other sides
+                assert (x, y) in line or blinks[y][x] == frame[y][x]
+    assert states == ({0, 1} if sides else set())
+
+
+def test_a_border_has_all_sides_by_default():
+    every = ["left", "right", "top", "bottom"]
+    assert plan(text(), looks=whole("border", style="solid")).frames == plan(text(), looks=whole("border", style="solid", border_sides=every)).frames
+    for wrong in ("top", ["middle"], 3):
+        with pytest.raises(ValueError):
+            plan(text(), looks=whole("border", style="solid", border_sides=wrong))
+
+
+@pytest.mark.parametrize("sides", [["top", "bottom"], ["left", "right"]])
+@pytest.mark.parametrize("kind", ["rain", "sand", "wipe", "morph"])
+def test_transitions_take_borders_with_some_sides_along(kind, sides):
+    change = fall(kind, take_looks=True) if kind == "sand" else block(kind, take_looks=True)
+    result = plan(text("ABC"), change, text("XYZ"), looks=whole("border", style="solid", border_sides=sides))
+    assert not result.problems and len(frames_of(result, 1)) > 1
 
 
 def test_the_border_presets_are_certain_dashes():
@@ -448,13 +492,15 @@ def middle(frame):
 @pytest.mark.parametrize("kind, key, value", OPTIONS)
 def test_every_setting_of_a_transition_has_an_effect(kind, key, value):
     a, b = picture("HELLO"), picture("BADGE")
-    frames = change(kind, a, b, **{key: value})
-    assert (frames == change(kind, a, b)) == (value == tl.TRANSITION_OPTIONS[kind][key][0])
+    others = {"material": "snow"} if key in ("start", "stays") and kind == "grains" else {}  # it has all settings
+    default = tl.TRANSITION_OPTIONS[kind][key][0]
+    frames = change(kind, a, b, **others | {key: value})
+    assert (frames == change(kind, a, b, **others)) == (value == default or (default, value) == ("auto", "top"))
     for n in (1, 2, 60):
         for before, after in itertools.product((a, b, BLANK), repeat=2):
-            got = change(kind, before, after, n, **{key: value})
+            got = change(kind, before, after, n, **others | {key: value})
             assert 1 <= len(got) <= n and all(len(f) == H and {len(row) for row in f} == {W} for f in got)
-            assert len(got) == n or "sand" in kind or BLANK in (before, after)
+            assert len(got) == n or kind == "grains" or BLANK in (before, after)
 
 
 def parts_of(frame):
@@ -535,10 +581,10 @@ def test_unknown_settings_of_transitions_are_refused(kind):
             change(kind, BLANK, BLANK, **{key: "magic"})
 
 
-@pytest.mark.parametrize("kind", fx.FALLS)
+@pytest.mark.parametrize("kind", fx.MATERIALS)
 def test_wind_blows_the_pile_to_one_side(kind):
     a = picture("HELLO")
-    left, calm, right = (middle(change(kind, a, BLANK, wind=wind)[-1]) for wind in ("left", "none", "right"))
+    left, calm, right = (middle(change("grains", a, BLANK, material=kind, wind=wind)[-1]) for wind in ("left", "none", "right"))
     assert left + 3 < calm < right - 3
 
 
@@ -549,15 +595,15 @@ def test_collapse_and_resurrection_start_at_the_chosen_side(kind):
     def still_there(frame, columns):
         return sum(frame[y][x] for y in range(6) for x in columns if a[y][x])
 
-    falling = change(kind, a, BLANK, start="left")[8]
+    falling = change("grains", a, BLANK, material=kind, start="left")[8]
     assert still_there(falling, range(22)) < still_there(falling, range(22, W))
-    rising = change(f"rise_{kind}", BLANK, a, start="left")[11]
+    rising = change("grains", BLANK, a, way="rises", material=kind, start="left")[11]
     assert still_there(rising, range(22)) > still_there(rising, range(22, W))
 
 
 def test_the_amount_of_snow_that_stays():
     a = picture("HELLO")
-    little, medium, everything = (lit(change("snow", a, BLANK, stays=s)[-1]) for s in ("little", "medium", "all"))
+    little, medium, everything = (lit(change("grains", a, BLANK, material="snow", stays=s)[-1]) for s in ("little", "medium", "all"))
     assert little < medium < everything == lit(a)
 
 
@@ -582,9 +628,17 @@ def test_number_of_flashes(flashes):
     assert sum(now and not before for before, now in zip([False, *bright], bright)) == flashes
 
 
+@pytest.mark.parametrize("former", tl.FORMER_TYPES)
+def test_older_shows_still_play(former):
+    now = tl.FORMER_TYPES[former]
+    old = plan(text("ABC"), block(former, seed=5, wind="left"), text("XYZ"))
+    assert old == plan(text("ABC"), now | {"seed": 5, "wind": "left"}, text("XYZ")) and not old.problems
+    assert old.segments[1]["needs"] == ["next" if former.startswith("rise") else "previous"]
+
+
 def test_computing_a_show_again_gives_the_same_frames():
     """Transitions are remembered, so nothing may modify them."""
-    blocks = [text("ABC"), block("sand"), block("juggle", frames=9), block("rise_snow", frames=9, take_looks=True), text("XYZ")]
+    blocks = [text("ABC"), fall(), block("juggle", frames=9), rise("snow", frames=9, take_looks=True), text("XYZ")]
     looks = whole("border", style="ants") | whole("invert", style="wipe")
     first = plan(*blocks, looks=looks)
     assert first == plan(*blocks, looks=looks)

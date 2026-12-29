@@ -27,23 +27,29 @@ Open <http://127.0.0.1:8000>. You build one **show**: a row of **blocks**, with 
 - **Content blocks**
   - *Text:* four fonts, letter gap, outline (solid, marching ants, blinking). It stands still, scrolls, is typed, the letters run in and out or jump one after the other, single pixels jump out of them, the letters bob in a wave, or glitch now and then. A second text can take turns with the first, or be a second line (in the small font). Long scrolling texts need many frames; the badge's own scrolling is not used.
   - *Drawing:* your own frames
-  - *Game of Life:* from your own or a random start picture, from the last picture of the block before, or one of three streams of gliders that never collide. It can show several generations per frame and play backwards.
+  - *Effects:* Matrix rain, fireworks, a starfield (warp or sideways), or an equalizer. Each loops without a jump; amount, tempo and a few more settings are yours to choose.
   - *Pause:* holds how the block before ended, or how the block after begins.
+- **Simulations**
+  - *Game of Life:* from your own or a random start picture, from the last picture of the block before, or one of three streams of gliders that never collide. It can show several generations per frame and play backwards.
   - *Pong* and *Snake:* games that play themselves. Optionally the player fails shortly before the end of the block (a paddle misses, the snake crashes) and the loser blinks. The same seed always plays the same game.
-  - *Effect:* Matrix rain, a starfield (warp or sideways), fireworks, or an equalizer. Each loops without a jump; amount, tempo and a few more settings are yours to choose.
-- **Transition blocks** take their pictures from the blocks next to them (the marks < and > on the block show which), so transitions can follow each other directly, as long as there is a picture to go to. Text, sand collapse, juggle, sand rise and back to the text needs no pauses in between. If blocks wait for each other in a circle (for example a wipe straight into a collapse), the block is marked and the upload is blocked.
-  - *Transition:* wipe, push, dissolve, morph, juggle (the pixels hop to their new places), blinds, iris, flash, glitch, letter rain (the new letters fall from above into their places). Most have settings, e.g. the edge of a wipe, the shape of an iris, the path of morphing pixels, or how high, in which order and how often juggled pixels hop and bounce.
-  - *Collapse:* the picture falls down as fast sand, slow sand or snow and leaves a pile. You choose what falls first, how much snow stays, and whether wind blows it to one side.
-  - *Rise:* the same three backwards, so the next picture rises from its pile.
-- **Playing field:** texts, games, effects, collapses, rises and juggling can keep 0 to 3 pixels away from the edge, for example to leave room for a border.
-- **Look lanes:** a border (solid, moving dashes, blinking), inversion (always, blinking, sweeping band) and blinking of the whole display. Each end of a look is attached to the start or end of a block, optionally shifted by a few frames, and the look runs on smoothly across the blocks. You choose the length, gap, direction and speed of the dashes (marching ants and chasing lines are presets), and how fast things blink and sweep. A transition can *take the looks along*, so a border falls with the sand.
+  - *Sand and snow:* the picture before collapses into a pile, or the next picture rises from its pile. It is made of fast sand, slow sand or snow. You choose what falls or appears first, how much snow stays, and whether wind blows it to one side.
+- **Transition blocks**, like sand and snow, take their pictures from the blocks next to them (the marks < and > on the block show which), so transitions can follow each other directly, as long as there is a picture to go to. Text, sand collapse, juggle, sand rise and back to the text needs no pauses in between. If blocks wait for each other in a circle (for example a wipe straight into a collapse), the block is marked and the upload is blocked.
+  - Wipe, push, dissolve, morph, juggle (the pixels hop to their new places), blinds, iris, flash, glitch, letter rain (the new letters fall from above into their places). Most have settings, e.g. the edge of a wipe, the shape of an iris, the path of morphing pixels, or how high, in which order and how often juggled pixels hop and bounce.
+- **Playing field:** texts, games, effects, sand and snow, and juggling can keep 0 to 3 pixels away from the edge, for example to leave room for a border.
+- **Look lanes:** a border (solid, moving dashes, blinking), inversion (always, blinking, sweeping band) and blinking of the whole display. A look can begin and end at any frame; each end stays attached to the nearest start or end of a block. The look runs on smoothly across the blocks. You choose the length, gap, direction and speed of the dashes (marching ants and chasing lines are presets), on which sides a solid or blinking border appears (e.g. only top and bottom, around a scrolling text), and how fast things blink and sweep. A transition can *take the looks along*, so a border falls with the sand.
 - **Seeds:** whatever is random in a block (games, effects, glitches, falling grains, ...) is decided by its seed, which you can see and edit. The same seed and settings always give the same animation, so note it down to get a certain one again; *Shuffle* takes a new one.
 - **Whole show:** speed, brightness
 - **Preview speed:** the published frame rates are rough. If your badge plays faster or slower, open *Preview faster or slower than the badge?* below the timeline and tap along with the badge; the preview then uses the measured speed.
 
-The timeline shows the blocks, each with its frames, below the badge messages that they are stored in, and the look lanes below the frames. Drag blocks to rearrange them. Click + between two blocks (or *+ Add block*) and pick a block type in the panel on the right. Drag across a lane to add a look over those blocks, drag a look to move it, or its ends to other blocks; the panel on the right sets an end to the start or end of any block. Click or drag along the frames to stop there. The arrow keys step through the frames, with Ctrl through the blocks. Settings of the whole show are below the timeline.
+The timeline shows the blocks, each with its frames, below the badge messages that they are stored in, and the look lanes below the frames. Drag blocks to rearrange them (or press Ctrl+Shift+Left or Right), or the right end of a block to change how long it lasts. Click + between two blocks (or press A) and pick a block in the panel on the right; a dashed block shows where it will go. Drag across a lane to add a look on those frames, or click to cover one block. Drag a look to move it, or its ends to any frame; hold Shift to cover whole blocks. Drag the handle of the playhead to move through the show, or click a frame to stop there. Space plays and pauses, the arrow keys step through the frames, with Ctrl through the blocks, and Del deletes the selected blocks or look. Settings of the whole show are below the timeline.
 
-Click **Upload to badge**: if the badge is plugged in, the show is sent over USB, else over Bluetooth (press the badge button when asked). The menu at the top selects one of them, or a certain badge.
+- **Several blocks:** Ctrl+click adds a block to the selection, Shift+click selects all up to it, Ctrl+A selects every block. You can then move, copy (Ctrl+C, Ctrl+V), duplicate (Ctrl+D), loop or delete them together, or give them all the same length; blocks of the same kind can also share their other settings. Looks that lie on copied blocks come along.
+- **Right-click** a block, a look or an empty spot in a lane (or press Shift+F10) for everything else, such as splitting a block at a frame or a look over the whole show.
+- **Undo and redo** with the two arrows next to the play button (Ctrl+Z, Ctrl+Shift+Z).
+- **Problems** that prevent the upload are shown above the timeline, with a button that repairs them: *Fit to badge* shortens all blocks by about the same share, *Fix it* resolves a circle of waiting blocks, and *Other ways* offers alternatives.
+- **File menu:** ready-made shows to open or to add to yours, starting over, importing, and exporting.
+
+Click **Upload to badge**: if the badge is plugged in, the show is sent over USB, else over Bluetooth (press the badge button when asked). The menu next to the button selects one of them, or a certain badge.
 
 On upload the show is split into badge messages: automatically, or at breaks you set yourself (manual mode).
 
@@ -53,13 +59,14 @@ On upload the show is split into badge messages: automatically, or at breaks you
 uv run badge text "Hello" --motion jump --border ants
 uv run badge text "Hello" --collapse sand_slow --rise snow
 uv run badge text "Hello" --border solid --blink 20
+uv run badge text "A long text" --motion scroll_through --border solid --border-sides top,bottom
 uv run badge text "Hello" --alternate "World" --swap 4
 uv run badge text "Hello" --motion wave     # or glitch
 uv run badge text "Two" --second-line "lines" --motion typewriter
 uv run badge text "Hello" --border dashes --border-dash 8 --border-gap 4 --border-speed 2 --border-direction counterclockwise
 uv run badge life                               # a lively random start
 uv run badge life crossing --brightness 50      # or gun, squadron, opposing
-uv run badge show badge-show.json               # exported from the web app (Project)
+uv run badge show badge-show.json               # exported from the web app (File menu)
 uv run badge text "Hello" --dry-run             # preview in the terminal, no upload
 ```
 
@@ -72,6 +79,7 @@ uv run badge text "Hello" --dry-run             # preview in the terminal, no up
 | `-B`, `--border` | solid, dashes, blink, or the presets ants and chase | none |
 | `--border-dash`, `--border-gap` | pixels, 1 to 50 | 2 |
 | `--border-speed` | pixels per frame, 0 to 8 | 1 |
+| `--border-sides` | top, bottom, left, right, separated by commas; for solid and blink | all |
 | `--border-direction` | clockwise, counterclockwise | clockwise |
 | `-I`, `--invert` | solid, blink, wipe | none |
 | `--border-blink`, `--invert-blink`, `--invert-sweep` | frames per blink or sweep | 8, 8, 32 |
@@ -114,10 +122,13 @@ src/badge_magic/
   show.py       a show -> frames, badge messages and the exact payload
   uploader.py   getting a payload onto the badge: USB or Bluetooth, waiting, retries
   catalogue.py  options, labels, limits and defaults that the web app offers
+  samples.py    ready-made shows and the previews in the block picker
   cli.py        `badge` command
   server.py     `badge-web` backend (FastAPI)
   web/          Badge Studio frontend (plain HTML/CSS/JS modules, no build step)
     model.js    the show model without the page: blocks, looks, saving, undo, timing
+    menu.js     right-click menus and the menus of buttons
+    thumbs.js   the small animations in the block picker and the ready-made shows
     app.js      the page
 tests/          run them with `uv run pytest` (also runs tests/js with node, if installed)
 udev/           USB access on Linux

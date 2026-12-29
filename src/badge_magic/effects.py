@@ -6,6 +6,7 @@ Functions that need randomness take a seeded generator, so the same show always 
 
 import math
 import random
+from collections.abc import Callable
 from typing import NamedTuple
 
 from .protocol import H, W, Grid
@@ -13,15 +14,15 @@ from .protocol import H, W, Grid
 Pixels = set[tuple[int, int]]
 
 BORDERS = ("solid", "dashes", "blink")
-# Names for certain moving dashes; settings of the clip take precedence.
+# Names for certain moving dashes; settings of the look take precedence.
 BORDER_PRESETS = {
     "ants": {"border_dash": 2, "border_gap": 2, "border_speed": 1},
     "chase": {"border_dash": 16, "border_gap": 37, "border_speed": 3.25},
 }
+BORDER_SIDES = ("top", "bottom", "left", "right")  # that solid and blinking borders can have
 BORDER_DIRECTIONS = ("clockwise", "counterclockwise")
 OUTLINES = ("solid", "ants", "blink")
 INVERSIONS = ("solid", "blink", "wipe")
-FALLS = ("sand", "sand_slow", "snow")
 
 
 def to_pixels(grid: Grid) -> Pixels:
@@ -208,7 +209,8 @@ def _letters_of(picture: Pixels) -> list[list[Pixels]]:
             rest -= near
             edge += near
         xs = [x for x, _ in piece]
-        (wide if max(xs) - min(xs) > W * 0.9 else small).append(piece)
+        side = len(piece) == H and set(xs) in ({0}, {W - 1})  # of a border
+        (wide if side or max(xs) - min(xs) > W * 0.9 else small).append(piece)
     rows = sorted({y for piece in small for _, y in piece})
     gaps = [(a, b) for a, b in zip(rows, rows[1:]) if b > a + 1]
     lines = [small]
@@ -352,55 +354,50 @@ def _lateness(picture: Pixels, start: str, share: float, rng: random.Random) -> 
     return lateness
 
 
-def _sand(picture: Pixels, n: int, w: int, h: int, rng: random.Random, wind: int = 0) -> list[Pixels]:
-    """Everything falls at once. Stops as soon as the heap has settled, so it can take less than n frames."""
-    pictures: list[Pixels] = []
-    while len(pictures) < n:
-        after = _blow(_fall(picture, set(), w, h, rng, spreads=False), set(), w, wind, rng)
-        if after == picture:
-            break
-        pictures.append(after)
-        picture = after
-    return pictures or [picture]
+class Material(NamedTuple):
+    """What a picture falls apart into. Everything falls by the same rules; the materials differ in these settings."""
+
+    order: float | None  # how much the place of a grain decides when it lets go (the rest is chance); None: all at once
+    first: str = "bottom"  # the side that usually lets go first
+    flows: bool = False  # spreads out like water instead of piling up
+    melts: bool = False  # only a share of it stays
+    # Attempts for n frames: (steps per frame, steps until the last grain lets go). The first one that settles is taken.
+    paces: Callable[[int], list[tuple[int, float]]] = lambda n: [(1, 0)]
 
 
-def _sand_slow(
-    picture: Pixels, n: int, w: int, h: int, rng: random.Random, wind: int = 0, start: str = "bottom"
-) -> list[Pixels]:
-    """The picture drips down grain by grain and piles up in heaps."""
-    lot = _lateness(picture, start, 0.6, rng)
-    pictures: list[Pixels] = []
+MATERIALS = {
+    "sand": Material(order=None),
     # As slow as possible, but the heaps must be complete in the end.
-    for substeps, share in ((s, share) for s in range(1, 9) for share in (0.9, 0.8, 0.7, 0.6)):
-        total = n * substeps
-        still, falling, pictures, before = picture, set(), [], None
-        for step in range(total):
-            loose = {p for p in still if lot[p] * total * share <= step}
-            still, before = still - loose, falling | loose
-            falling = _blow(_fall(before, still, w, h, rng, spreads=False), still, w, wind, rng)
-            if step % substeps == substeps - 1:
-                pictures.append(still | falling)
-        if not still and falling == before:
-            break
-    return pictures
+    "sand_slow": Material(order=0.6, paces=lambda n: [(s, n * s * share) for s in range(1, 9) for share in (0.9, 0.8, 0.7, 0.6)]),
+    "snow": Material(order=0.55, first="top", flows=True, melts=True,
+                     paces=lambda n: [(s, n * s - 3) for s in [1 if n >= 20 else 2 if n >= 8 else 4]]),
+}  # fmt: skip
 
 
-def _snow(
-    picture: Pixels, n: int, w: int, h: int, rng: random.Random, wind: int = 0, start: str = "top", stays: float = 0.35
+def _crumble(
+    picture: Pixels, n: int, w: int, h: int, rng: random.Random, material: Material, wind: int, start: str, stays: float
 ) -> list[Pixels]:
-    """The picture melts like snow: it gets thinner, drips, and leaves a flat puddle of a share of its pixels."""
-    substeps = 1 if n >= 20 else 2 if n >= 8 else 4
-    total = n * substeps
-    melting = {p: late * (total - 3) for p, late in _lateness(picture, start, 0.55, rng).items()}
-    snowy, water, pictures = picture, set(), []
-    for step in range(total):
-        melted = {p for p in snowy if melting[p] <= step}
-        snowy = snowy - melted
-        water |= {p for p in sorted(melted) if rng.random() < stays}  # snow is mostly air
-        water = _blow(_fall(water, snowy, w, h, rng, spreads=True), snowy, w, wind, rng)
-        if step % substeps == substeps - 1:
-            pictures.append(snowy | water)
-    return pictures
+    """The picture falls apart grain by grain. If all fall at once, it ends as soon as they have settled."""
+    at_once = material.order is None
+    lateness = dict.fromkeys(picture, 0.0) if at_once else _lateness(picture, start, material.order, rng)
+    pictures: list[Pixels] = []
+    for substeps, span in material.paces(n):
+        still, loose, pictures, settled = picture, set(), [], False
+        for step in range(n * substeps):
+            released = {p for p in still if lateness[p] * span <= step}
+            still = still - released
+            if material.melts:
+                released = {p for p in sorted(released) if rng.random() < stays}
+            before = loose | released
+            loose = _blow(_fall(before, still, w, h, rng, material.flows), still, w, wind, rng)
+            settled = not still and loose == before
+            if at_once and settled:
+                break
+            if step % substeps == substeps - 1:
+                pictures.append(still | loose)
+        if settled:
+            break
+    return pictures or [picture]
 
 
 def _lowest_first(targets: list) -> list:
@@ -501,16 +498,21 @@ def _inside(grid: Grid, inset: int) -> Pixels:
     }
 
 
-def collapse(kind: str, a: Grid, n: int, rng: random.Random, inset: int = 0, **options) -> list[Grid]:
-    """The picture falls apart; the last frame shows what is left on the ground (inside the border, if any).
+def collapse(
+    material: str, a: Grid, n: int, rng: random.Random, inset: int = 0, wind: int = 0, start: str = "auto", stays: float = 0.35
+) -> list[Grid]:
+    """The picture falls apart; the last frame shows what is left on the ground of the playing field.
 
-    Options: wind (-1, 0, 1), start (not for "sand") and stays (only for "snow").
+    `wind` blows to the left (-1) or right (1), `start` is the side that falls first ("auto": as usual for the
+    material), and `stays` is the share that is left of a material that melts.
     """
     picture = _inside(a, inset)
     if not picture:
         return [to_grid(set())]
-    simulate = {"sand": _sand, "sand_slow": _sand_slow, "snow": _snow}[kind]
-    return [to_grid(shifted(p, inset, inset)) for p in simulate(picture, n, W - 2 * inset, H - 2 * inset, rng, **options)]
+    grains = MATERIALS[material]
+    start = grains.first if start == "auto" else start
+    pictures = _crumble(picture, n, W - 2 * inset, H - 2 * inset, rng, grains, wind, start, stays)
+    return [to_grid(shifted(p, inset, inset)) for p in pictures]
 
 
 def juggle(a: Grid, b: Grid, n: int, rng: random.Random, inset: int = 0, **options) -> list[Grid]:
@@ -528,6 +530,7 @@ class Border(NamedTuple):
     gap: int = 0
     speed: float = 0  # pixels per frame, clockwise; negative: counterclockwise
     blink: int = 0  # frames from one blink to the next
+    sides: tuple[str, ...] = BORDER_SIDES  # in this order; the picture stays visible at the other ones
 
 
 class Inversion(NamedTuple):
@@ -552,6 +555,12 @@ RING = (
     + [(x, H - 1) for x in range(W - 1, 0, -1)]
     + [(0, y) for y in range(H - 1, 0, -1)]
 )  # the outermost pixels, clockwise
+SIDE_PIXELS = {
+    "top": {(x, 0) for x in range(W)},
+    "bottom": {(x, H - 1) for x in range(W)},
+    "left": {(0, y) for y in range(H)},
+    "right": {(W - 1, y) for y in range(H)},
+}
 
 
 def outline(picture: Pixels, style: str, frame: int, frames: int, blink: int = 8) -> Pixels:
@@ -576,14 +585,15 @@ def _moving_dashes(border: Border, frame: int, frames: int) -> Pixels:
 
 def with_border(grid: Grid, border: Border, frame: int, frames: int) -> Grid:
     """Draw a line around the display. The badge's own marquee would restart with every message of a split show."""
+    line = set().union(*(SIDE_PIXELS[side] for side in border.sides))
     if border.style == "solid":
-        lit = set(RING)
+        lit = line
     elif border.style == "blink":
-        lit = set(RING) if _blink(frame, frames, border.blink) else set()
+        lit = line if _blink(frame, frames, border.blink) else set()
     else:
         lit = _moving_dashes(border, frame, frames)
     out = [row[:] for row in grid]
-    for x, y in RING:
+    for x, y in line:
         out[y][x] = int((x, y) in lit)
     return out
 

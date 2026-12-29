@@ -237,3 +237,11 @@ def test_games_are_remembered_between_compiles():
     again = frames(**clip | {"transition": {"type": "cut"}, "invert": "none"})  # settings that do not change the game
     assert again == first and _remembered_block.cache_info().hits == hits + 1
     assert frames(**clip | {"seed": "other"}) != first
+
+
+@pytest.mark.parametrize("margin", range(4))
+@pytest.mark.parametrize("paddle", [4, 5])
+def test_pong_can_be_lost_in_every_field(margin, paddle):
+    for seed in range(12):
+        block = {"type": "pong", "length": 40, "every": 2, "ending": "fails", "seed": seed, "paddle": paddle, "margin": margin}
+        assert len(compile_show({"timeline": {"blocks": [block]}}).frames) == 40
