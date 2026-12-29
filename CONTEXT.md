@@ -53,7 +53,7 @@ A track above the blocks for one kind of look (border, inversion, blink). It hol
 _Avoid_: Layer, effect track
 
 **Look segment**:
-A stretch of a look lane with its settings. Its ends are attached to block boundaries, optionally shifted by some frames, so they move along when blocks change.
+A stretch of a look lane with its settings. Each end is attached to the start or the end of a block, optionally shifted by some frames, so it moves along when blocks change.
 
 **Look**:
 What a look lane draws over the finished frames: a border around the display, inverted pixels, or blinking. A look never changes a block's pictures, unless the block **takes looks along**.
