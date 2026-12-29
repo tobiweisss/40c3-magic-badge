@@ -27,6 +27,9 @@ follows: if that rises from a pile (transitions "rise_..."), this pile, else its
 not set, only pauses that show what follows have the look of that clip. ("inverted": false is an
 older way to say that such a pause is not inverted.)
 
+A "pong" or "snake" clip is a game that plays itself (see games.py). With "ending": "fails" the player
+fails at the end of the clip.
+
 A "ticker" clip is a scrolling text that the badge scrolls by itself (no frame limit).
 It becomes its own badge message, so transitions into and out of it are always cuts.
 
@@ -39,7 +42,7 @@ import random
 from collections.abc import Callable
 from functools import lru_cache
 
-from . import effects
+from . import effects, games
 from .effects import (
     BORDER_DIRECTIONS, BORDER_PRESETS, BORDERS, FALLS, INVERSIONS, OUTLINES, Border, Inversion, Pixels, join, shifted,
     to_grid,
@@ -60,12 +63,14 @@ RANGES = {
     "transition_frames": (1, 60), "swap": (1, 100), "outline_blink": (2, 60), "border_dash": (1, 50),
     "border_gap": (1, 50), "border_speed": (0, 8), "border_blink": (2, 60), "invert_blink": (2, 60),
     "invert_sweep": (8, 120),
+    "length": (20, MAX_TOTAL_FRAMES), "paddle": (2, 5), "start_length": (2, 20),
 }  # fmt: skip
 # Settings of the look: lengths in pixels, border_speed in pixels per frame, the rest in frames per blink or sweep.
 LOOK_DEFAULTS = {"border_dash": 2, "border_gap": 2, "border_speed": 1, "border_direction": "clockwise", "border_blink": 8,
                  "invert_blink": 8, "invert_sweep": 32}  # fmt: skip
 
-CLIP_TYPES = ("text", "drawing", "life", "hold", "ticker")
+GAMES = ("pong", "snake")
+CLIP_TYPES = ("text", "drawing", "life", "hold", "ticker", *GAMES)
 TICKER_DIRECTIONS = ("left", "right")
 SECOND_TEXTS = ("alternate", "line")
 TEXT_MOTIONS = ("still", "scroll_in", "scroll_through", "typewriter", "run", "jump", "pixels")
@@ -284,6 +289,30 @@ def _life_clip(c: dict, previous: Grid | None) -> list[Grid]:
         for _ in range(every):
             grid = life_step(grid, wrap)
     return frames + frames[-2::-1] if c.get("backwards") and len(frames) > 1 else frames
+
+
+# ---------------------------------------------------------------- games
+GAME_SETTINGS = ("type", "length", "every", "paddle", "net", "ending", "loser", "seed", "start_length")
+
+
+def _game_clip(c: dict, border: bool) -> list[Grid]:
+    """A game that plays itself; with a border, it is played inside it. Fast if its settings have not changed,
+    since every edit compiles the whole show again. The frames must not be modified."""
+    settings = json.dumps({k: c.get(k) for k in GAME_SETTINGS if k in c}, sort_keys=True)
+    return list(_remembered_game(settings, border))
+
+
+@lru_cache(maxsize=64)
+def _remembered_game(settings: str, border: bool) -> list[Grid]:
+    c = json.loads(settings)
+    _choice(c, "ending", games.ENDINGS)
+    length = _int(c, "length", 60, *RANGES["length"])
+    every = _int(c, "every", 1, *RANGES["every"])
+    inset = int(border)
+    if c["type"] == "pong":
+        _choice(c, "loser", games.LOSERS)
+        return games.pong(c, length, every, inset, paddle=_int(c, "paddle", 3, *RANGES["paddle"]), net=bool(c.get("net", True)))
+    return games.snake(c, length, every, inset, start_length=_int(c, "start_length", 4, *RANGES["start_length"]))
 
 
 # ---------------------------------------------------------------- transitions
@@ -610,6 +639,8 @@ class _Compiler:
                 self.bodies[key] = _text_clip(c, self.looks[i][0] is not None)
             elif c["type"] == "life":
                 self.bodies[key] = _life_clip(c, previous)
+            elif c["type"] in GAMES:
+                self.bodies[key] = _game_clip(c, self.looks[i][0] is not None)
             else:
                 drawn = c.get("frames") or []
                 if not isinstance(drawn, list):

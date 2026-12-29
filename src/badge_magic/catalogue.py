@@ -9,14 +9,15 @@ import random
 
 from .effects import BORDER_DIRECTIONS, BORDER_PRESETS, BORDERS, FALLS, INVERSIONS, OUTLINES
 from .font import FONTS
+from .games import ENDINGS, LOSERS
 from .patterns import GOSPER_GUN, SCENES, random_grid
 from .protocol import (
     ANIMATION_FPS, BRIGHTNESS, FRAME_W, H, MAX_ANIMATION_FRAMES, MAX_BYTES, MAX_MESSAGES, MODES, SCROLL_PPS, W,
     animation_frames_that_fit,
 )  # fmt: skip
 from .timeline import (
-    DEFAULT_TRANSITION_FRAMES, LOOK_DEFAULTS, MAX_CLIPS, MAX_TEXT, MAX_TICKER_TEXT, RANGES, SECOND_TEXTS, TEXT_MOTIONS,
-    TRANSITION_OPTIONS, TRANSITIONS,
+    CLIP_TYPES, DEFAULT_TRANSITION_FRAMES, LOOK_DEFAULTS, MAX_CLIPS, MAX_TEXT, MAX_TICKER_TEXT, RANGES, SECOND_TEXTS,
+    TEXT_MOTIONS, TRANSITION_OPTIONS, TRANSITIONS,
 )  # fmt: skip
 
 CLIP_INFO = {
@@ -25,6 +26,8 @@ CLIP_INFO = {
     "life": {"icon": "✦", "name": "Game of Life", "color": "#30d158"},
     "hold": {"icon": "⏸", "name": "Pause", "color": "#8e8e93"},
     "ticker": {"icon": "⇠", "name": "Scrolling text", "color": "#64d2ff"},
+    "pong": {"icon": "🏓", "name": "Pong", "color": "#ff375f"},
+    "snake": {"icon": "🐍", "name": "Snake", "color": "#bf5af2"},
 }
 # type -> (icon, name, description)
 TRANSITION_INFO = {
@@ -91,6 +94,11 @@ LIFE_START_LABELS = {
     "previous": "Last picture of the previous clip", "own": "Own picture (draw, stamp or random)",
     "squadron": "Gliders: squadron", "crossing": "Gliders: crossing streams", "opposing": "Gliders: opposing streams",
 }  # fmt: skip
+GAME_ENDING_LABELS = {
+    "pong": {"fails": "A paddle misses the ball", "plays_on": "Keeps playing"},
+    "snake": {"fails": "The snake crashes", "plays_on": "Keeps playing"},
+}
+LOSER_LABELS = {"random": "Whichever fits best", "left": "Left paddle", "right": "Right paddle"}
 PAUSE_SHOW_LABELS = {"previous": "How the previous clip ended", "next": "How the next clip begins"}
 
 # Settings of a new clip in the editor (without id, transition and look).
@@ -104,6 +112,8 @@ CLIP_DEFAULTS = {
     "ticker": {"text": "Hello badge!", "font": "normal", "gap": "", "raise": 0, "direction": "left", "speed": 4,
                "custom": False},
     "hold": {"show": "previous", "frames": 6, "follow_border": True, "follow_invert": True},
+    "pong": {"length": 60, "every": 2, "paddle": 3, "net": True, "ending": "fails", "loser": "random", "seed": ""},
+    "snake": {"length": 60, "every": 1, "start_length": 4, "ending": "fails", "seed": ""},
 }  # fmt: skip
 DENSITY = (0.05, 0.8)  # share of living cells offered for random pictures
 
@@ -170,6 +180,8 @@ def info() -> dict:
         "lifeStarts": LIFE_START_LABELS,
         "sceneFrames": {name: frames for name, (_, frames) in SCENES.items()},
         "pauseShows": PAUSE_SHOW_LABELS,
+        "gameEndings": GAME_ENDING_LABELS,
+        "losers": LOSER_LABELS,
         "stamps": STAMPS,
         "templates": TEMPLATES,
     }
@@ -236,6 +248,11 @@ def check() -> list[str]:
         ("transitions", set(TRANSITIONS), set(TRANSITION_INFO)),
         ("transition groups", set(TRANSITIONS), {k for _, kinds in TRANSITION_GROUPS for k in kinds}),
         ("life starts", {"previous", "own", *SCENES}, set(LIFE_START_LABELS)),
+        ("pong endings", set(ENDINGS), set(GAME_ENDING_LABELS["pong"])),
+        ("snake endings", set(ENDINGS), set(GAME_ENDING_LABELS["snake"])),
+        ("losers", set(LOSERS), set(LOSER_LABELS)),
+        ("clip types", set(CLIP_TYPES), set(CLIP_INFO)),
+        ("clip defaults", set(CLIP_TYPES), set(CLIP_DEFAULTS) | {"drawing"}),
     ]
     out = [f"{name}: {sorted(a ^ b)}" for name, a, b in pairs if a != b]
     for kind, options in TRANSITION_OPTIONS.items():
