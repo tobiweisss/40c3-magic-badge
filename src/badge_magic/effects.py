@@ -5,12 +5,19 @@ Functions that need randomness take a seeded generator, so the same show always 
 """
 
 import random
+from typing import NamedTuple
 
 from .protocol import H, W, Grid
 
 Pixels = set[tuple[int, int]]
 
-BORDERS = ("solid", "ants", "chase", "blink")
+BORDERS = ("solid", "dashes", "blink")
+# Names for certain moving dashes; settings of the clip take precedence.
+BORDER_PRESETS = {
+    "ants": {"border_dash": 2, "border_gap": 2, "border_speed": 1},
+    "chase": {"border_dash": 16, "border_gap": 37, "border_speed": 3.25},
+}
+BORDER_DIRECTIONS = ("clockwise", "counterclockwise")
 OUTLINES = ("solid", "ants", "blink")
 INVERSIONS = ("solid", "blink", "wipe")
 FALLS = ("sand", "sand_slow", "snow")
@@ -320,14 +327,30 @@ def juggle(a: Grid, b: Grid, n: int, rng: random.Random, inset: int = 0, **optio
 
 
 # ---------------------------------------------------------------- layers
+class Border(NamedTuple):
+    """A line around the display. Settings that its style does not use are 0, so equal borders look the same."""
+
+    style: str
+    dash: int = 0  # lengths in pixels
+    gap: int = 0
+    speed: float = 0  # pixels per frame, clockwise; negative: counterclockwise
+    blink: int = 0  # frames from one blink to the next
+
+
+class Inversion(NamedTuple):
+    style: str
+    period: int = 0  # frames from one blink or sweep to the next
+
+
 def _dash(position: float, period: float, frame: int, frames: int, share: float = 0.5) -> bool:
     """A moving dashed line. It moves by about a pixel per frame, and by whole periods per loop, so it is seamless."""
     periods = max(1, round(frames / period))
     return (position / period - periods * frame / frames) % 1 < share
 
 
-def _blink(frame: int, frames: int) -> bool:
-    return _dash(0, 8, frames - frame, frames)
+def _blink(frame: int, frames: int, every: int) -> bool:
+    """Whether something that blinks about every `every` frames, but a whole number of times per loop, is on."""
+    return _dash(0, every, frames - frame, frames)
 
 
 RING = (
@@ -338,9 +361,9 @@ RING = (
 )  # the outermost pixels, clockwise
 
 
-def outline(picture: Pixels, style: str, frame: int, frames: int) -> Pixels:
+def outline(picture: Pixels, style: str, frame: int, frames: int, blink: int = 8) -> Pixels:
     """Replace the letters by a line around them."""
-    if style == "blink" and not _blink(frame, frames):
+    if style == "blink" and not _blink(frame, frames, blink):
         return picture
     line = {(x + dx, y + dy) for x, y in picture for dx in (-1, 0, 1) for dy in (-1, 0, 1)} - picture
     if style == "ants":
@@ -348,30 +371,36 @@ def outline(picture: Pixels, style: str, frame: int, frames: int) -> Pixels:
     return line
 
 
-def with_border(grid: Grid, style: str, frame: int, frames: int) -> Grid:
+def _moving_dashes(border: Border, frame: int, frames: int) -> Pixels:
+    """The lit part of the ring: a whole number of dashes, which move by whole periods per loop."""
+    count = max(1, round(len(RING) / (border.dash + border.gap)))
+    period, share = len(RING) / count, border.dash / (border.dash + border.gap)
+    turns = max(1, round(abs(border.speed) * frames / period)) if border.speed else 0
+    moved = (turns if border.speed > 0 else -turns) * frame / frames
+    # The tiny offset keeps rounding errors from changing the length of a dash.
+    return {p for i, p in enumerate(RING) if (i / period - moved + 1e-9) % 1 < share}
+
+
+def with_border(grid: Grid, border: Border, frame: int, frames: int) -> Grid:
     """Draw a line around the display. The badge's own marquee would restart with every message of a split show."""
-    if style == "solid":
+    if border.style == "solid":
         lit = set(RING)
-    elif style == "blink":
-        lit = set(RING) if _blink(frame, frames) else set()
-    elif style == "ants":
-        period = len(RING) / 26  # about 4 pixels, and a whole number of dashes around the display
-        lit = {p for i, p in enumerate(RING) if _dash(i, period, frame, frames)}
-    else:  # chase: two opposite lines run around the display
-        half, turns = len(RING) / 2, max(1, round(frames / 16))
-        lit = {p for i, p in enumerate(RING) if (i / half - frame / frames * turns) % 1 < 0.3}
+    elif border.style == "blink":
+        lit = set(RING) if _blink(frame, frames, border.blink) else set()
+    else:
+        lit = _moving_dashes(border, frame, frames)
     out = [row[:] for row in grid]
     for x, y in RING:
         out[y][x] = int((x, y) in lit)
     return out
 
 
-def inverted(grid: Grid, style: str, frame: int, frames: int) -> Grid:
+def inverted(grid: Grid, inversion: Inversion, frame: int, frames: int) -> Grid:
     """Swap lit and dark pixels: always, now and then, or in a band that sweeps across the display."""
-    if style == "blink" and not _blink(frame, frames):
+    if inversion.style == "blink" and not _blink(frame, frames, inversion.period):
         return grid
     left, right = 0, W
-    if style == "wipe":
-        right = 2 * W * (frame * max(1, round(frames / 32)) / frames % 1)
+    if inversion.style == "wipe":
+        right = 2 * W * (frame * max(1, round(frames / inversion.period)) / frames % 1)
         left = right - W
     return [[1 - v if left <= x < right else v for x, v in enumerate(row)] for row in grid]
