@@ -30,6 +30,7 @@ Open <http://127.0.0.1:8000>. You build one **show**: a timeline of **clips** jo
   - *Game of Life:* from your own or a random start picture, from the last picture of the previous clip, or one of three streams of gliders that never collide. It can show several generations per frame and play backwards.
   - *Pause:* holds how the previous clip ended, or how the next clip begins. If the next clip is inverted, you choose whether the pause is, too.
   - *Scrolling text:* scrolled by the badge itself, so long texts need no frames
+  - *Pong* and *Snake:* games that play themselves. Optionally the player fails shortly before the end of the clip (a paddle misses, the snake crashes) and the loser blinks. The same seed always plays the same game.
 - **Look of a clip:** a border (solid, marching ants, chasing lines, blinking) and inversion (always, blinking, sweeping band). A transition changes one finished picture into the other, including their looks; a border or inversion that both have stays in place. Scrolling texts can only have the badge's own border.
 - **Transitions:** cut, wipe, push, dissolve, morph, juggle (the pixels hop to their new places), life, blinds, iris, flash, plus an optional loop transition back to the start. Most have settings, e.g. the edge of a wipe, the shape of an iris, the path of morphing pixels, or how high, in which order and how often juggled pixels hop and bounce.
   - *Collapse:* the picture falls down as fast sand, slow sand or snow. Follow it with a pause to show the pile. You choose what falls first, how much snow stays, and whether wind blows it to one side.
@@ -94,6 +95,7 @@ src/badge_magic/
   font.py       bitmap fonts
   effects.py    moving letters, falling and rising pictures, outline, border, inversion
   patterns.py   Game of Life, glider scenes
+  games.py      Pong and Snake that play themselves
   timeline.py   clips + transitions -> frames
   show.py       a show -> frames, badge messages and the exact payload
   uploader.py   getting a payload onto the badge: USB or Bluetooth, waiting, retries

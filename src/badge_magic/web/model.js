@@ -64,6 +64,7 @@ export function newClip(type) {
   if (type === 'drawing') c.frames = [blank()];
   if (type === 'life') c.grid = blank();
   if (type === 'ticker') c.image = blank(1, H);
+  if (type === 'pong' || type === 'snake') c.seed = String(randSeed()); // every new game plays differently
   return c;
 }
 export function newShow(clips, loop = null, speed = 4) {

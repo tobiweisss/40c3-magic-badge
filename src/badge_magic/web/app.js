@@ -970,7 +970,7 @@ function setupEditor() {
 const num = (v, lo, hi, d) => Math.max(lo, Math.min(hi, Number.isFinite(Number(v)) && v !== '' ? Number(v) : d));
 const secs = n => `≈ ${(n / fps()).toFixed(1)} s`;
 const duration = n => `<span class="time">${secs(n)}</span>`;
-const NUMERIC_KEYS = ['every', 'raise', 'step', 'hold', 'move', 'generations', 'skip', 'frames', 'speed'];
+const NUMERIC_KEYS = ['every', 'raise', 'step', 'hold', 'move', 'generations', 'skip', 'frames', 'speed', 'length', 'paddle', 'start_length'];
 
 const options = (names, value) => Object.entries(names).map(([k, v]) => `<option value="${k}" ${String(value) === k ? 'selected' : ''}>${v}</option>`).join('');
 /** One line of the inspector: name, control, and what follows it (a unit, a duration or a button). */
@@ -1035,6 +1035,19 @@ function inspectorForClip(c, i) {
       + group('Course', framesField('Show for', 'generations', c.generations), numberField('Pace', 'every', c.every, 'generations per frame'),
         scene ? '' : selectField('Edges', 'wrap', {1: 'Wrap around (torus)', 0: 'Open (patterns fly away)'}, c.wrap ? '1' : '0'),
         checkField('stop_on_repeat', c.stop_on_repeat, 'Stop when it repeats'), checkField('backwards', c.backwards, 'Then play it backwards'));
+  } else if (c.type === 'pong' || c.type === 'snake') {
+    const pong = c.type === 'pong';
+    body = group('Game', framesField('Play for', 'length', c.length),
+      numberField('Pace', 'every', c.every, pong ? 'steps of the ball per frame' : 'steps of the snake per frame'),
+      pong ? numberField('Paddles', 'paddle', c.paddle, 'pixels high') + checkField('net', c.net, 'Net in the middle')
+        : numberField('Snake starts with', 'start_length', c.start_length, 'pixels'),
+      field('Seed', `<input type="text" data-k="seed" value="${esc(c.seed)}">`, '<button class="ghost small" data-act="newGame" title="Play another game">🎲 New game</button>'))
+      + group('Ending', selectField('At the end', 'ending', INFO.gameEndings[c.type], c.ending),
+        pong && c.ending === 'fails' ? selectField('Who misses', 'loser', INFO.losers, c.loser) : '',
+        `<p class="hint">${c.ending === 'fails'
+          ? `${pong ? 'A paddle misses the ball' : 'The snake runs into a wall or itself'} shortly before the end, then ${pong ? 'it' : 'the snake'} blinks until the clip is over. A clip that is too short for this gets longer.`
+          : pong ? 'The rally goes on forever and the clip loops without a jump. Its length is rounded to whole rounds of the ball (there and back).'
+          : 'The game simply stops when the clip is over. A snake that gets stuck starts again.'}</p>`);
   } else {
     body = group('Pause', framesField('Pause for', 'frames', c.frames), selectField('Show', 'show', PAUSE_SHOWS, c.show),
       `<p class="hint">${c.show === 'next' ? 'The first picture of what follows: the pile, if the next clip rises from one (<em>Resurrection</em>). After the last clip, the show starts again.'
@@ -1188,6 +1201,7 @@ function setupInspector() {
     });
     else if (act === 'reseed') edit(() => { currentTransition(true).seed = randSeed(); });
     else if (act === 'randomize') randomizeLife(selClip());
+    else if (act === 'newGame') edit(() => { selClip().seed = String(randSeed()); });
     else if (act === 'resetTicker') { const c = selClip(); edit(() => { c.custom = false; }); scheduleTextImage(c); }
   });
 

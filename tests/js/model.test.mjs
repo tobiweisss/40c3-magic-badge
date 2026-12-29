@@ -19,12 +19,22 @@ test('new clips have the defaults of the server', () => {
     const c = M.newClip(type);
     assert.equal(c.type, type);
     assert.equal(c.transition.type, 'cut');
-    for (const [k, v] of Object.entries(INFO.clipDefaults[type])) assert.deepEqual(c[k], v);
+    for (const [k, v] of Object.entries(INFO.clipDefaults[type])) {
+      if (k !== 'seed' || type === 'life') assert.deepEqual(c[k], v); // a new game gets its own seed
+    }
   }
   const a = M.newClip('text'), b = M.newClip('text');
   assert.notEqual(a.id, b.id);
   a.text = 'changed';
   assert.equal(M.newClip('text').text, INFO.clipDefaults.text.text); // defaults are copied, not shared
+});
+
+test('every new game plays differently', () => {
+  for (const type of ['pong', 'snake']) {
+    const a = M.newClip(type), b = M.newClip(type);
+    assert.match(a.seed, /^\d+$/);
+    assert.notEqual(a.seed, b.seed);
+  }
 });
 
 test('new transitions take their length from the server', () => {
