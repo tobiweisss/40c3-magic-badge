@@ -16,8 +16,8 @@ from .protocol import (
     animation_frames_that_fit,
 )  # fmt: skip
 from .timeline import (
-    CLIP_TYPES, DEFAULT_TRANSITION_FRAMES, LOOK_DEFAULTS, MAX_CLIPS, MAX_TEXT, MAX_TICKER_TEXT, RANGES, SECOND_TEXTS,
-    TEXT_MOTIONS, TRANSITION_OPTIONS, TRANSITIONS,
+    CLIP_TYPES, DEFAULT_TRANSITION_FRAMES, GAMES, LOOK_DEFAULTS, MAX_CLIPS, MAX_TEXT, MAX_TICKER_TEXT, RANGES,
+    SECOND_TEXTS, TEXT_MOTIONS, TEXT_OPTIONS, TRANSITION_OPTIONS, TRANSITIONS,
 )  # fmt: skip
 
 CLIP_INFO = {
@@ -29,6 +29,8 @@ CLIP_INFO = {
     "pong": {"icon": "🏓", "name": "Pong", "color": "#ff375f"},
     "snake": {"icon": "🐍", "name": "Snake", "color": "#bf5af2"},
 }
+# The menu for adding a clip: (heading, clip types)
+CLIP_GROUPS = [["", ["text", "drawing", "hold", "ticker"]], ["Games", ["life", *GAMES]]]
 # type -> (icon, name, description)
 TRANSITION_INFO = {
     "cut": ("✂", "Cut", "Switch instantly."),
@@ -41,6 +43,8 @@ TRANSITION_INFO = {
     "blinds": ("☰", "Blinds", "Horizontal stripes switch over."),
     "iris": ("◎", "Iris", "A circle opens to the new picture."),
     "flash": ("✸", "Flash", "An inverted flash between the pictures."),
+    "glitch": ("⚡", "Glitch", "The picture breaks up and comes back as the new one."),
+    "rain": ("☂", "Letter rain", "The letters of the new picture fall from above into their places."),
     "sand": ("⏳", "Sand (fast)", "The old picture falls down at once, like sand."),
     "sand_slow": ("⏳", "Sand (slow)", "The old picture trickles down grain by grain and piles up."),
     "snow": ("❄", "Snow", "The old picture melts like snow and leaves a puddle."),
@@ -49,11 +53,13 @@ TRANSITION_INFO = {
     "rise_snow": ("❅", "Snow", "The new picture freezes out of a puddle."),
 }
 TRANSITION_GROUPS = [
-    ["", ["cut", "wipe", "push", "dissolve", "morph", "juggle", "life", "blinds", "iris", "flash"]],
+    ["", ["cut", "wipe", "push", "dissolve", "morph", "juggle", "life", "blinds", "iris", "flash", "glitch", "rain"]],
     ["Collapse", list(FALLS)],
     ["Resurrection", [f"rise_{kind}" for kind in FALLS]],
 ]
-_SIDES = {"top": "Top", "bottom": "Bottom", "left": "Left", "right": "Right", "random": "Everywhere (random)"}
+_STRENGTHS = {"light": "Light", "medium": "Medium", "strong": "Strong"}
+_SIDES = {"top": "Top", "bottom": "Bottom", "left": "Left", "right": "Right", "middle": "Middle",
+          "random": "Everywhere (random)"}  # fmt: skip
 # Labels of the settings in TRANSITION_OPTIONS: name -> (label, {choice: label})
 TRANSITION_OPTION_LABELS = {
     "edge": ("Edge", {"straight": "Straight", "diagonal": "Diagonal", "jagged": "Jagged", "soft": "Soft (dissolving)"}),
@@ -69,6 +75,10 @@ TRANSITION_OPTION_LABELS = {
     "motion": ("Motion", {"open": "Opens to the new picture", "close": "Closes on the old picture"}),
     "shape": ("Shape", {"circle": "Circle", "diamond": "Diamond", "rectangle": "Rectangle"}),
     "flashes": ("Flashes", {"classic": "Classic", "1": "1", "2": "2", "3": "3", "4": "4", "5": "5"}),
+    "change": ("Change", {"torn": "Torn into rows of both", "flicker": "Flickers back and forth", "once": "Once, in the middle"}),
+    "strength": ("Strength", _STRENGTHS),
+    "by": ("What falls", {"letters": "Whole letters", "grains": "Single grains"}),
+    "old": ("Old picture", {"falls": "Falls out of the display", "covered": "Is replaced bit by bit", "gone": "Is gone at once"}),
     "start": ("First to fall", _SIDES),
     "wind": ("Wind", {"none": "None", "left": "To the left", "right": "To the right"}),
     "stays": ("Puddle", {"little": "Small", "medium": "Medium", "all": "Everything stays"}),
@@ -81,8 +91,13 @@ RISE_OPTION_LABELS = {
 MOTION_LABELS = {
     "still": "Still", "scroll_in": "Scroll in and stop", "scroll_through": "Scroll through", "typewriter": "Typewriter",
     "run": "Letters run in and out", "jump": "Letters jump", "pixels": "Pixels jump",
+    "wave": "Wave", "glitch": "Glitch",
 }  # fmt: skip
-MOVES = ("run", "jump", "pixels")  # motions with a duration in frames
+# Labels of the settings in TEXT_OPTIONS: name -> (label, {choice: label})
+TEXT_OPTION_LABELS = {
+    "glitch_strength": ("Strength", _STRENGTHS),
+}
+MOVES = ("run", "jump", "pixels", "wave")  # motions with a duration in frames
 FONT_LABELS = {"normal": "Normal", "bold": "Bold", "large": "Large (capitals)", "small": "Small (capitals)"}
 OUTLINE_LABELS = {"none": "None", "solid": "Solid", "ants": "Marching ants", "blink": "Blinking"}
 SECOND_TEXT_LABELS = {"none": "None", "alternate": "Alternates with the first", "line": "Second line (small font)"}
@@ -105,7 +120,8 @@ PAUSE_SHOW_LABELS = {"previous": "How the previous clip ended", "next": "How the
 CLIP_DEFAULTS = {
     "text": {"text": "Hello", "font": "normal", "gap": "", "raise": 0, "outline": "none", "motion": "still",
              "from": "right", "step": 3, "hold": 8, "move": 24, "outline_blink": 8, "second": "none", "text2": "",
-             "swap": 6},
+             "swap": 6, "wave_height": "", "wave_length": 30, "wave_every": 12, "glitch_every": 10, "seed": 1}
+            | {key: default for key, (default, _) in TEXT_OPTIONS.items()},
     "drawing": {},
     "life": {"start": "previous", "generations": 20, "wrap": True, "every": 1, "skip": 0, "stop_on_repeat": True,
              "backwards": False, "density": 0.25, "seed": ""},
@@ -166,9 +182,11 @@ def info() -> dict:
         "transitionOptionLabels": TRANSITION_OPTION_LABELS,
         "riseOptionLabels": RISE_OPTION_LABELS,
         "clipInfo": CLIP_INFO,
+        "clipGroups": CLIP_GROUPS,
         "clipDefaults": CLIP_DEFAULTS,
         "lookDefaults": {"border": "none", "invert": "none"} | LOOK_DEFAULTS,
         "motions": MOTION_LABELS,
+        "textOptionLabels": TEXT_OPTION_LABELS,
         "moves": MOVES,
         "fonts": FONT_LABELS,
         "outlines": OUTLINE_LABELS,
@@ -252,9 +270,11 @@ def check() -> list[str]:
         ("snake endings", set(ENDINGS), set(GAME_ENDING_LABELS["snake"])),
         ("losers", set(LOSERS), set(LOSER_LABELS)),
         ("clip types", set(CLIP_TYPES), set(CLIP_INFO)),
+        ("clip groups", set(CLIP_TYPES), {t for _, types in CLIP_GROUPS for t in types}),
         ("clip defaults", set(CLIP_TYPES), set(CLIP_DEFAULTS) | {"drawing"}),
     ]
     out = [f"{name}: {sorted(a ^ b)}" for name, a, b in pairs if a != b]
+    out += [f"text option {key}" for key, (_, choices) in TEXT_OPTIONS.items() if set(choices) != set(TEXT_OPTION_LABELS[key][1])]
     for kind, options in TRANSITION_OPTIONS.items():
         labels = {**TRANSITION_OPTION_LABELS, **(RISE_OPTION_LABELS if kind.startswith("rise_") else {})}
         for key, (_, choices) in options.items():

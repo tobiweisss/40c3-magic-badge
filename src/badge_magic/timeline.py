@@ -21,6 +21,9 @@ A "text" clip can have a second text, "text2". With "second": "alternate", both 
 "swap" frames, while the text stands in its place, jumps, or scrolls through. With "second": "line",
 it is a second line. Two lines need the small font and fill the display, so there is no outline.
 
+The motions of a text and their settings: "hold" and "move" are frames in which it stands and moves;
+"wave" and "glitch" have more (TEXT_OPTIONS and RANGES). "seed" changes what is random.
+
 A "hold" clip is a pause. It shows the last picture, or with "show": "next" the first picture of what
 follows: if that rises from a pile (transitions "rise_..."), this pile, else its first frame. With
 "follow_border" and "follow_invert", its look is that of the clip it shows, else its own. If they are
@@ -63,6 +66,7 @@ RANGES = {
     "transition_frames": (1, 60), "swap": (1, 100), "outline_blink": (2, 60), "border_dash": (1, 50),
     "border_gap": (1, 50), "border_speed": (0, 8), "border_blink": (2, 60), "invert_blink": (2, 60),
     "invert_sweep": (8, 120),
+    "wave_height": (1, 5), "wave_length": (8, 120), "wave_every": (4, 60), "glitch_every": (4, 100),
     "length": (20, MAX_TOTAL_FRAMES), "paddle": (2, 5), "start_length": (2, 20),
 }  # fmt: skip
 # Settings of the look: lengths in pixels, border_speed in pixels per frame, the rest in frames per blink or sweep.
@@ -73,13 +77,17 @@ GAMES = ("pong", "snake")
 CLIP_TYPES = ("text", "drawing", "life", "hold", "ticker", *GAMES)
 TICKER_DIRECTIONS = ("left", "right")
 SECOND_TEXTS = ("alternate", "line")
-TEXT_MOTIONS = ("still", "scroll_in", "scroll_through", "typewriter", "run", "jump", "pixels")
+TEXT_MOTIONS = ("still", "scroll_in", "scroll_through", "typewriter", "run", "jump", "pixels", "wave", "glitch")
+# Settings of text motions with a choice: name -> (default, choices)
+TEXT_OPTIONS = {
+    "glitch_strength": ("medium", tuple(effects.GLITCHES)),
+}
 RISES = tuple(f"rise_{kind}" for kind in FALLS)
-TRANSITIONS = ("cut", "wipe", "push", "dissolve", "morph", "juggle", "life", "blinds", "iris", "flash", *FALLS, *RISES)
+TRANSITIONS = ("cut", "wipe", "push", "dissolve", "morph", "juggle", "life", "blinds", "iris", "flash", "glitch", "rain", *FALLS, *RISES)
 LEAVES_PICTURE = (*FALLS, "life")  # a pause that shows the last picture shows what these leave, e.g. a pile
 DIRECTIONS = ("left", "right", "up", "down")
 DEFAULT_TRANSITION_FRAMES = {"wipe": 5, "push": 5, "dissolve": 5, "morph": 6, "juggle": 16, "life": 6, "blinds": 4,
-                             "iris": 5, "flash": 2, "sand": 12, "sand_slow": 14, "snow": 14,
+                             "iris": 5, "flash": 2, "glitch": 8, "rain": 16, "sand": 12, "sand_slow": 14, "snow": 14,
                              "rise_sand": 12, "rise_sand_slow": 14, "rise_snow": 14}  # fmt: skip
 
 # Further settings by type of transition: name -> (default, choices)
@@ -100,6 +108,13 @@ TRANSITION_OPTIONS = {
     "blinds": {"stripes": ("horizontal", ("horizontal", "vertical")), "width": ("3", ("2", "3", "4", "5", "8"))},
     "iris": {"motion": ("open", ("open", "close")), "shape": ("circle", ("circle", "diamond", "rectangle"))},
     "flash": {"flashes": ("classic", ("classic", "1", "2", "3", "4", "5"))},
+    "glitch": {"change": ("torn", ("torn", "flicker", "once")), "strength": ("medium", tuple(effects.GLITCHES))},
+    "rain": {
+        "by": ("letters", ("letters", "grains")),
+        "start": ("left", ("left", "right", "middle", "random")),
+        "bounces": ("1", ("0", "1", "2")),
+        "old": ("falls", ("falls", "covered", "gone")),
+    },
     # "start" is the part of the picture that falls first, or appears first
     "sand": _WIND,
     "sand_slow": {"start": ("bottom", _SIDES)} | _WIND,
@@ -136,6 +151,16 @@ def _choice(d: dict, key: str, options: tuple[str, ...]) -> str | None:
     if value != "none" and value not in options:
         raise ValueError(f"unknown {key} {value!r}")
     return None if value == "none" else value
+
+
+def _options(d: dict, known: dict[str, tuple[str, tuple[str, ...]]]) -> dict[str, str]:
+    """Settings that always have a value: name -> (default, choices)."""
+    options = {}
+    for key, (default, choices) in known.items():
+        options[key] = str(d.get(key) or default)
+        if options[key] not in choices:
+            raise ValueError(f"unknown {key} {options[key]!r}")
+    return options
 
 
 def _grid(rows) -> Grid:
@@ -200,6 +225,8 @@ def _text_clip(c: dict, border: bool) -> list[Grid]:
 
     step, hold, move = _int(c, "step", 3, *RANGES["step"]), _int(c, "hold", 6, *RANGES["hold"]), _int(c, "move", 24, *RANGES["move"])
     swap = _int(c, "swap", 6, *RANGES["swap"])
+    rng = random.Random(_int(c, "seed", 1, 0, 2**31))
+    options = _options(c, TEXT_OPTIONS)
     from_right = _choice(c, "from", TICKER_DIRECTIONS) != "left"
     start = W - left + around if from_right else -(right + around)  # just outside the display
     towards = -step if from_right else step
@@ -211,7 +238,7 @@ def _text_clip(c: dict, border: bool) -> list[Grid]:
     def standing(n: int) -> list[Pixels]:
         return [whole[turn(i)] for i in range(n)]
 
-    if motion == "still" or not letters[0]:
+    if motion in ("still", "glitch") or not letters[0]:
         pictures = standing(max(1, hold))
     elif motion == "scroll_in":
         pictures = [shifted(whole[0], dx) for dx in range(start, 0, towards)] + standing(hold + 1)
@@ -230,13 +257,20 @@ def _text_clip(c: dict, border: bool) -> list[Grid]:
                 return [set()] * (hold + move)
             if motion == "jump":
                 return effects.jump(ls, hold, move, inset)
-            return effects.pixels(ls, hold, move, inset, random.Random(1))
+            if motion == "wave":
+                high = None if c.get("wave_height") in (None, "") else _int(c, "wave_height", 2, *RANGES["wave_height"])
+                length, every = _int(c, "wave_length", 30, *RANGES["wave_length"]), _int(c, "wave_every", 12, *RANGES["wave_every"])
+                return effects.wave(ls, hold, move, inset, high, length, every, from_right)
+            return effects.pixels(ls, hold, move, inset, random.Random(_int(c, "seed", 1, 0, 2**31)))
 
         both = [moved(ls) for ls in letters]
         pictures = [both[turn(i)][i] for i in range(hold + move)]
     if style:
         blink = _int(c, "outline_blink", 8, *RANGES["outline_blink"])
         pictures = [effects.outline(p, style, i, len(pictures), blink) for i, p in enumerate(pictures)]
+    if motion == "glitch":
+        changes = [i for i in range(1, len(pictures)) if turn(i) != turn(i - 1)]
+        pictures = effects.glitch(pictures, _int(c, "glitch_every", 10, *RANGES["glitch_every"]), options["glitch_strength"], rng, changes)
     return [to_grid(p) for p in pictures]
 
 
@@ -326,12 +360,7 @@ def _lit(g: Grid) -> list[tuple[int, int]]:
 
 def transition_options(t: dict, kind: str) -> dict[str, str]:
     """The settings of a transition besides frames, direction and seed."""
-    options = {}
-    for key, (default, choices) in TRANSITION_OPTIONS.get(kind, {}).items():
-        options[key] = str(t.get(key) or default)
-        if options[key] not in choices:
-            raise ValueError(f"unknown {key} {options[key]!r}")
-    return options
+    return _options(t, TRANSITION_OPTIONS.get(kind, {}))
 
 
 def transition(t: dict, a: Grid, b: Grid, inset: int = 0) -> list[Grid]:
@@ -361,6 +390,10 @@ def transition(t: dict, a: Grid, b: Grid, inset: int = 0) -> list[Grid]:
         return effects.collapse(kind.removeprefix("rise_"), b, n, rng, inset, **options)[::-1]
     if kind == "juggle":
         return effects.juggle(a, b, n, rng, inset, **options | {"bounces": int(options["bounces"])})
+    if kind == "glitch":
+        return effects.glitch_over(a, b, n, rng, **options)
+    if kind == "rain":
+        return effects.rain(a, b, n, rng, **options | {"bounces": int(options["bounces"])})
     ts = [(k + 1) / (n + 1) for k in range(n)]
     if kind == "wipe":
         return _wipe(a, b, ts, direction, options["edge"], rng)

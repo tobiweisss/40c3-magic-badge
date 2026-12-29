@@ -25,14 +25,14 @@ uv run badge-web
 Open <http://127.0.0.1:8000>. You build one **show**: a timeline of **clips** joined by **transitions**.
 
 - **Clips**
-  - *Text:* four fonts, letter gap, outline (solid, marching ants, blinking). It stands still, scrolls, is typed, the letters run in and out or jump one after the other, or single pixels jump out of them. A second text can take turns with the first, or be a second line (in the small font).
+  - *Text:* four fonts, letter gap, outline (solid, marching ants, blinking). It stands still, scrolls, is typed, the letters run in and out or jump one after the other, single pixels jump out of them, the letters bob in a wave, or glitch now and then. A second text can take turns with the first, or be a second line (in the small font).
   - *Drawing:* your own frames
   - *Game of Life:* from your own or a random start picture, from the last picture of the previous clip, or one of three streams of gliders that never collide. It can show several generations per frame and play backwards.
   - *Pause:* holds how the previous clip ended, or how the next clip begins. Its border and inversion are like those of that clip, or its own.
   - *Scrolling text:* scrolled by the badge itself, so long texts need no frames
   - *Pong* and *Snake:* games that play themselves. Optionally the player fails shortly before the end of the clip (a paddle misses, the snake crashes) and the loser blinks. The same seed always plays the same game.
 - **Look of a clip:** a border (solid, moving dashes, blinking) and inversion (always, blinking, sweeping band). You choose the length, gap, direction and speed of the dashes (marching ants and chasing lines are presets), and how fast things blink and sweep. A transition changes one finished picture into the other, including their looks; a border or inversion that both have stays in place. Scrolling texts can only have the badge's own border.
-- **Transitions:** cut, wipe, push, dissolve, morph, juggle (the pixels hop to their new places), life, blinds, iris, flash, plus an optional loop transition back to the start. Most have settings, e.g. the edge of a wipe, the shape of an iris, the path of morphing pixels, or how high, in which order and how often juggled pixels hop and bounce.
+- **Transitions:** cut, wipe, push, dissolve, morph, juggle (the pixels hop to their new places), life, blinds, iris, flash, glitch, letter rain (the new letters fall from above into their places), plus an optional loop transition back to the start. Most have settings, e.g. the edge of a wipe, the shape of an iris, the path of morphing pixels, or how high, in which order and how often juggled pixels hop and bounce.
   - *Collapse:* the picture falls down as fast sand, slow sand or snow. Follow it with a pause to show the pile. You choose what falls first, how much snow stays, and whether wind blows it to one side.
   - *Resurrection:* the same three backwards, so the next picture rises from a pile. To turn one pile into the other, put a second pause in between that shows how the next clip begins, and juggle (or morph) into it.
 - **Whole show:** speed, brightness, blinking
@@ -50,6 +50,7 @@ On upload the show is split into badge messages: automatically, or at breaks you
 uv run badge text "Hello" --motion jump --border ants
 uv run badge text "Hello" --collapse sand_slow --rise snow
 uv run badge text "Hello" --alternate "World" --swap 4
+uv run badge text "Hello" --motion wave     # or glitch
 uv run badge text "Two" --second-line "lines" --motion typewriter
 uv run badge text "Hello" --border dashes --border-dash 8 --border-gap 4 --border-speed 2 --border-direction counterclockwise
 uv run badge life                               # a lively random start
