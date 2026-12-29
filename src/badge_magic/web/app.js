@@ -321,6 +321,7 @@ function clipLabel(c) {
   if (c.type === 'text' || c.type === 'ticker') return `${CLIP_INFO[c.type].icon} “${c.text || (c.custom ? 'picture' : ' ')}”`;
   if (showsNext(c)) return '⏸ Pause (shows next)';
   if (c.type === 'life') return SCENE_FRAMES[c.start] ? `✦ ${LIFE_STARTS[c.start]}` : `✦ Life${c.start === 'previous' ? ' (from previous)' : ''}`;
+  if (c.type === 'generator') return `${INFO.generators[c.effect][0]} ${INFO.generators[c.effect][1]}`;
   return `${CLIP_INFO[c.type].icon} ${CLIP_INFO[c.type].name}`;
 }
 /** Redraws wait while the mouse button is down: replacing the element under it would end the click or drag.
@@ -1099,6 +1100,16 @@ function inspectorForClip(c, i) {
           ? `${pong ? 'A paddle misses the ball' : 'The snake runs into a wall or itself'} shortly before the end, then ${pong ? 'it' : 'the snake'} blinks until the clip is over. A clip that is too short for this gets longer.`
           : pong ? 'The rally goes on forever and the clip loops without a jump. Its length is rounded to whole rounds of the ball (there and back).'
           : 'The game simply stops when the clip is over. A snake that gets stuck starts again.'}</p>`);
+  } else if (c.type === 'generator') {
+    const kinds = Object.fromEntries(Object.entries(INFO.generators).map(([k, [icon, name]]) => [k, `${icon} ${name}`]));
+    const settings = Object.entries(INFO.generatorOptions[c.effect]).map(([k, [standard]]) => {
+      const [label, names] = INFO.generatorOptionLabels[k];
+      return selectField(label, k, names, c[k] ?? standard);
+    });
+    body = group('Effect', selectField('Effect', 'effect', kinds, c.effect), `<p class="hint">${INFO.generators[c.effect][2]}</p>`,
+      framesField('Play for', 'length', c.length), ...settings,
+      field('Seed', `<input type="text" data-k="seed" value="${esc(c.seed)}">`, '<button class="ghost small" data-act="newGame" title="Make it differently">🎲 Shuffle</button>'),
+      '<p class="hint">It loops without a jump: the last frame leads smoothly into the first.</p>');
   } else {
     body = group('Pause', framesField('Pause for', 'frames', c.frames), selectField('Show', 'show', PAUSE_SHOWS, c.show),
       `<p class="hint">${c.show === 'next' ? 'The first picture of what follows: the pile, if the next clip rises from one (<em>Resurrection</em>). After the last clip, the show starts again.'

@@ -229,11 +229,11 @@ def test_the_snake_does_not_always_turn_the_same_way():
 
 
 def test_games_are_remembered_between_compiles():
-    from badge_magic.timeline import _remembered_game
+    from badge_magic.timeline import _remembered_clip
 
     clip = {"type": "snake", "seed": "remembered", "length": 40}
     first = frames(**clip)
-    hits = _remembered_game.cache_info().hits
+    hits = _remembered_clip.cache_info().hits
     again = frames(**clip | {"transition": {"type": "cut"}, "invert": "none"})  # settings that do not change the game
-    assert again == first and _remembered_game.cache_info().hits == hits + 1
+    assert again == first and _remembered_clip.cache_info().hits == hits + 1
     assert frames(**clip | {"seed": "other"}) != first

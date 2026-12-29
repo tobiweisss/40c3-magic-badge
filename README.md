@@ -31,6 +31,7 @@ Open <http://127.0.0.1:8000>. You build one **show**: a timeline of **clips** jo
   - *Pause:* holds how the previous clip ended, or how the next clip begins. Its border and inversion are like those of that clip, or its own.
   - *Scrolling text:* scrolled by the badge itself, so long texts need no frames
   - *Pong* and *Snake:* games that play themselves. Optionally the player fails shortly before the end of the clip (a paddle misses, the snake crashes) and the loser blinks. The same seed always plays the same game.
+  - *Effect:* Matrix rain, a starfield (warp or sideways), fireworks, or an equalizer. Each loops without a jump; amount, tempo and a few more settings are yours to choose.
 - **Look of a clip:** a border (solid, moving dashes, blinking) and inversion (always, blinking, sweeping band). You choose the length, gap, direction and speed of the dashes (marching ants and chasing lines are presets), and how fast things blink and sweep. A transition changes one finished picture into the other, including their looks; a border or inversion that both have stays in place. Scrolling texts can only have the badge's own border.
 - **Transitions:** cut, wipe, push, dissolve, morph, juggle (the pixels hop to their new places), life, blinds, iris, flash, glitch, letter rain (the new letters fall from above into their places), plus an optional loop transition back to the start. Most have settings, e.g. the edge of a wipe, the shape of an iris, the path of morphing pixels, or how high, in which order and how often juggled pixels hop and bounce.
   - *Collapse:* the picture falls down as fast sand, slow sand or snow. Follow it with a pause to show the pile. You choose what falls first, how much snow stays, and whether wind blows it to one side.
@@ -104,6 +105,7 @@ src/badge_magic/
   effects.py    moving letters, falling and rising pictures, outline, border, inversion
   patterns.py   Game of Life, glider scenes
   games.py      Pong and Snake that play themselves
+  generators.py Matrix rain, starfield, fireworks, equalizer
   timeline.py   clips + transitions -> frames
   show.py       a show -> frames, badge messages and the exact payload
   uploader.py   getting a payload onto the badge: USB or Bluetooth, waiting, retries

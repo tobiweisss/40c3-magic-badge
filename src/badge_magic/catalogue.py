@@ -10,6 +10,7 @@ import random
 from .effects import BORDER_DIRECTIONS, BORDER_PRESETS, BORDERS, FALLS, INVERSIONS, OUTLINES
 from .font import FONTS
 from .games import ENDINGS, LOSERS
+from .generators import GENERATOR_OPTIONS, GENERATORS
 from .patterns import GOSPER_GUN, SCENES, random_grid
 from .protocol import (
     ANIMATION_FPS, BRIGHTNESS, FRAME_W, H, MAX_ANIMATION_FRAMES, MAX_BYTES, MAX_MESSAGES, MODES, SCROLL_PPS, W,
@@ -28,9 +29,28 @@ CLIP_INFO = {
     "ticker": {"icon": "⇠", "name": "Scrolling text", "color": "#64d2ff"},
     "pong": {"icon": "🏓", "name": "Pong", "color": "#ff375f"},
     "snake": {"icon": "🐍", "name": "Snake", "color": "#bf5af2"},
+    "generator": {"icon": "❋", "name": "Effect", "color": "#ffd60a"},
+}
+# kind -> (icon, name, description)
+GENERATOR_INFO = {
+    "matrix": ("⣿", "Matrix rain", "Drops of light run down the display."),
+    "starfield": ("✧", "Starfield", "Stars rush past: out of the middle or from one side."),
+    "fireworks": ("🎆", "Fireworks", "Rockets go up and burst into sparks that fall and go out."),
+    "equalizer": ("▆", "Equalizer", "Bars jump to a beat, bass on the left."),
+}
+_AMOUNT_LABELS = {"few": "Few", "medium": "Medium", "many": "Many"}
+# Labels of the settings in GENERATOR_OPTIONS: name -> (label, {choice: label})
+GENERATOR_OPTION_LABELS = {
+    "amount": ("Amount", _AMOUNT_LABELS),
+    "tempo": ("Tempo", {"slow": "Slow", "medium": "Medium", "fast": "Fast"}),
+    "trail": ("Trails", {"short": "Short", "medium": "Medium", "long": "Long"}),
+    "motion": ("Stars fly", {"warp": "Out of the middle (warp)", "left": "To the left", "right": "To the right"}),
+    "size": ("Bursts", {"small": "Small", "medium": "Medium", "large": "Large"}),
+    "bars": ("Bar width", {"1": "1 pixel", "2": "2 pixels", "3": "3 pixels", "4": "4 pixels"}),
+    "peaks": ("Peak dots", {"on": "Shown", "off": "Hidden"}),
 }
 # The menu for adding a clip: (heading, clip types)
-CLIP_GROUPS = [["", ["text", "drawing", "hold", "ticker"]], ["Games", ["life", *GAMES]]]
+CLIP_GROUPS = [["", ["text", "drawing", "hold", "ticker", "generator"]], ["Games", ["life", *GAMES]]]
 # type -> (icon, name, description)
 TRANSITION_INFO = {
     "cut": ("✂", "Cut", "Switch instantly."),
@@ -130,6 +150,8 @@ CLIP_DEFAULTS = {
     "hold": {"show": "previous", "frames": 6, "follow_border": True, "follow_invert": True},
     "pong": {"length": 60, "every": 2, "paddle": 3, "net": True, "ending": "fails", "loser": "random", "seed": ""},
     "snake": {"length": 60, "every": 1, "start_length": 4, "ending": "fails", "seed": ""},
+    "generator": {"effect": "matrix", "length": 40, "seed": "",
+                  **{k: default for options in GENERATOR_OPTIONS.values() for k, (default, _) in options.items()}},
 }  # fmt: skip
 DENSITY = (0.05, 0.8)  # share of living cells offered for random pictures
 
@@ -200,6 +222,9 @@ def info() -> dict:
         "pauseShows": PAUSE_SHOW_LABELS,
         "gameEndings": GAME_ENDING_LABELS,
         "losers": LOSER_LABELS,
+        "generators": GENERATOR_INFO,
+        "generatorOptions": GENERATOR_OPTIONS,
+        "generatorOptionLabels": GENERATOR_OPTION_LABELS,
         "stamps": STAMPS,
         "templates": TEMPLATES,
     }
@@ -269,12 +294,17 @@ def check() -> list[str]:
         ("pong endings", set(ENDINGS), set(GAME_ENDING_LABELS["pong"])),
         ("snake endings", set(ENDINGS), set(GAME_ENDING_LABELS["snake"])),
         ("losers", set(LOSERS), set(LOSER_LABELS)),
+        ("generators", set(GENERATORS), set(GENERATOR_INFO)),
         ("clip types", set(CLIP_TYPES), set(CLIP_INFO)),
         ("clip groups", set(CLIP_TYPES), {t for _, types in CLIP_GROUPS for t in types}),
         ("clip defaults", set(CLIP_TYPES), set(CLIP_DEFAULTS) | {"drawing"}),
     ]
     out = [f"{name}: {sorted(a ^ b)}" for name, a, b in pairs if a != b]
     out += [f"text option {key}" for key, (_, choices) in TEXT_OPTIONS.items() if set(choices) != set(TEXT_OPTION_LABELS[key][1])]
+    for kind, options in GENERATOR_OPTIONS.items():
+        for key, (_, choices) in options.items():
+            if key not in GENERATOR_OPTION_LABELS or set(choices) - set(GENERATOR_OPTION_LABELS[key][1]):
+                out.append(f"generator option {kind}.{key}")
     for kind, options in TRANSITION_OPTIONS.items():
         labels = {**TRANSITION_OPTION_LABELS, **(RISE_OPTION_LABELS if kind.startswith("rise_") else {})}
         for key, (_, choices) in options.items():
