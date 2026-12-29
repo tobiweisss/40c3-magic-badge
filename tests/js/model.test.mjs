@@ -203,3 +203,11 @@ test('grid helpers', () => {
   assert.equal(centered[0].indexOf(1), Math.floor((INFO.width - 2) / 2));
   assert.ok(M.validGrid(M.blank()) && !M.validGrid(M.blank(3)) && M.validGrid(M.blank(3), null));
 });
+
+test('knows which blocks are random', () => {
+  const random = (type, settings = {}) => M.isRandom({...M.newBlock(type), ...settings});
+  assert.deepEqual(['pong', 'generator', 'dissolve', 'glitch', 'sand', 'rise_snow'].map(t => random(t)), Array(6).fill(true));
+  assert.deepEqual(['text', 'drawing', 'hold', 'wipe', 'rain', 'iris'].map(t => random(t)), Array(6).fill(false));
+  assert.ok(random('text', {motion: 'glitch'}) && random('wipe', {edge: 'soft'}));
+  assert.ok(random('rain', {by: 'grains'}) && random('rain', {start: 'random'}));
+});

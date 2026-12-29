@@ -121,5 +121,7 @@ def test_info(client):
 
 def test_random_picture(client):
     rows = client.post("/api/random-picture", json={"density": 0.3, "seed": "7"}).json()["rows"]
+    new = client.post("/api/random-picture", json={"density": 0.3}).json()
+    assert client.post("/api/random-picture", json={"density": 0.3, "seed": new["seed"]}).json() == new
     assert len(rows) == 11 and rows == client.post("/api/random-picture", json={"density": 0.3, "seed": "7"}).json()["rows"]
     assert client.post("/api/random-picture", json={"density": "much"}).status_code == 400

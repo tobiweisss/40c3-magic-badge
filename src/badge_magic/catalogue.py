@@ -5,22 +5,21 @@ The labels are keyed by the options of timeline.py, effects.py and font.py; test
 every option has a label, so the two cannot drift apart.
 """
 
-
 from .effects import BORDER_DIRECTIONS, BORDER_PRESETS, BORDERS, FALLS, INVERSIONS, OUTLINES
 from .font import FONTS
 from .games import ENDINGS, LOSERS
 from .generators import GENERATOR_OPTIONS, GENERATORS
-from .patterns import GOSPER_GUN, SCENES, random_grid
+from .patterns import GOSPER_GUN, SCENES, lively_seed, random_grid
 from .protocol import (
     ANIMATION_FPS, BRIGHTNESS, FRAME_W, H, MAX_ANIMATION_FRAMES, MAX_BYTES, MAX_MESSAGES, W, animation_frames_that_fit,
 )  # fmt: skip
 from .timeline import (
     BLOCK_TYPES, CHANGES, CONTENT_TYPES, DEFAULT_TRANSITION_FRAMES, LANES, LOOK_DEFAULTS, MAX_BLOCKS, MAX_TEXT, RANGES,
-    RISES, SECOND_TEXTS, TEXT_MOTIONS, TRANSITION_OPTIONS, TRANSITIONS,
+    RISES, SECOND_TEXTS, TEXT_MOTIONS, TEXT_OPTIONS, TRANSITION_OPTIONS, TRANSITIONS, seed_from,
 )  # fmt: skip
 
 CONTENT_INFO = {
-    "text": {"name": "Text", "color": "#5e9eff", "description": "Stands still, scrolls, is typed, or its letters jump."},
+    "text": {"name": "Text", "color": "#5e9eff", "description": "Stands still, scrolls, is typed, glitches, or its letters move."},
     "drawing": {"name": "Drawing", "color": "#ff9f0a", "description": "Your own frames, drawn pixel by pixel."},
     "life": {"name": "Game of Life", "color": "#30d158", "description": "Cells live and die, from your picture or the one before."},
     "hold": {"name": "Pause", "color": "#8e8e93", "description": "Holds the picture before, or shows the one after."},
@@ -28,6 +27,7 @@ CONTENT_INFO = {
     "snake": {"name": "Snake", "color": "#bf5af2", "description": "A snake that hunts for food by itself."},
     "generator": {"name": "Effect", "color": "#ffd60a", "description": "Matrix rain, a starfield, fireworks or an equalizer."},
 }
+CONTENT_GROUPS = [["Content", ["text", "drawing", "hold", "generator"]], ["Simulations", ["life", "pong", "snake"]]]
 # kind -> (name, description)
 GENERATOR_INFO = {
     "matrix": ("Matrix rain", "Drops of light run down the display."),
@@ -56,6 +56,8 @@ TRANSITION_INFO = {
     "blinds": ("Blinds", "Horizontal stripes switch over."),
     "iris": ("Iris", "A circle opens to the new picture."),
     "flash": ("Flash", "An inverted flash between the pictures."),
+    "glitch": ("Glitch", "The picture breaks up and comes back as the new one."),
+    "rain": ("Letter rain", "The letters of the new picture fall from above into their places."),
     "sand": ("Sand (fast)", "The old picture falls down at once, like sand."),
     "sand_slow": ("Sand (slow)", "The old picture trickles down grain by grain and piles up."),
     "snow": ("Snow", "The old picture melts like snow and leaves a puddle."),
@@ -69,14 +71,16 @@ TRANSITION_GROUPS = [
     ["Rise", list(RISES)],
 ]
 _GROUP_COLORS = {"Transition": "#64d2ff", "Collapse": "#d4a373", "Rise": "#ac8e68"}
-# Every block type: name, color, description and group ("Content" or a transition group).
-BLOCK_INFO = {kind: info | {"group": "Content"} for kind, info in CONTENT_INFO.items()} | {
+# Every block type: name, color, description and group.
+BLOCK_INFO = {kind: CONTENT_INFO[kind] | {"group": group} for group, kinds in CONTENT_GROUPS for kind in kinds} | {
     kind: {"name": name, "description": text, "color": _GROUP_COLORS[group], "group": group}
     for group, kinds in TRANSITION_GROUPS
     for kind in kinds
     for name, text in [TRANSITION_INFO[kind]]
 }
-_SIDES = {"top": "Top", "bottom": "Bottom", "left": "Left", "right": "Right", "random": "Everywhere (random)"}
+_STRENGTHS = {"light": "Light", "medium": "Medium", "strong": "Strong"}
+_SIDES = {"top": "Top", "bottom": "Bottom", "left": "Left", "right": "Right", "middle": "Middle",
+          "random": "Everywhere (random)"}  # fmt: skip
 # Labels of the settings in TRANSITION_OPTIONS: name -> (label, {choice: label})
 TRANSITION_OPTION_LABELS = {
     "edge": ("Edge", {"straight": "Straight", "diagonal": "Diagonal", "jagged": "Jagged", "soft": "Soft (dissolving)"}),
@@ -92,6 +96,10 @@ TRANSITION_OPTION_LABELS = {
     "motion": ("Motion", {"open": "Opens to the new picture", "close": "Closes on the old picture"}),
     "shape": ("Shape", {"circle": "Circle", "diamond": "Diamond", "rectangle": "Rectangle"}),
     "flashes": ("Flashes", {"classic": "Classic", "1": "1", "2": "2", "3": "3", "4": "4", "5": "5"}),
+    "change": ("Change", {"torn": "Torn into rows of both", "flicker": "Flickers back and forth", "once": "Once, in the middle"}),
+    "strength": ("Strength", _STRENGTHS),
+    "by": ("What falls", {"letters": "Whole letters", "grains": "Single grains"}),
+    "old": ("Old picture", {"falls": "Falls out of the display", "covered": "Is replaced bit by bit", "gone": "Is gone at once"}),
     "start": ("First to fall", _SIDES),
     "wind": ("Wind", {"none": "None", "left": "To the left", "right": "To the right"}),
     "stays": ("Puddle", {"little": "Small", "medium": "Medium", "all": "Everything stays"}),
@@ -104,8 +112,11 @@ RISE_OPTION_LABELS = {
 MOTION_LABELS = {
     "still": "Still", "scroll_in": "Scroll in and stop", "scroll_through": "Scroll through", "typewriter": "Typewriter",
     "run": "Letters run in and out", "jump": "Letters jump", "pixels": "Pixels jump",
+    "wave": "Wave", "glitch": "Glitch",
 }  # fmt: skip
-MOVES = ("run", "jump", "pixels")  # motions with a duration in frames
+# Labels of the settings in TEXT_OPTIONS: name -> (label, {choice: label})
+TEXT_OPTION_LABELS = {"glitch_strength": ("Strength", _STRENGTHS)}
+MOVES = ("run", "jump", "pixels", "wave")  # motions with a duration in frames
 FONT_LABELS = {"normal": "Normal", "bold": "Bold", "large": "Large (capitals)", "small": "Small (capitals)"}
 OUTLINE_LABELS = {"none": "None", "solid": "Solid", "ants": "Marching ants", "blink": "Blinking"}
 SECOND_TEXT_LABELS = {"none": "None", "alternate": "Alternates with the first", "line": "Second line (small font)"}
@@ -135,7 +146,8 @@ def _transition_defaults(kind: str) -> dict:
 BLOCK_DEFAULTS = {
     "text": {"text": "Hello", "font": "normal", "gap": "", "raise": 0, "outline": "none", "motion": "still",
              "from": "right", "step": 3, "hold": 8, "move": 24, "outline_blink": 8, "second": "none", "text2": "",
-             "swap": 6, "margin": 0},
+             "swap": 6, "margin": 0, "wave_height": "", "wave_length": 30, "wave_every": 12, "glitch_every": 10, "seed": 1}
+            | {key: default for key, (default, _) in TEXT_OPTIONS.items()},
     "drawing": {},
     "life": {"start": "previous", "generations": 20, "wrap": True, "every": 1, "skip": 0, "stop_on_repeat": True,
              "backwards": False, "density": 0.25, "seed": ""},
@@ -145,6 +157,13 @@ BLOCK_DEFAULTS = {
     "generator": {"effect": "matrix", "length": 40, "seed": "", "margin": 0,
                   **{k: default for options in GENERATOR_OPTIONS.values() for k, (default, _) in options.items()}},
 } | {kind: _transition_defaults(kind) for kind in TRANSITIONS}  # fmt: skip
+# When the frames of a block depend on its seed: if all settings of one of the cases are as here. (Game of Life
+# is missing: its seed makes the start picture, see random_picture.)
+RANDOM_WHEN = {
+    "text": [{"motion": "pixels"}, {"motion": "glitch"}],
+    "wipe": [{"edge": "soft"}],
+    "rain": [{"by": "grains"}, {"start": "random"}],
+} | {kind: [{}] for kind in ("pong", "snake", "generator", "dissolve", "juggle", "glitch", *FALLS, *RISES)}  # fmt: skip
 # Settings of a new look segment, by lane (without from and to: the whole show).
 _BORDER_KEYS = ("border_dash", "border_gap", "border_speed", "border_direction", "border_blink")
 LANE_DEFAULTS = {
@@ -194,6 +213,8 @@ def info() -> dict:
         "transitions": TRANSITIONS,
         "transitionOptions": TRANSITION_OPTIONS,
         "transitionGroups": TRANSITION_GROUPS,
+        "contentGroups": CONTENT_GROUPS,
+        "randomWhen": RANDOM_WHEN,
         "transitionOptionLabels": TRANSITION_OPTION_LABELS,
         "riseOptionLabels": RISE_OPTION_LABELS,
         "blockInfo": BLOCK_INFO,
@@ -201,6 +222,7 @@ def info() -> dict:
         "lanes": LANE_LABELS,
         "laneDefaults": LANE_DEFAULTS,
         "motions": MOTION_LABELS,
+        "textOptionLabels": TEXT_OPTION_LABELS,
         "moves": MOVES,
         "fonts": FONT_LABELS,
         "outlines": OUTLINE_LABELS,
@@ -221,23 +243,14 @@ def info() -> dict:
     }
 
 
-def seed_from(text) -> int:
-    """A seed from what was typed: a number as it is, other text hashed."""
-    s = str(text).strip()
-    if s.lstrip("-").isdigit():
-        return int(s) % 2**32
-    h = 2166136261
-    for ch in s:
-        h = ((h ^ ord(ch)) * 16777619) % 2**32
-    return h
-
-
-def random_picture(density: float, seed: str = "") -> list[str]:
-    """A random start picture for the Game of Life: for a typed seed always the same, else a lively one."""
+def random_picture(density: float, seed: str = "") -> dict:
+    """A random start picture for the Game of Life and its seed: the one that was typed, or else a lively new one."""
     lo, hi = DENSITY
     density = max(lo, min(hi, float(density)))
-    grid = random_grid(density, seed_from(seed) if str(seed).strip() else None)
-    return ["".join(map(str, row)) for row in grid]
+    if not str(seed).strip():
+        seed = lively_seed(density)
+    grid = random_grid(density, seed_from(seed))
+    return {"rows": ["".join(map(str, row)) for row in grid], "seed": str(seed).strip()}
 
 
 def check() -> list[str]:
@@ -260,10 +273,13 @@ def check() -> list[str]:
         ("losers", set(LOSERS), set(LOSER_LABELS)),
         ("generators", set(GENERATORS), set(GENERATOR_INFO)),
         ("content types", set(CONTENT_TYPES), set(CONTENT_INFO)),
+        ("content groups", set(CONTENT_TYPES), {k for _, kinds in CONTENT_GROUPS for k in kinds}),
+        ("text options", set(TEXT_OPTIONS), set(TEXT_OPTION_LABELS)),
         ("block types", set(BLOCK_TYPES), set(BLOCK_INFO)),
         ("block defaults", set(BLOCK_TYPES), set(BLOCK_DEFAULTS)),
     ]
     out = [f"{name}: {sorted(a ^ b)}" for name, a, b in pairs if a != b]
+    out += [f"text option {key}" for key, (_, choices) in TEXT_OPTIONS.items() if set(choices) != set(TEXT_OPTION_LABELS[key][1])]
     for kind, options in GENERATOR_OPTIONS.items():
         for key, (_, choices) in options.items():
             if key not in GENERATOR_OPTION_LABELS or set(choices) - set(GENERATOR_OPTION_LABELS[key][1]):

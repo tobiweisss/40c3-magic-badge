@@ -3,7 +3,7 @@
  * compiles it into frames and splits it into badge messages (/api/render, badge_magic/show.py). The show
  * model lives in model.js; everything about the badge, and all names and options, come from the server. */
 import {
-  INFO, W, H, init, blank, clone, gw, toRows, fromRows, gridKey, uid, randSeed, patternFromRows, flipH, flipV,
+  INFO, W, H, init, blank, clone, gw, toRows, fromRows, gridKey, uid, randSeed, isRandom, patternFromRows, flipH, flipV,
   resize, centerInto, rotateCW, isTransition, blockName, newBlock, newSegment, newProject, blockFromJSON, blockToJSON,
   showToJSON as showJSON, showFromJSON, serialize as serializeProject, deserialize, History, fpsAt, stepFrame, stepSegment,
   segmentBounds, endAt, edgeOf, coveredBlocks, removeBlock,
@@ -21,11 +21,11 @@ const esc = s => String(s).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;',
 
 // Names and options of the editor, from the server (catalogue.py).
 let BLOCK_INFO, TRANS_GROUPS, TRANS_OPTIONS, RISE_OPTIONS, MOTIONS, MOVES, FONTS, OUTLINES, LANES;
-let BORDERS, BORDER_PRESETS, BORDER_DIRECTIONS, INVERSIONS, SECOND_TEXTS, LIFE_STARTS, PAUSE_SHOWS, SCENE_FRAMES, STAMPS, RANGES;
+let TEXT_OPTIONS, BORDERS, BORDER_PRESETS, BORDER_DIRECTIONS, INVERSIONS, SECOND_TEXTS, LIFE_STARTS, PAUSE_SHOWS, SCENE_FRAMES, STAMPS, RANGES;
 function applyInfo(info) {
   init(info);
   ({blockInfo: BLOCK_INFO, transitionGroups: TRANS_GROUPS, transitionOptionLabels: TRANS_OPTIONS,
-    riseOptionLabels: RISE_OPTIONS, motions: MOTIONS, moves: MOVES, fonts: FONTS, outlines: OUTLINES, borders: BORDERS,
+    riseOptionLabels: RISE_OPTIONS, motions: MOTIONS, textOptionLabels: TEXT_OPTIONS, moves: MOVES, fonts: FONTS, outlines: OUTLINES, borders: BORDERS,
     borderPresets: BORDER_PRESETS, borderDirections: BORDER_DIRECTIONS, secondTexts: SECOND_TEXTS, lanes: LANES,
     inversions: INVERSIONS, lifeStarts: LIFE_STARTS, pauseShows: PAUSE_SHOWS, sceneFrames: SCENE_FRAMES, stamps: STAMPS,
     ranges: RANGES} = info);
@@ -805,14 +805,14 @@ function addBlock(type, at = null) {
     state.drawFrame = 0;
   });
 }
-/** A random start picture from the server: always the same for a typed seed, else a lively one. */
-async function randomizeLife(b) {
+/** A random start picture from the server: always the same for a seed, or without one a lively one with a new seed. */
+async function randomizeLife(b, seed = '') {
   try {
-    const res = await fetch('/api/random-picture', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({density: b.density, seed: String(b.seed)})});
+    const res = await fetch('/api/random-picture', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({density: b.density, seed})});
     if (!res.ok) throw new Error((await res.json()).detail);
-    const {rows} = await res.json();
+    const data = await res.json();
     const block = blocks().find(x => x.id === b.id); // the block object may have been replaced meanwhile
-    if (block) edit(() => { block.grid = fromRows(rows); });
+    if (block) edit(() => { block.grid = fromRows(data.rows); block.seed = data.seed; });
   } catch (err) { showStatus(`Could not make a random picture: ${err.message}`, 'error', 4000); }
 }
 function deleteBlock(i) {
@@ -1111,7 +1111,8 @@ const secs = n => `≈ ${(n / fps()).toFixed(1)} s`;
 const duration = n => `<span class="time">${secs(n)}</span>`;
 const NUMERIC_KEYS = ['every', 'raise', 'step', 'hold', 'move', 'generations', 'skip', 'frames', 'swap', 'outline_blink',
   'border_dash', 'border_gap', 'border_speed', 'border_blink', 'invert_blink', 'invert_sweep', 'blink_every',
-  'length', 'paddle', 'start_length', 'margin'];
+  'length', 'paddle', 'start_length', 'margin', 'wave_length', 'wave_every', 'glitch_every'];
+const AUTO_KEYS = ['gap', 'wave_height']; // numbers that are chosen automatically if the field is empty
 
 const options = (names, value) => Object.entries(names).map(([k, v]) => `<option value="${k}" ${String(value) === k ? 'selected' : ''}>${v}</option>`).join('');
 /** One line of the inspector: name, control, and what follows it (a unit, a duration or a button). */
@@ -1126,6 +1127,18 @@ const checkField = (k, on, label) => `<label class="check"><input type="checkbox
 const group = (title, ...fields) => `<div class="group"><h3>${title}</h3>${fields.join('')}</div>`;
 const marginField = b => numberField('Playing field', 'margin', b.margin ?? 0, 'pixels in from the edge');
 
+const SEED_HINT = 'The seed decides everything random: the same seed always gives the same animation. It can be a number or any text.';
+const seedInput = (b, button) => field('Seed', `<input type="text" data-k="seed" value="${esc(b.seed)}" maxlength="40" placeholder="none" title="${SEED_HINT}">`, button);
+/** The seed of a block, if anything about it is random. */
+const seedField = b => (isRandom(b) ? seedInput(b, `<button class="ghost small" data-act="reseed" title="Take a new random seed. ${SEED_HINT}">Shuffle</button>`) : '');
+/** Settings that only some motions of a text have. */
+function motionFields(b) {
+  if (b.motion === 'wave') return selectField('Runs to the', 'from', {right: 'Left', left: 'Right'}, b.from) + numberField('Wave height', 'wave_height', b.wave_height, 'pixels', 'placeholder="auto"')
+    + numberField('Wave length', 'wave_length', b.wave_length, 'pixels') + framesField('A wave every', 'wave_every', b.wave_every);
+  if (b.motion === 'glitch') return framesField('Glitch every', 'glitch_every', b.glitch_every)
+    + selectField(TEXT_OPTIONS.glitch_strength[0], 'glitch_strength', TEXT_OPTIONS.glitch_strength[1], b.glitch_strength);
+  return '';
+}
 function fontFields(c) {
   const onGround = c.motion === 'jump' || c.motion === 'pixels';
   if (c.second === 'line') return numberField('Letter gap', 'gap', c.gap, 'pixels', 'placeholder="auto"');
@@ -1149,7 +1162,8 @@ function blockFields(b) {
         scrolls || b.motion === 'run' ? selectField('Enter from', 'from', {right: 'Right', left: 'Left'}, b.from) : '',
         scrolls ? numberField('Scroll by', 'step', b.step, 'pixels per frame') : '',
         MOVES.includes(b.motion) ? framesField('Move for', 'move', b.move) : '',
-        b.motion !== 'scroll_through' ? framesField({still: 'Show for', run: 'Stay for', jump: 'First stand for', pixels: 'First stand for'}[b.motion] || 'Then hold for', 'hold', b.hold, b.motion === 'still' ? 1 : undefined) : '',
+        b.motion !== 'scroll_through' ? framesField({still: 'Show for', glitch: 'Show for', run: 'Stay for', jump: 'First stand for', pixels: 'First stand for', wave: 'First stand for'}[b.motion] || 'Then hold for', 'hold', b.hold, ['still', 'glitch'].includes(b.motion) ? 1 : undefined) : '',
+        motionFields(b), seedField(b),
         scrolls ? '<p class="hint">Long texts need many frames: a show holds about ' + INFO.maxShowFrames + ' frames in all.</p>' : '',
         marginField(b));
   }
@@ -1158,7 +1172,8 @@ function blockFields(b) {
     const scene = SCENE_FRAMES[b.start];
     return group('Start', selectField('Start from', 'start', LIFE_STARTS, b.start),
       b.start === 'own' ? numberField('Density', 'density', b.density, 'share of lit pixels', 'step="0.05"')
-        + field('Seed', `<input type="text" data-k="seed" value="${esc(b.seed)}" placeholder="random">`) + '<button data-act="randomize">Fill start picture randomly</button>' : '',
+        + seedInput(b, '<button class="ghost small" data-act="newStart" title="Fill the start picture with a new, lively random one">Shuffle</button>')
+        + '<button data-act="randomize" title="The same seed and density always give the same picture">Fill start picture from the seed</button>' : '',
       scene ? `<p class="hint">Gliders that never collide. It repeats seamlessly after ${scene} generations.</p>` : '',
       numberField('Skip the first', 'skip', b.skip, 'generations'))
       + group('Course', framesField('Show for', 'generations', b.generations), numberField('Pace', 'every', b.every, 'generations per frame'),
@@ -1171,7 +1186,7 @@ function blockFields(b) {
       numberField('Pace', 'every', b.every, pong ? 'steps of the ball per frame' : 'steps of the snake per frame'),
       pong ? numberField('Paddles', 'paddle', b.paddle, 'pixels high') + checkField('net', b.net, 'Net in the middle')
         : numberField('Snake starts with', 'start_length', b.start_length, 'pixels'),
-      field('Seed', `<input type="text" data-k="seed" value="${esc(b.seed)}">`, '<button class="ghost small" data-act="newGame" title="Play another game">New game</button>'),
+      seedField(b),
       marginField(b))
       + group('Ending', selectField('At the end', 'ending', INFO.gameEndings[b.type], b.ending),
         pong && b.ending === 'fails' ? selectField('Who misses', 'loser', INFO.losers, b.loser) : '',
@@ -1188,7 +1203,7 @@ function blockFields(b) {
     });
     return group('Effect', selectField('Effect', 'effect', kinds, b.effect), `<p class="hint">${INFO.generators[b.effect][1]}</p>`,
       framesField('Play for', 'length', b.length), ...settings,
-      field('Seed', `<input type="text" data-k="seed" value="${esc(b.seed)}">`, '<button class="ghost small" data-act="newGame" title="Make it differently">Shuffle</button>'),
+      seedField(b),
       marginField(b), '<p class="hint">It loops without a jump: the last frame leads smoothly into the first.</p>');
   }
   return group('Pause', framesField('Pause for', 'frames', b.frames), selectField('Show', 'show', PAUSE_SHOWS, b.show),
@@ -1197,7 +1212,8 @@ function blockFields(b) {
 }
 
 function transitionOptionFields(t) {
-  return Object.entries(INFO.transitionOptions[t.type] || {}).map(([key, [standard, choices]]) => {
+  const unused = t.by === 'grains' ? ['bounces'] : []; // only letters bounce
+  return Object.entries(INFO.transitionOptions[t.type] || {}).filter(([key]) => !unused.includes(key)).map(([key, [standard, choices]]) => {
     const [label, names] = (t.type.startsWith('rise_') && RISE_OPTIONS[key]) || TRANS_OPTIONS[key], chosen = String(t[key] ?? standard);
     return field(label, `<select data-k="${key}">${choices.map(v => `<option value="${v}" ${v === chosen ? 'selected' : ''}>${names[v]}</option>`).join('')}</select>`);
   }).join('');
@@ -1212,7 +1228,6 @@ function setTransitionType(t, type) {
 const flashFrames = t => (t.type === 'flash' && Number(t.flashes) ? 2 * t.flashes - 1 : 1); // needed at least
 
 function transitionFields(t) {
-  const seeded = /dissolve|juggle|sand|snow/.test(t.type) || t.type === 'wipe' && t.edge === 'soft';
   const info = BLOCK_INFO[t.type], kinds = TRANS_GROUPS.find(([title]) => title === info.group)[1];
   const types = `<div class="type-grid">${kinds.map(k =>
     `<button class="${t.type === k ? 'active' : 'ghost'}" data-trans-type="${k}" title="${esc(BLOCK_INFO[k].description)}">${BLOCK_INFO[k].name}</button>`).join('')}</div>`;
@@ -1220,9 +1235,9 @@ function transitionFields(t) {
     framesField('Length', 'frames', t.frames, flashFrames(t), RANGES.transition_frames[1]) + (t.type.endsWith('sand') ? '<p class="hint">At most: it ends when every grain has landed.</p>' : ''),
     ['wipe', 'push'].includes(t.type) ? selectField('Direction', 'direction', {left: 'Left', right: 'Right', up: 'Up', down: 'Down'}, t.direction) : '',
     transitionOptionFields(t),
+    seedField(t),
     marginField(t),
-    checkField('take_looks', t.take_looks, 'Take the looks along (a border falls with the sand)'),
-    seeded ? '<button class="ghost" data-act="reseed">Shuffle randomness</button>' : '');
+    checkField('take_looks', t.take_looks, 'Take the looks along (a border falls with the sand)'));
 }
 
 /** Where a block gets its pictures from, in words. */
@@ -1276,8 +1291,7 @@ function pickerHtml() {
   const n = blocks().length, at = state.picker.at;
   const where = at >= n ? 'at the end of the show' : at === 0 ? 'at the start of the show' : `between block ${at} and block ${at + 1}`;
   const card = type => `<button class="pick" data-add="${type}" style="--block-color:${BLOCK_INFO[type].color}"><b>${BLOCK_INFO[type].name}</b><span>${esc(BLOCK_INFO[type].description || '')}</span></button>`;
-  const content = Object.keys(BLOCK_INFO).filter(type => BLOCK_INFO[type].group === 'Content');
-  const groups = [['Content', content], ...TRANS_GROUPS];
+  const groups = [...INFO.contentGroups, ...TRANS_GROUPS];
   return `<p class="hint">The new block goes ${where} (marked in the timeline). Transitions take their pictures from the blocks next to them.</p>
     ${groups.map(([title, kinds]) => `<div class="group"><h3>${title}</h3><div class="pick-grid">${kinds.map(card).join('')}</div></div>`).join('')}
     <button class="ghost" data-act="closePicker">Cancel</button>`;
@@ -1349,7 +1363,7 @@ function setupInspector() {
     c[k] = el.type === 'checkbox' ? el.checked
       : k === 'wrap' ? el.value === '1'
       : NUMERIC_KEYS.includes(k) ? num(el.value, lo, hi, c[k])
-      : k === 'gap' ? (el.value === '' ? '' : num(el.value, 0, 8, ''))
+      : AUTO_KEYS.includes(k) ? (el.value === '' ? '' : num(el.value, ...RANGES[k], ''))
       : k === 'density' ? num(el.value, 0.05, 0.8, 0.25)
       : el.value;
     if (k === 'second' && c.second === 'alternate') c.hold = Math.max(c.hold, 2 * c.swap); // long enough to see both
@@ -1391,9 +1405,9 @@ function setupInspector() {
     } else if (act === 'delete') deleteBlock(i);
     else if (act === 'deleteLook') deleteSegment(state.sel.id);
     else if (act === 'closePicker') closePicker();
-    else if (act === 'reseed') edit(() => { selBlock().seed = randSeed(); });
-    else if (act === 'randomize') randomizeLife(selBlock());
-    else if (act === 'newGame') edit(() => { selBlock().seed = String(randSeed()); });
+    else if (act === 'reseed') edit(() => { selBlock().seed = String(randSeed()); });
+    else if (act === 'newStart') randomizeLife(selBlock());
+    else if (act === 'randomize') randomizeLife(selBlock(), String(selBlock().seed));
   });
 
   $('#showSpeed').addEventListener('pointerdown', () => pushUndo());

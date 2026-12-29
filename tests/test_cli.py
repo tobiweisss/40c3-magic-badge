@@ -27,6 +27,8 @@ def test_shows_every_export_of_the_web_app(data, tmp_path, capsys):
         (["text", "HELLO", "--collapse", "snow", "--rise", "sand_slow"], "56 frames"),  # 12 + 14 + 16 + 14, no pauses needed
         (["text", "HELLO", "-a", "WORLD", "-B", "dashes", "--border-speed", "0.5", "--border-direction", "counterclockwise"], "12 frames"),
         (["text", "TWO", "-l", "LINES", "-m", "typewriter", "-H", "2", "-I", "blink", "--invert-blink", "4"], "10 frames"),
+        (["text", "HELLO", "-m", "wave", "-H", "0", "--wave-height", "2", "--wave-length", "20", "--wave-every", "8"], "24 frames"),
+        (["text", "HELLO", "-m", "glitch", "-H", "30", "--glitch-every", "8", "--glitch-strength", "strong"], "30 frames"),
         (["life", "gun"], "30 frames"),
         (["life", "crossing", "-I", "wipe"], "40 frames"),
         (["life", "--seed", "1", "-F", "20", "-e", "2", "-r"], "39 frames"),
@@ -66,3 +68,11 @@ def test_mistakes_are_explained(tmp_path):
         (file := tmp_path / "bad.json").write_text(content)
         with pytest.raises(SystemExit, match="Cannot read|cannot be used"):
             cli.main(["show", str(file), "-n"])
+
+
+def test_a_random_start_can_be_repeated(capsys):
+    cli.main(["life", "--dry-run"])
+    out = capsys.readouterr().out
+    seed = out.split("--seed ")[1].split()[0]
+    cli.main(["life", "--seed", seed, "--dry-run"])
+    assert capsys.readouterr().out == out

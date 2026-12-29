@@ -25,18 +25,19 @@ uv run badge-web
 Open <http://127.0.0.1:8000>. You build one **show**: a row of **blocks**, with **look lanes** below them. The show loops: after the last block comes the first.
 
 - **Content blocks**
-  - *Text:* four fonts, letter gap, outline (solid, marching ants, blinking). It stands still, scrolls, is typed, the letters run in and out or jump one after the other, or single pixels jump out of them. A second text can take turns with the first, or be a second line (in the small font). Long scrolling texts need many frames; the badge's own scrolling is not used.
+  - *Text:* four fonts, letter gap, outline (solid, marching ants, blinking). It stands still, scrolls, is typed, the letters run in and out or jump one after the other, single pixels jump out of them, the letters bob in a wave, or glitch now and then. A second text can take turns with the first, or be a second line (in the small font). Long scrolling texts need many frames; the badge's own scrolling is not used.
   - *Drawing:* your own frames
   - *Game of Life:* from your own or a random start picture, from the last picture of the block before, or one of three streams of gliders that never collide. It can show several generations per frame and play backwards.
   - *Pause:* holds how the block before ended, or how the block after begins.
   - *Pong* and *Snake:* games that play themselves. Optionally the player fails shortly before the end of the block (a paddle misses, the snake crashes) and the loser blinks. The same seed always plays the same game.
   - *Effect:* Matrix rain, a starfield (warp or sideways), fireworks, or an equalizer. Each loops without a jump; amount, tempo and a few more settings are yours to choose.
 - **Transition blocks** take their pictures from the blocks next to them (the marks < and > on the block show which), so transitions can follow each other directly, as long as there is a picture to go to. Text, sand collapse, juggle, sand rise and back to the text needs no pauses in between. If blocks wait for each other in a circle (for example a wipe straight into a collapse), the block is marked and the upload is blocked.
-  - *Transition:* wipe, push, dissolve, morph, juggle (the pixels hop to their new places), blinds, iris, flash. Most have settings, e.g. the edge of a wipe, the shape of an iris, the path of morphing pixels, or how high, in which order and how often juggled pixels hop and bounce.
+  - *Transition:* wipe, push, dissolve, morph, juggle (the pixels hop to their new places), blinds, iris, flash, glitch, letter rain (the new letters fall from above into their places). Most have settings, e.g. the edge of a wipe, the shape of an iris, the path of morphing pixels, or how high, in which order and how often juggled pixels hop and bounce.
   - *Collapse:* the picture falls down as fast sand, slow sand or snow and leaves a pile. You choose what falls first, how much snow stays, and whether wind blows it to one side.
   - *Rise:* the same three backwards, so the next picture rises from its pile.
 - **Playing field:** texts, games, effects, collapses, rises and juggling can keep 0 to 3 pixels away from the edge, for example to leave room for a border.
 - **Look lanes:** a border (solid, moving dashes, blinking), inversion (always, blinking, sweeping band) and blinking of the whole display. Each end of a look is attached to the start or end of a block, optionally shifted by a few frames, and the look runs on smoothly across the blocks. You choose the length, gap, direction and speed of the dashes (marching ants and chasing lines are presets), and how fast things blink and sweep. A transition can *take the looks along*, so a border falls with the sand.
+- **Seeds:** whatever is random in a block (games, effects, glitches, falling grains, ...) is decided by its seed, which you can see and edit. The same seed and settings always give the same animation, so note it down to get a certain one again; *Shuffle* takes a new one.
 - **Whole show:** speed, brightness
 - **Preview speed:** the published frame rates are rough. If your badge plays faster or slower, open *Preview faster or slower than the badge?* below the timeline and tap along with the badge; the preview then uses the measured speed.
 
@@ -53,6 +54,7 @@ uv run badge text "Hello" --motion jump --border ants
 uv run badge text "Hello" --collapse sand_slow --rise snow
 uv run badge text "Hello" --border solid --blink 20
 uv run badge text "Hello" --alternate "World" --swap 4
+uv run badge text "Hello" --motion wave     # or glitch
 uv run badge text "Two" --second-line "lines" --motion typewriter
 uv run badge text "Hello" --border dashes --border-dash 8 --border-gap 4 --border-speed 2 --border-direction counterclockwise
 uv run badge life                               # a lively random start

@@ -25,7 +25,7 @@ export const toRows = g => g.map(r => r.join(''));
 export const fromRows = rows => rows.map(r => [...r].map(c => (c === '1' ? 1 : 0)));
 export const gridKey = g => g.map(r => r.join('')).join('|');
 export const uid = () => Math.random().toString(36).slice(2, 10);
-export const randSeed = () => Math.floor(Math.random() * 1e9);
+export const randSeed = () => Math.floor(Math.random() * 1e6);
 export const patternFromRows = rows => rows.map(r => [...r].map(c => (c === '#' ? 1 : 0)));
 export const flipH = g => g.map(r => r.slice().reverse());
 export const flipV = g => g.slice().reverse().map(r => r.slice());
@@ -50,6 +50,8 @@ export function validGrid(g, w = W) {
 
 /* ================================================================ blocks, looks and shows */
 export const isTransition = b => INFO.transitions.includes(b?.type);
+/** Whether the frames of a block depend on its seed. */
+export const isRandom = b => (INFO.randomWhen[b.type] || []).some(when => Object.entries(when).every(([k, v]) => b[k] === v));
 export const blockName = type => {
   const info = INFO.blockInfo[type];
   return type.startsWith('rise_') ? `Rise: ${info.name}` : info.group === 'Collapse' ? `Collapse: ${info.name}` : info.name;
@@ -59,8 +61,7 @@ export function newBlock(type) {
   const b = {id: uid(), type, ...structuredClone(INFO.blockDefaults[type])};
   if (type === 'drawing') b.frames = [blank()];
   if (type === 'life') b.grid = blank();
-  if (['pong', 'snake', 'generator'].includes(type)) b.seed = String(randSeed()); // every new one plays differently
-  if (isTransition(b)) b.seed = randSeed();
+  if (['pong', 'snake', 'generator'].includes(type) || isTransition(b)) b.seed = String(randSeed()); // every new one is different
   return b;
 }
 /** The border presets are certain dashes; the editor shows their settings. */

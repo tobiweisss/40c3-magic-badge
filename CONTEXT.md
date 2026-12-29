@@ -43,6 +43,13 @@ A block in which the previous picture falls into a pile (start from previous, ow
 A block that holds the previous end or the next start for some frames.
 _Avoid_: Hold (the name in the data), still
 
+**Simulation**:
+A block that computes its pictures step by step from rules: Game of Life, Pong and Snake.
+_Avoid_: Game (only Pong and Snake are games)
+
+**Seed**:
+A number or text that decides everything random in a block. The same seed and settings always give the same frames.
+
 **Playing field**:
 The area a game, effect, collapse, rise or jumping text uses: the display minus a **margin** of 0–3 pixels. A border does not change it.
 

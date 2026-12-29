@@ -337,6 +337,67 @@ def test_jumping_texts_stay_in_their_playing_field(motion):
     assert not any(any(f[y]) for f in frames for y in (H - 2, H - 1)) and any(frames[0][H - 3])
 
 
+def columns(frame):
+    return ["".join(str(row[x]) for row in frame).strip("0") for x in range(W)]
+
+
+@pytest.mark.parametrize("font", FONTS)
+def test_waves_repeat_without_a_jump(font):
+    clip = text("HELLO", font=font, motion="wave", hold=0, move=24, wave_every=12)
+    frames = plan(clip).frames
+    assert len(frames) == 24 and frames[:12] == frames[12:] and len({str(f) for f in frames[:12]}) > 4
+    still = plan(text("HELLO", font=font)).frames[0]
+    assert all(columns(f) == columns(still) for f in frames)  # letters stay whole and do not leave the display
+
+
+def test_waves_swell_from_standing_letters():
+    still = plan(text()).frames[0]
+    frames = plan(text(motion="wave", hold=3, move=24)).frames
+    assert len(frames) == 27 and frames[:4] == [still] * 4 and still not in frames[6:22]
+
+
+def test_waves_run_to_the_chosen_side_as_high_as_chosen():
+    settings = {"motion": "wave", "hold": 0, "move": 12, "font": "small"}
+    for side, step in (("right", -1), ("left", 1)):
+        frames = plan(text("H" * 10, wave_length=44, **settings, **{"from": side})).frames
+        crests = [[x for x, v in enumerate(f[0]) if v] for f in frames]  # letters that touch the upper edge
+        moves = [sum(b) / len(b) - sum(a) / len(a) for a, b in zip(crests, crests[1:]) if a and b]
+        assert sum(m * step > 0 for m in moves) >= 8  # else it enters again on the other side
+    tops = {h: min(y for f in plan(text(**settings, wave_height=h)).frames for y in range(H) if any(f[y])) for h in (1, 2, 3)}
+    assert tops == {1: 2, 2: 1, 3: 0}
+
+
+@pytest.mark.parametrize("strength", fx.GLITCHES)
+def test_glitches_are_short_and_leave_the_ends_clear(strength):
+    still = plan(text()).frames[0]
+    for seed in range(20):
+        frames = plan(text(motion="glitch", hold=60, glitch_strength=strength, seed=seed)).frames
+        disturbed = [f != still for f in frames]
+        assert len(frames) == 60 and not disturbed[0] and not disturbed[-1] and 6 <= sum(disturbed) <= 24
+    assert plan(text(motion="glitch", hold=1)).frames == [still]
+
+
+def test_strong_glitches_disturb_more_than_light_ones():
+    still = plan(text()).frames[0]
+
+    def changed(strength):
+        frames = plan(text(motion="glitch", hold=200, glitch_strength=strength)).frames
+        return sum(a != b for f in frames for r, s in zip(f, still) for a, b in zip(r, s))
+
+    assert changed("light") < changed("medium") < changed("strong")
+
+
+def test_texts_change_during_a_glitch():
+    first, second = (plan(text(content)).frames[0] for content in ("ABC", "WXYZ"))
+    frames = plan(text("ABC", motion="glitch", second="alternate", text2="WXYZ", swap=20, hold=40, glitch_every=100)).frames
+    assert frames[0] == first and frames[-1] == second and frames[19] != first and frames[20] != second
+
+
+def test_waves_stay_in_their_playing_field():
+    frames = plan(text(motion="wave", hold=0, move=24, margin=1)).frames
+    assert not any(any(f[0]) or any(f[H - 1]) for f in frames) and any(any(f[1]) for f in frames)
+
+
 @pytest.mark.parametrize("motion", tl.TEXT_MOTIONS)
 @pytest.mark.parametrize("second", tl.SECOND_TEXTS)
 def test_every_motion_works_with_two_texts(motion, second):
@@ -360,7 +421,7 @@ def test_every_combination_compiles(content):
         assert {v for f in frames for row in f for v in row} <= {0, 1}
 
 
-@pytest.mark.parametrize("key", ["font", "outline", "from", "motion", "second"])
+@pytest.mark.parametrize("key", ["font", "outline", "from", "motion", "second", *tl.TEXT_OPTIONS])
 def test_unknown_options_are_refused(key):
     with pytest.raises(ValueError, match="unknown"):
         plan(text(motion="scroll_in") | {key: "sparkles"})
@@ -394,6 +455,77 @@ def test_every_setting_of_a_transition_has_an_effect(kind, key, value):
             got = change(kind, before, after, n, **{key: value})
             assert 1 <= len(got) <= n and all(len(f) == H and {len(row) for row in f} == {W} for f in got)
             assert len(got) == n or "sand" in kind or BLANK in (before, after)
+
+
+def parts_of(frame):
+    return [len(line) for line in fx._letters_of(fx.to_pixels(frame))]
+
+
+@pytest.mark.parametrize("font", FONTS)
+def test_letters_are_found_in_pictures(font):
+    assert parts_of(plan(text("Hi jÄ!", font=font)).frames[0]) == [0, 5]
+    for border in ("solid", "dashes") if font != "large" else ():  # its outline lies on the border
+        taken = plan(text("HELLO", font=font, outline="solid"), looks=whole("border", style=border)).frames[0]
+        assert parts_of(taken) == [1, 5]  # as a transition gets it that takes the looks along
+
+
+def test_letters_are_found_in_two_lines():
+    assert parts_of(plan(text("HELLO", second="line", text2="YOU")).frames[0]) == [0, 3, 5]
+    assert parts_of(BLANK) == [0, 0]
+
+
+@pytest.mark.parametrize("by, start, old", list(itertools.product(*(tl.TRANSITION_OPTIONS["rain"][k][1] for k in ("by", "start", "old")))))
+def test_rain_fills_the_new_picture(by, start, old):
+    a, b = picture("HELLO"), picture("BADGE")
+    for before in (a, BLANK):
+        frames = change("rain", before, b, 30, by=by, start=start, old=old, bounces="0")
+        assert len(frames) == 30
+        assert sum(x != y for row, other in zip(frames[-1], b) for x, y in zip(row, other)) <= 40  # the last ones are landing
+        missing = [sum(y > x for row, other in zip(f, b) for x, y in zip(row, other)) for f in frames]
+        assert missing[0] > missing[-1]
+    first = change("rain", a, b, 30, by=by, start=start, old=old)[0]
+    assert (first == BLANK) == (old == "gone")
+
+
+def test_rain_begins_at_the_chosen_side():
+    for by in ("letters", "grains"):
+        first = {}
+        for side in ("left", "right", "middle"):
+            frames = change("rain", BLANK, picture("HELLO HI"), 40, by=by, start=side)
+            first[side] = middle([[int(any(f[y][x] for f in frames[:7])) for x in range(W)] for y in range(H)])
+        assert first["left"] < W / 3 < first["middle"] < W * 2 / 3 < first["right"]
+
+
+def test_the_lower_line_falls_first():
+    whole = plan(text("HELLO", second="line", text2="WORLD")).frames[0]
+    frames = change("rain", BLANK, whole, 40, bounces="0") + [whole]
+    done = [next(i for i, f in enumerate(frames) if f[rows] == whole[rows]) for rows in (slice(6, H), slice(0, 5))]
+    assert done[0] < done[1]
+
+
+def test_a_covered_picture_leaves_nothing_behind():
+    full = [[1] * W for _ in range(H)]
+    for by in ("letters", "grains"):
+        frames = change("rain", full, picture("HELLO"), 40, by=by, old="covered", bounces="0")
+        left = [lit(f) for f in frames]
+        assert left[0] > W * H * 0.8 and left[-1] < lit(picture("HELLO")) + W * H / 8  # the last one is landing
+
+
+def test_a_glitch_leads_from_one_picture_to_the_other():
+    a, b = picture("HELLO"), picture("BADGE")
+
+    def differing(frame, other):
+        return sum(x != y for row, o in zip(frame, other) for x, y in zip(row, o))
+
+    for way, seed in itertools.product(("torn", "flicker", "once"), range(10)):
+        frames = change("glitch", a, b, 40, change=way, seed=seed, strength="light")
+        assert all(differing(f, a) < differing(f, b) for f in frames[:3])
+        assert all(differing(f, b) < differing(f, a) for f in frames[-3:])
+        assert frames == change("glitch", a, b, 40, change=way, seed=seed, strength="light")
+        assert frames != change("glitch", a, b, 40, change=way, seed=seed + 1, strength="light")
+        nearer = [differing(f, b) < differing(f, a) for f in frames]
+        assert way != "once" or nearer == [False] * 20 + [True] * 20
+        assert way != "flicker" or sum(x != y for x, y in zip(nearer, nearer[1:])) > 1
 
 
 @pytest.mark.parametrize("kind", tl.TRANSITION_OPTIONS)

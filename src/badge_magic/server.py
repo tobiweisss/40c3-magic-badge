@@ -47,9 +47,9 @@ def info():
 
 @app.post("/api/random-picture")
 def random_picture(body: dict):
-    """A random start picture for the Game of Life: {"density": 0.25, "seed": ""} -> {"rows": [...]}."""
+    """A random start picture for the Game of Life: {"density": 0.25, "seed": ""} -> {"rows": [...], "seed": "123"}."""
     try:
-        return {"rows": catalogue.random_picture(body.get("density", 0.25), body.get("seed", ""))}
+        return catalogue.random_picture(body.get("density", 0.25), body.get("seed", ""))
     except (TypeError, ValueError) as e:
         raise HTTPException(400, str(e)) from e
 

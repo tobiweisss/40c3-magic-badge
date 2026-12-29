@@ -41,6 +41,12 @@ A "text" block can have a second text, "text2". With "second": "alternate", both
 "swap" frames, while the text stands in its place, jumps, or scrolls through. With "second": "line",
 it is a second line. Two lines need the small font and fill the display, so there is no outline.
 
+The motions of a text and their settings: "hold" and "move" are frames in which it stands and moves;
+"wave" and "glitch" have more (TEXT_OPTIONS and RANGES).
+
+A "seed" decides everything random in a block; the same seed always makes the same frames. It is a number
+or any other text.
+
 A "pong" or "snake" block is a game that plays itself (see games.py). With "ending": "fails" the player
 fails at the end of the block. A "generator" block makes Matrix rain, a starfield, fireworks or an
 equalizer that loops without a jump (see generators.py).
@@ -74,6 +80,7 @@ RANGES = {
     "transition_frames": (1, 60), "swap": (1, 100), "outline_blink": (2, 60), "border_dash": (1, 50),
     "border_gap": (1, 50), "border_speed": (0, 8), "border_blink": (2, 60), "invert_blink": (2, 60),
     "invert_sweep": (8, 120),
+    "wave_height": (1, 5), "wave_length": (8, 120), "wave_every": (4, 60), "glitch_every": (4, 100),
     "length": (20, MAX_TOTAL_FRAMES), "paddle": (2, 5), "start_length": (2, 20), "margin": (0, 3),
     "offset": (-MAX_TOTAL_FRAMES, MAX_TOTAL_FRAMES), "blink_every": (2, 60),
 }  # fmt: skip
@@ -88,14 +95,19 @@ CONTENT_TYPES = ("text", "drawing", "life", "hold", *MADE)
 SIDES = ("left", "right")
 EDGES = ("start", "end")  # where an end of a look segment is attached to its block  # where a text comes from
 SECOND_TEXTS = ("alternate", "line")
-TEXT_MOTIONS = ("still", "scroll_in", "scroll_through", "typewriter", "run", "jump", "pixels")
+TEXT_MOTIONS = ("still", "scroll_in", "scroll_through", "typewriter", "run", "jump", "pixels", "wave", "glitch")
+# Settings of text motions with a choice: name -> (default, choices)
+TEXT_OPTIONS = {
+    "glitch_strength": ("medium", tuple(effects.GLITCHES)),
+}
 RISES = tuple(f"rise_{kind}" for kind in FALLS)
-CHANGES = ("wipe", "push", "dissolve", "morph", "juggle", "blinds", "iris", "flash")  # from the previous into the next
+# from the previous into the next
+CHANGES = ("wipe", "push", "dissolve", "morph", "juggle", "blinds", "iris", "flash", "glitch", "rain")
 TRANSITIONS = (*CHANGES, *FALLS, *RISES)
 BLOCK_TYPES = (*CONTENT_TYPES, *TRANSITIONS)
 DIRECTIONS = ("left", "right", "up", "down")
 DEFAULT_TRANSITION_FRAMES = {"wipe": 5, "push": 5, "dissolve": 5, "morph": 6, "juggle": 16, "blinds": 4,
-                             "iris": 5, "flash": 2, "sand": 12, "sand_slow": 14, "snow": 14,
+                             "iris": 5, "flash": 2, "glitch": 8, "rain": 16, "sand": 12, "sand_slow": 14, "snow": 14,
                              "rise_sand": 12, "rise_sand_slow": 14, "rise_snow": 14}  # fmt: skip
 
 # Further settings by type of transition: name -> (default, choices)
@@ -116,6 +128,13 @@ TRANSITION_OPTIONS = {
     "blinds": {"stripes": ("horizontal", ("horizontal", "vertical")), "width": ("3", ("2", "3", "4", "5", "8"))},
     "iris": {"motion": ("open", ("open", "close")), "shape": ("circle", ("circle", "diamond", "rectangle"))},
     "flash": {"flashes": ("classic", ("classic", "1", "2", "3", "4", "5"))},
+    "glitch": {"change": ("torn", ("torn", "flicker", "once")), "strength": ("medium", tuple(effects.GLITCHES))},
+    "rain": {
+        "by": ("letters", ("letters", "grains")),
+        "start": ("left", ("left", "right", "middle", "random")),
+        "bounces": ("1", ("0", "1", "2")),
+        "old": ("falls", ("falls", "covered", "gone")),
+    },
     # "start" is the part of the picture that falls first, or appears first
     "sand": _WIND,
     "sand_slow": {"start": ("bottom", _SIDES)} | _WIND,
@@ -146,12 +165,39 @@ def _float(d: dict, key: str, default: float, lo: float, hi: float) -> float:
     return max(lo, min(hi, v))
 
 
+def seed_from(text) -> int:
+    """A seed from what was typed: a number as it is, other text hashed."""
+    s = str(text).strip()
+    try:
+        return int(s) % 2**32
+    except ValueError:
+        h = 2166136261
+        for ch in s:
+            h = ((h ^ ord(ch)) * 16777619) % 2**32
+        return h
+
+
+def seed_of(d: dict) -> int:
+    seed = d.get("seed")
+    return 1 if seed is None or not str(seed).strip() else seed_from(seed)
+
+
 def _choice(d: dict, key: str, options: tuple[str, ...]) -> str | None:
     """One of the options, or None if it is not set."""
     value = d.get(key) or "none"
     if value != "none" and value not in options:
         raise ValueError(f"unknown {key} {value!r}")
     return None if value == "none" else value
+
+
+def _options(d: dict, known: dict[str, tuple[str, tuple[str, ...]]]) -> dict[str, str]:
+    """Settings that always have a value: name -> (default, choices)."""
+    options = {}
+    for key, (default, choices) in known.items():
+        options[key] = str(d.get(key) or default)
+        if options[key] not in choices:
+            raise ValueError(f"unknown {key} {options[key]!r}")
+    return options
 
 
 def _grid(rows) -> Grid:
@@ -216,6 +262,7 @@ def _text_block(c: dict, margin: int) -> list[Grid]:
 
     step, hold, move = _int(c, "step", 3, *RANGES["step"]), _int(c, "hold", 6, *RANGES["hold"]), _int(c, "move", 24, *RANGES["move"])
     swap = _int(c, "swap", 6, *RANGES["swap"])
+    options = _options(c, TEXT_OPTIONS)
     from_right = _choice(c, "from", SIDES) != "left"
     start = W - left + around if from_right else -(right + around)  # just outside the display
     towards = -step if from_right else step
@@ -227,7 +274,7 @@ def _text_block(c: dict, margin: int) -> list[Grid]:
     def standing(n: int) -> list[Pixels]:
         return [whole[turn(i)] for i in range(n)]
 
-    if motion == "still" or not letters[0]:
+    if motion in ("still", "glitch") or not letters[0]:
         pictures = standing(max(1, hold))
     elif motion == "scroll_in":
         pictures = [shifted(whole[0], dx) for dx in range(start, 0, towards)] + standing(hold + 1)
@@ -246,13 +293,20 @@ def _text_block(c: dict, margin: int) -> list[Grid]:
                 return [set()] * (hold + move)
             if motion == "jump":
                 return effects.jump(ls, hold, move, inset)
-            return effects.pixels(ls, hold, move, inset, random.Random(1))
+            if motion == "wave":
+                high = None if c.get("wave_height") in (None, "") else _int(c, "wave_height", 2, *RANGES["wave_height"])
+                length, every = _int(c, "wave_length", 30, *RANGES["wave_length"]), _int(c, "wave_every", 12, *RANGES["wave_every"])
+                return effects.wave(ls, hold, move, inset, high, length, every, from_right)
+            return effects.pixels(ls, hold, move, inset, random.Random(seed_of(c)))
 
         both = [moved(ls) for ls in letters]
         pictures = [both[turn(i)][i] for i in range(hold + move)]
     if style:
         blink = _int(c, "outline_blink", 8, *RANGES["outline_blink"])
         pictures = [effects.outline(p, style, i, len(pictures), blink) for i, p in enumerate(pictures)]
+    if motion == "glitch":
+        changes = [i for i in range(1, len(pictures)) if turn(i) != turn(i - 1)]
+        pictures = effects.glitch(pictures, _int(c, "glitch_every", 10, *RANGES["glitch_every"]), options["glitch_strength"], random.Random(seed_of(c)), changes)
     return [to_grid(p) for p in pictures]
 
 
@@ -340,12 +394,7 @@ def _lit(g: Grid) -> list[tuple[int, int]]:
 
 def transition_options(t: dict, kind: str) -> dict[str, str]:
     """The settings of a transition besides frames, direction and seed."""
-    options = {}
-    for key, (default, choices) in TRANSITION_OPTIONS.get(kind, {}).items():
-        options[key] = str(t.get(key) or default)
-        if options[key] not in choices:
-            raise ValueError(f"unknown {key} {options[key]!r}")
-    return options
+    return _options(t, TRANSITION_OPTIONS.get(kind, {}))
 
 
 def transition(t: dict, a: Grid, b: Grid, inset: int = 0) -> list[Grid]:
@@ -361,7 +410,7 @@ def transition(t: dict, a: Grid, b: Grid, inset: int = 0) -> list[Grid]:
     if direction not in DIRECTIONS:
         raise ValueError(f"unknown direction {direction!r}")
     options = transition_options(t, kind)
-    rng = random.Random(_int(t, "seed", 1, 0, 2**31))
+    rng = random.Random(seed_of(t))
     if kind in FALLS or kind in RISES:
         options["wind"] = {"none": 0, "left": -1, "right": 1}[options["wind"]]
         if "stays" in options:
@@ -373,6 +422,10 @@ def transition(t: dict, a: Grid, b: Grid, inset: int = 0) -> list[Grid]:
         return effects.collapse(kind.removeprefix("rise_"), b, n, rng, inset, **options)[::-1]
     if kind == "juggle":
         return effects.juggle(a, b, n, rng, inset, **options | {"bounces": int(options["bounces"])})
+    if kind == "glitch":
+        return effects.glitch_over(a, b, n, rng, **options)
+    if kind == "rain":
+        return effects.rain(a, b, n, rng, **options | {"bounces": int(options["bounces"])})
     ts = [(k + 1) / (n + 1) for k in range(n)]
     if kind == "wipe":
         return _wipe(a, b, ts, direction, options["edge"], rng)
