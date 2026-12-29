@@ -21,11 +21,11 @@ const esc = s => String(s).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;',
 
 // Names and options of the editor, from the server (catalogue.py).
 let CLIP_INFO, TRANS_INFO, TRANS_GROUPS, TRANS_OPTIONS, RISE_OPTIONS, MOTIONS, MOVES, FONTS, OUTLINES;
-let BORDERS, BORDER_PRESETS, BORDER_DIRECTIONS, INVERSIONS, SECOND_TEXTS, LIFE_STARTS, PAUSE_SHOWS, SCENE_FRAMES, STAMPS, RANGES;
+let TEXT_OPTIONS, BORDERS, BORDER_PRESETS, BORDER_DIRECTIONS, INVERSIONS, SECOND_TEXTS, LIFE_STARTS, PAUSE_SHOWS, SCENE_FRAMES, STAMPS, RANGES;
 function applyInfo(info) {
   init(info);
   ({clipInfo: CLIP_INFO, transitionInfo: TRANS_INFO, transitionGroups: TRANS_GROUPS, transitionOptionLabels: TRANS_OPTIONS,
-    riseOptionLabels: RISE_OPTIONS, motions: MOTIONS, moves: MOVES, fonts: FONTS, outlines: OUTLINES, borders: BORDERS,
+    riseOptionLabels: RISE_OPTIONS, motions: MOTIONS, textOptionLabels: TEXT_OPTIONS, moves: MOVES, fonts: FONTS, outlines: OUTLINES, borders: BORDERS,
     borderPresets: BORDER_PRESETS, borderDirections: BORDER_DIRECTIONS, secondTexts: SECOND_TEXTS,
     inversions: INVERSIONS, lifeStarts: LIFE_STARTS, pauseShows: PAUSE_SHOWS, sceneFrames: SCENE_FRAMES, stamps: STAMPS,
     ranges: RANGES} = info);
@@ -597,6 +597,9 @@ function setupTimeline() {
   });
   track.addEventListener('dragend', () => { mark(-1); dragFrom = null; releaseRedraw(); });
 
+  $('#addClipMenu [data-clip="cancel"]').insertAdjacentHTML('beforebegin', INFO.clipGroups.map(([heading, types]) =>
+    `<div class="clip-group" role="group" aria-label="${heading || 'Clips'}">${heading ? `<span class="muted">${heading}:</span>` : ''}${types.map(t =>
+      `<button data-clip="${t}">${CLIP_INFO[t].icon} ${CLIP_INFO[t].name}</button>`).join('')}</div>`).join(''));
   const toggle = (menu, other) => { $(other).hidden = true; $(menu).hidden = !$(menu).hidden; };
   $('#addClipBtn').addEventListener('click', () => toggle('#addClipMenu', '#templateMenu'));
   $('#templateBtn').addEventListener('click', () => toggle('#templateMenu', '#addClipMenu'));
@@ -987,7 +990,8 @@ const secs = n => `≈ ${(n / fps()).toFixed(1)} s`;
 const duration = n => `<span class="time">${secs(n)}</span>`;
 const NUMERIC_KEYS = ['every', 'raise', 'step', 'hold', 'move', 'generations', 'skip', 'frames', 'speed', 'swap', 'outline_blink',
   'border_dash', 'border_gap', 'border_speed', 'border_blink', 'invert_blink', 'invert_sweep',
-  'length', 'paddle', 'start_length'];
+  'length', 'paddle', 'start_length', 'wave_length', 'wave_every', 'glitch_every'];
+const AUTO_KEYS = ['gap', 'wave_height']; // numbers that are chosen automatically if the field is empty
 
 const options = (names, value) => Object.entries(names).map(([k, v]) => `<option value="${k}" ${String(value) === k ? 'selected' : ''}>${v}</option>`).join('');
 /** One line of the inspector: name, control, and what follows it (a unit, a duration or a button). */
@@ -1008,6 +1012,15 @@ function fontFields(c) {
   if (c.second === 'line') return numberField('Letter gap', 'gap', c.gap, 'pixels', 'placeholder="auto"');
   return [selectField('Font', 'font', FONTS, c.font), numberField('Letter gap', 'gap', c.gap, 'pixels', 'placeholder="auto"'),
     onGround ? '' : numberField('Raise by', 'raise', c.raise, 'pixels')].join('');
+}
+/** Settings that only some motions of a text have. */
+function motionFields(c) {
+  const pick = k => selectField(TEXT_OPTIONS[k][0], k, TEXT_OPTIONS[k][1], c[k]);
+  const shuffle = '<button class="ghost" data-act="shuffle">🎲 Shuffle randomness</button>';
+  if (c.motion === 'wave') return selectField('Runs to the', 'from', {right: 'Left', left: 'Right'}, c.from) + numberField('Wave height', 'wave_height', c.wave_height, 'pixels', 'placeholder="auto"')
+    + numberField('Wave length', 'wave_length', c.wave_length, 'pixels') + framesField('A wave every', 'wave_every', c.wave_every);
+  if (c.motion === 'glitch') return framesField('Glitch every', 'glitch_every', c.glitch_every) + pick('glitch_strength') + shuffle;
+  return c.motion === 'pixels' ? shuffle : '';
 }
 const TURNS_HINT = 'The texts take turns while they stand still, so let them stand for longer than one swap.';
 function secondTextFields(c) {
@@ -1054,7 +1067,8 @@ function inspectorForClip(c, i) {
         scrolls || c.motion === 'run' ? selectField('Enter from', 'from', {right: 'Right', left: 'Left'}, c.from) : '',
         scrolls ? numberField('Scroll by', 'step', c.step, 'pixels per frame') : '',
         MOVES.includes(c.motion) ? framesField('Move for', 'move', c.move) : '',
-        c.motion !== 'scroll_through' ? framesField({still: 'Show for', run: 'Stay for', jump: 'First stand for', pixels: 'First stand for'}[c.motion] || 'Then hold for', 'hold', c.hold, c.motion === 'still' ? 1 : undefined) : '',
+        c.motion !== 'scroll_through' ? framesField({still: 'Show for', glitch: 'Show for', run: 'Stay for', jump: 'First stand for', pixels: 'First stand for', wave: 'First stand for'}[c.motion] || 'Then hold for', 'hold', c.hold, ['still', 'glitch'].includes(c.motion) ? 1 : undefined) : '',
+        motionFields(c),
         scrolls ? '<p class="hint">Long texts need many frames here. A <em>Scrolling text</em> clip has no frame limit.</p>' : '');
   } else if (c.type === 'ticker') {
     body = group('Text', textField(c, INFO.maxTickerText), fontFields(c), c.custom ? '<button class="ghost" data-act="resetTicker">Reset picture to text</button>' : '')
@@ -1113,7 +1127,8 @@ function inspectorForClip(c, i) {
 }
 
 function transitionFields(t) {
-  return Object.entries(INFO.transitionOptions[t.type] || {}).map(([key, [standard, choices]]) => {
+  const unused = t.by === 'grains' ? ['bounces'] : []; // only letters bounce
+  return Object.entries(INFO.transitionOptions[t.type] || {}).filter(([key]) => !unused.includes(key)).map(([key, [standard, choices]]) => {
     const [label, names] = (t.type.startsWith('rise_') && RISE_OPTIONS[key]) || TRANS_OPTIONS[key], chosen = String(t[key] ?? standard);
     return field(label, `<select data-tk="${key}">${choices.map(v => `<option value="${v}" ${v === chosen ? 'selected' : ''}>${names[v]}</option>`).join('')}</select>`);
   }).join('');
@@ -1130,7 +1145,8 @@ function inspectorForTransition(t, isLoop) {
   t ||= {type: 'cut'};
   const before = clips()[isLoop ? clips().length - 1 : state.sel.index - 1];
   const pileAppears = t.type.startsWith('rise_') && !showsNext(before);
-  const seeded = /dissolve|juggle|sand|snow/.test(t.type) || t.type === 'wipe' && t.edge === 'soft';
+  const seeded = /dissolve|juggle|glitch|sand|snow/.test(t.type) || t.type === 'wipe' && t.edge === 'soft'
+    || t.type === 'rain' && (t.by === 'grains' || t.start === 'random');
   const types = TRANS_GROUPS.map(([title, kinds]) => `${title && `<h4>${title}</h4>`}<div class="type-grid">${kinds.map(k =>
     `<button class="${t.type === k ? 'active' : 'ghost'}" data-trans-type="${k}" title="${TRANS_INFO[k][2]}"><span>${TRANS_INFO[k][0]}</span>${TRANS_INFO[k][1]}</button>`).join('')}</div>`).join('');
   const settings = t.type === 'cut' ? '' : group(transName(t.type),
@@ -1201,7 +1217,7 @@ function setupInspector() {
       if (!like) c[k] = el.type === 'checkbox' ? el.checked
         : k === 'wrap' ? el.value === '1'
         : NUMERIC_KEYS.includes(k) ? num(el.value, Number(el.min), Number(el.max), c[k])
-        : k === 'gap' ? (el.value === '' ? '' : num(el.value, 0, 8, ''))
+        : AUTO_KEYS.includes(k) ? (el.value === '' ? '' : num(el.value, ...RANGES[k], ''))
         : k === 'density' ? num(el.value, 0.05, 0.8, 0.25)
         : el.value;
       if (k === 'second' && c.second === 'alternate') c.hold = Math.max(c.hold, 2 * c.swap); // long enough to see both
@@ -1255,6 +1271,7 @@ function setupInspector() {
     });
     else if (act === 'reseed') edit(() => { currentTransition(true).seed = randSeed(); });
     else if (act === 'randomize') randomizeLife(selClip());
+    else if (act === 'shuffle') edit(() => { selClip().seed = randSeed(); });
     else if (act === 'newGame') edit(() => { selClip().seed = String(randSeed()); });
     else if (act === 'resetTicker') { const c = selClip(); edit(() => { c.custom = false; }); scheduleTextImage(c); }
   });

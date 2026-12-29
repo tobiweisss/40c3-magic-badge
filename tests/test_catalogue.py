@@ -19,6 +19,11 @@ def test_info_is_json_and_knows_the_limits():
     assert set(info["templates"]) == set(catalogue.TEMPLATES)
 
 
+def test_games_have_their_own_group():
+    groups = dict(catalogue.info()["clipGroups"])
+    assert groups["Games"] == ["life", "pong", "snake"] and not set(groups["Games"]) & set(groups[""])
+
+
 def test_the_largest_show_fits_into_the_badge():
     frames = catalogue.info()["maxShowFrames"]
     pause = {"type": "hold", "frames": frames}

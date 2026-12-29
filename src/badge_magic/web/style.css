@@ -312,6 +312,8 @@ span.trans.joint.fixed:hover { background: none; }
 
 .add-clip { flex: none; align-self: center; border-style: dashed; background: transparent; }
 .add-clip-menu { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin-bottom: 10px; }
+.clip-group { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.clip-group + .clip-group { border-left: 1px solid var(--border); margin-left: 6px; padding-left: 12px; }
 
 /* inspector */
 .insp-section { position: relative; }

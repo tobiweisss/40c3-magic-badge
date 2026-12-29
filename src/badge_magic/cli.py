@@ -15,6 +15,10 @@ from .show import compile_show
 from .uploader import CONNECTIONS, UploadError, upload_to_badge
 
 SPEED = {"text": 7, "life": 6}
+MOTION_NUMBERS = {  # settings of text motions: name -> help
+    "wave_height": "pixels up and down (default: as fits)", "wave_length": "pixels from wave to wave (default: 30)",
+    "wave_every": "frames per wave (default: 12)", "glitch_every": "frames from glitch to glitch (default: 10)",
+}  # fmt: skip
 LOOK = ("border", "invert", *tl.LOOK_DEFAULTS)
 
 
@@ -22,7 +26,8 @@ LOOK = ("border", "invert", *tl.LOOK_DEFAULTS)
 def text_show(args) -> dict:
     clip = {"type": "text", "text": args.text, "font": args.font, "gap": args.gap, "outline": args.outline,
             "motion": args.motion, "from": args.from_, "hold": args.hold, "move": args.move, "step": args.step,
-            "outline_blink": args.outline_blink, "swap": args.swap}  # fmt: skip
+            "outline_blink": args.outline_blink, "swap": args.swap, "seed": args.seed}  # fmt: skip
+    clip |= {k: v for k in (*tl.TEXT_OPTIONS, *MOTION_NUMBERS) if (v := getattr(args, k)) is not None}
     if args.alternate is not None:
         clip |= {"second": "alternate", "text2": args.alternate}
     elif args.second_line is not None:
@@ -145,11 +150,15 @@ def parser() -> argparse.ArgumentParser:
     c.add_argument("--swap", type=number(*tl.RANGES["swap"]), default=6, help="frames until the texts swap (default: 6)")
     c.add_argument("--from", dest="from_", choices=tl.TICKER_DIRECTIONS, default="right", help="side to enter from")
     c.add_argument("-H", "--hold", type=number(0, 200), default=12, help="frames the text stands still (default: 12)")
-    c.add_argument("--move", type=number(4, 120), default=24, help="frames for run, jump and pixels (default: 24)")
+    c.add_argument("--move", type=number(4, 120), default=24, help="frames for run, jump, pixels and wave (default: 24)")  # fmt: skip
+    for key, text in MOTION_NUMBERS.items():
+        c.add_argument(f"--{key.replace('_', '-')}", type=number(*tl.RANGES[key]), help=text)
+    for key, (default, choices) in tl.TEXT_OPTIONS.items():
+        c.add_argument(f"--{key.replace('_', '-')}", choices=choices, help=f"default: {default}")
     c.add_argument("--step", type=number(1, 8), default=3, help="pixels per frame when scrolling (default: 3)")
     c.add_argument("--collapse", choices=FALLS, help="let the text fall down in the end")
     c.add_argument("--rise", choices=FALLS, help="let the text rise from the ground in the beginning")
-    c.add_argument("--seed", type=number(0, 2**31), default=1, help="other randomness for collapse and rise")
+    c.add_argument("--seed", type=number(0, 2**31), default=1, help="other randomness for pixels, glitch, collapse and rise")
 
     c = commands.add_parser("life", parents=[common], help="show Conway's Game of Life")
     c.set_defaults(show=life_show)
