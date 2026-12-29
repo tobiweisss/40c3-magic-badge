@@ -26,6 +26,7 @@ def test_shows_every_export_of_the_web_app(data, tmp_path, capsys):
         (["text", "HELLO", "-m", "run", "--from", "left", "-H", "6", "-O", "ants", "-B", "chase"], "30 frames"),
         (["text", "HELLO", "--collapse", "snow", "--rise", "sand_slow"], "56 frames"),  # 12 + 14 + 16 + 14, no pauses needed
         (["text", "HELLO", "-a", "WORLD", "-B", "dashes", "--border-speed", "0.5", "--border-direction", "counterclockwise"], "12 frames"),
+        (["text", "HELLO", "-B", "blink", "--border-sides", "top,bottom"], "12 frames"),
         (["text", "TWO", "-l", "LINES", "-m", "typewriter", "-H", "2", "-I", "blink", "--invert-blink", "4"], "10 frames"),
         (["text", "HELLO", "-m", "wave", "-H", "0", "--wave-height", "2", "--wave-length", "20", "--wave-every", "8"], "24 frames"),
         (["text", "HELLO", "-m", "glitch", "-H", "30", "--glitch-every", "8", "--glitch-strength", "strong"], "30 frames"),

@@ -5,9 +5,9 @@ A timeline is plain JSON so the web app and the CLI share it:
     {
       "blocks": [
         {"type": "text", "text": "Hello", "motion": "scroll_in", "hold": 6},
-        {"type": "sand_slow", "frames": 14},
+        {"type": "grains", "way": "falls", "material": "sand_slow", "frames": 14},
         {"type": "juggle", "frames": 16},
-        {"type": "rise_snow", "frames": 14},
+        {"type": "grains", "way": "rises", "material": "snow", "frames": 14},
         {"type": "text", "text": "Badge"},
         ...
       ],
@@ -19,15 +19,15 @@ A timeline is plain JSON so the web app and the CLI share it:
     }
 
 Every block has a start and an end picture (see CONTEXT.md). Most blocks make both themselves.
-Some take one from a neighbour: a collapse ("sand", ...) starts with the end of the previous block
-and leaves a pile; a rise ("rise_sand", ...) begins with the pile of the next block's start and leads
-into it; the other transitions lead from the previous end into the next start; a pause ("hold") shows
+Some take one from a neighbour: sand and snow ("grains") either collapse ("way": "falls"), which starts
+with the end of the previous block and leaves a pile, or rise ("rises"), which begins with the pile of
+the next block's start and leads into it; the transitions lead from the previous end into the next start; a pause ("hold") shows
 the previous end, or with "show": "next" the next start; Game of Life with "start": "previous" goes on
 from the previous end. The timeline loops, so the block after the last one is the first. Bindings may
 chain, but a chain that goes round in a circle cannot be resolved: such a block gets a blank picture
 and its segment an "issue".
 
-Games, effects, collapses, rises, juggling and jumping texts play in a playing field: the display
+Games, effects, sand and snow, juggling and jumping texts play in a playing field: the display
 minus "margin" pixels on each side.
 
 Looks are drawn over the finished frames by lanes of segments that do not overlap (a later one wins).
@@ -63,8 +63,8 @@ from typing import NamedTuple
 
 from . import effects, games, generators
 from .effects import (
-    BORDER_DIRECTIONS, BORDER_PRESETS, BORDERS, FALLS, INVERSIONS, OUTLINES, Border, Inversion, Pixels, join, shifted,
-    to_grid,
+    BORDER_DIRECTIONS, BORDER_PRESETS, BORDER_SIDES, BORDERS, INVERSIONS, MATERIALS, OUTLINES, Border, Inversion, Pixels, join,
+    shifted, to_grid,
 )  # fmt: skip
 from .font import FONTS, render_letters
 from .patterns import SCENES, life_step, scene
@@ -86,35 +86,38 @@ RANGES = {
 }  # fmt: skip
 # Settings of look segments: lengths in pixels, border_speed in pixels per frame, the rest in frames per blink or sweep.
 LOOK_DEFAULTS = {"border_dash": 2, "border_gap": 2, "border_speed": 1, "border_direction": "clockwise", "border_blink": 8,
+                 "border_sides": list(BORDER_SIDES),
                  "invert_blink": 8, "invert_sweep": 32, "blink_every": 8}  # fmt: skip
 LANES = ("border", "invert", "blink")
 
 GAMES = ("pong", "snake")
-MADE = (*GAMES, "generator")  # clips that make their frames by themselves from a few settings
+MADE = (*GAMES, "generator")  # blocks that make their frames by themselves from a few settings
 CONTENT_TYPES = ("text", "drawing", "life", "hold", *MADE)
-SIDES = ("left", "right")
-EDGES = ("start", "end")  # where an end of a look segment is attached to its block  # where a text comes from
+SIDES = ("left", "right")  # where a text comes from
+EDGES = ("start", "end")  # where an end of a look segment is attached to its block
 SECOND_TEXTS = ("alternate", "line")
 TEXT_MOTIONS = ("still", "scroll_in", "scroll_through", "typewriter", "run", "jump", "pixels", "wave", "glitch")
 # Settings of text motions with a choice: name -> (default, choices)
 TEXT_OPTIONS = {
     "glitch_strength": ("medium", tuple(effects.GLITCHES)),
 }
-RISES = tuple(f"rise_{kind}" for kind in FALLS)
+WAYS = ("falls", "rises")  # of sand and snow: the previous picture collapses, or the next one rises
 # from the previous into the next
 CHANGES = ("wipe", "push", "dissolve", "morph", "juggle", "blinds", "iris", "flash", "glitch", "rain")
-TRANSITIONS = (*CHANGES, *FALLS, *RISES)
+TRANSITIONS = (*CHANGES, "grains")
 BLOCK_TYPES = (*CONTENT_TYPES, *TRANSITIONS)
 DIRECTIONS = ("left", "right", "up", "down")
 DEFAULT_TRANSITION_FRAMES = {"wipe": 5, "push": 5, "dissolve": 5, "morph": 6, "juggle": 16, "blinds": 4,
-                             "iris": 5, "flash": 2, "glitch": 8, "rain": 16, "sand": 12, "sand_slow": 14, "snow": 14,
-                             "rise_sand": 12, "rise_sand_slow": 14, "rise_snow": 14}  # fmt: skip
+                             "iris": 5, "flash": 2, "glitch": 8, "rain": 16, "grains": 14}  # fmt: skip
+# Block types of older shows: what they are now.
+FORMER_TYPES = {
+    prefix + material: {"type": "grains", "way": way, "material": material, "frames": 12 if material == "sand" else 14}
+    for prefix, way in (("", "falls"), ("rise_", "rises"))
+    for material in MATERIALS
+}
 
 # Further settings by type of transition: name -> (default, choices)
-_WIND = {"wind": ("none", ("none", "left", "right"))}
-_STAYS = {"stays": ("medium", ("little", "medium", "all"))}
-_SIDES = ("top", "bottom", "left", "right", "random")
-OPPOSITE = {"top": "bottom", "bottom": "top", "left": "right", "right": "left", "random": "random"}
+OPPOSITE = {"top": "bottom", "bottom": "top", "left": "right", "right": "left"}
 TRANSITION_OPTIONS = {
     "wipe": {"edge": ("straight", ("straight", "diagonal", "jagged", "soft"))},
     "morph": {"path": ("straight", ("straight", "arc", "swirl")), "timing": ("together", ("together", "one_by_one"))},
@@ -135,13 +138,13 @@ TRANSITION_OPTIONS = {
         "bounces": ("1", ("0", "1", "2")),
         "old": ("falls", ("falls", "covered", "gone")),
     },
-    # "start" is the part of the picture that falls first, or appears first
-    "sand": _WIND,
-    "sand_slow": {"start": ("bottom", _SIDES)} | _WIND,
-    "snow": {"start": ("top", _SIDES)} | _WIND | _STAYS,
-    "rise_sand": _WIND,
-    "rise_sand_slow": {"start": ("top", _SIDES)} | _WIND,
-    "rise_snow": {"start": ("bottom", _SIDES)} | _WIND | _STAYS,
+    "grains": {
+        "way": ("falls", WAYS),
+        "material": ("sand", tuple(MATERIALS)),
+        "start": ("auto", ("auto", "top", "bottom", "left", "right", "random")),  # what falls first, or appears first
+        "wind": ("none", ("none", "left", "right")),
+        "stays": ("medium", ("little", "medium", "all")),
+    },
 }
 
 
@@ -411,15 +414,14 @@ def transition(t: dict, a: Grid, b: Grid, inset: int = 0) -> list[Grid]:
         raise ValueError(f"unknown direction {direction!r}")
     options = transition_options(t, kind)
     rng = random.Random(seed_of(t))
-    if kind in FALLS or kind in RISES:
-        options["wind"] = {"none": 0, "left": -1, "right": 1}[options["wind"]]
-        if "stays" in options:
-            options["stays"] = {"little": 0.15, "medium": 0.35, "all": 1}[options["stays"]]
-        if kind in FALLS:
-            return effects.collapse(kind, a, n, rng, inset, **options)
-        if "start" in options:  # what appears first is what would fall last
-            options["start"] = OPPOSITE[options["start"]]
-        return effects.collapse(kind.removeprefix("rise_"), b, n, rng, inset, **options)[::-1]
+    if kind == "grains":
+        rises, start = options["way"] == "rises", options["start"]
+        if rises:  # what appears first is what would fall last
+            start = OPPOSITE.get(start, start)
+        wind = {"none": 0, "left": -1, "right": 1}[options["wind"]]
+        stays = {"little": 0.15, "medium": 0.35, "all": 1}[options["stays"]]
+        pictures = effects.collapse(options["material"], b if rises else a, n, rng, inset, wind, start, stays)
+        return pictures[::-1] if rises else pictures  # a rise is a collapse backwards
     if kind == "juggle":
         return effects.juggle(a, b, n, rng, inset, **options | {"bounces": int(options["bounces"])})
     if kind == "glitch":
@@ -575,8 +577,15 @@ def border_style(seg: dict) -> Border | None:
         dash, gap = (_int(seg, k, LOOK_DEFAULTS[k], *RANGES[k]) for k in ("border_dash", "border_gap"))
         return Border("dashes", dash, gap, -speed if direction == "counterclockwise" else speed)
     if style == "blink":
-        return Border(style, blink=_int(seg, "border_blink", 8, *RANGES["border_blink"]))
-    return Border(style) if style else None
+        return Border(style, blink=_int(seg, "border_blink", 8, *RANGES["border_blink"]), sides=_border_sides(seg))
+    return Border(style, sides=_border_sides(seg)) if style else None
+
+
+def _border_sides(seg: dict) -> tuple[str, ...]:
+    sides = seg["border_sides"]
+    if not isinstance(sides, list) or any(side not in BORDER_SIDES for side in sides):
+        raise ValueError(f"border_sides must be a list of {', '.join(BORDER_SIDES)}")
+    return tuple(side for side in BORDER_SIDES if side in sides)
 
 
 def inversion_style(seg: dict) -> Inversion | None:
@@ -642,10 +651,9 @@ class _Circle(Exception):
 def needs(b: dict) -> tuple[bool, bool]:
     """Whether a block takes the previous block's end, and whether it takes the next block's start."""
     kind = b["type"]
-    if kind in FALLS:
-        return True, False
-    if kind in RISES:
-        return False, True
+    if kind == "grains":
+        rises = _choice(b, "way", WAYS) == "rises"
+        return not rises, rises
     if kind in CHANGES:
         return True, True
     if kind == "hold":
@@ -654,12 +662,27 @@ def needs(b: dict) -> tuple[bool, bool]:
     return kind == "life" and b.get("start") == "previous", False
 
 
+class TooLong(ValueError):
+    """The show has more frames than the editor handles."""
+
+    def __init__(self, lengths: list[int]):
+        super().__init__(f"more than {MAX_TOTAL_FRAMES} frames")
+        self.lengths = lengths  # of the blocks
+
+
+def modern(b):
+    """A block of an older show as it is written now."""
+    former = FORMER_TYPES.get(str(b.get("type"))) if isinstance(b, dict) else None
+    return {**former, **b, "type": former["type"]} if former else b
+
+
 class _Compiler:
     def __init__(self, show: dict):
         timeline = show["timeline"]
-        self.blocks = blocks = timeline.get("blocks", [])
+        blocks = timeline.get("blocks", [])
         if not isinstance(blocks, list) or not 1 <= len(blocks) <= MAX_BLOCKS:
             raise ValueError(f"a timeline needs 1..{MAX_BLOCKS} blocks")
+        self.blocks = blocks = [modern(b) for b in blocks]
         for i, b in enumerate(blocks, 1):
             if not isinstance(b, dict) or b.get("type") not in BLOCK_TYPES:
                 raise ValueError(f"block {i}: unknown type")
@@ -788,7 +811,7 @@ def compile_timeline(show: dict) -> tuple[list[Grid], list[dict]]:
             spans.append((start, len(frames)))
             start += len(frames)
         if start > MAX_TOTAL_FRAMES:
-            raise ValueError(f"more than {MAX_TOTAL_FRAMES} frames")
+            raise TooLong([length for _, length in spans])
         looks = compiler.looks(spans, start)
         phases = list(zip(*(_phases([look[k] for look in looks]) for k in range(len(LANES)))))
         found = spans, looks, phases

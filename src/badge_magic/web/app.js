@@ -4,10 +4,13 @@
  * model lives in model.js; everything about the badge, and all names and options, come from the server. */
 import {
   INFO, W, H, init, blank, clone, gw, toRows, fromRows, gridKey, uid, randSeed, isRandom, patternFromRows, flipH, flipV,
-  resize, centerInto, rotateCW, isTransition, blockName, newBlock, newSegment, newProject, blockFromJSON, blockToJSON,
-  showToJSON as showJSON, showFromJSON, serialize as serializeProject, deserialize, History, fpsAt, stepFrame, stepSegment,
-  segmentBounds, endAt, edgeOf, coveredBlocks, removeBlock,
+  centerInto, rotateCW, isTransition, blockName, newBlock, newSegment, newProject,
+  showToJSON as showJSON, serialize as serializeProject, deserialize, History, fpsAt, stepFrame, stepSegment,
+  segmentBounds, edgeOf, removeBlock, optionMatters, flashFrames, lookSpan, endAtFrame, freeFrames, withLength,
+  removeBlocks, moveBlocks, copyBlocks, pasteBlocks, canSplit, splitBlock, conflicts, conflictFixes, applyFix, shortened, showFromJSON,
 } from './model.js';
+import {closeMenu, openMenu} from './menu.js';
+import {play as playThumb} from './thumbs.js';
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -20,26 +23,29 @@ const ZOOM_KEY = 'badge-studio-zoom'; // of the timeline: width of a frame, or "
 const esc = s => String(s).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
 
 // Names and options of the editor, from the server (catalogue.py).
-let BLOCK_INFO, TRANS_GROUPS, TRANS_OPTIONS, RISE_OPTIONS, MOTIONS, MOVES, FONTS, OUTLINES, LANES;
-let TEXT_OPTIONS, BORDERS, BORDER_PRESETS, BORDER_DIRECTIONS, INVERSIONS, SECOND_TEXTS, LIFE_STARTS, PAUSE_SHOWS, SCENE_FRAMES, STAMPS, RANGES;
+let BLOCK_INFO, PICKS, TRANS_OPTIONS, RISE_OPTIONS, MOTIONS, MOVES, FONTS, OUTLINES, LANES;
+let TEXT_OPTIONS, BORDERS, BORDER_PRESETS, BORDER_DIRECTIONS, BORDER_SIDES, INVERSIONS, SECOND_TEXTS, LIFE_STARTS, PAUSE_SHOWS, SCENE_FRAMES, STAMPS, RANGES;
 function applyInfo(info) {
   init(info);
-  ({blockInfo: BLOCK_INFO, transitionGroups: TRANS_GROUPS, transitionOptionLabels: TRANS_OPTIONS,
+  ({blockInfo: BLOCK_INFO, transitionOptionLabels: TRANS_OPTIONS,
     riseOptionLabels: RISE_OPTIONS, motions: MOTIONS, textOptionLabels: TEXT_OPTIONS, moves: MOVES, fonts: FONTS, outlines: OUTLINES, borders: BORDERS,
-    borderPresets: BORDER_PRESETS, borderDirections: BORDER_DIRECTIONS, secondTexts: SECOND_TEXTS, lanes: LANES,
+    borderPresets: BORDER_PRESETS, borderDirections: BORDER_DIRECTIONS, borderSides: BORDER_SIDES, secondTexts: SECOND_TEXTS, lanes: LANES,
     inversions: INVERSIONS, lifeStarts: LIFE_STARTS, pauseShows: PAUSE_SHOWS, sceneFrames: SCENE_FRAMES, stamps: STAMPS,
     ranges: RANGES} = info);
+  PICKS = info.picker.flatMap(([, entries]) => entries);
 }
 
 /* ================================================================ model */
 const state = {
   project: null,                // {version: 5, ledColor, show}
-  sel: {kind: 'block', index: 0}, // or {kind: 'look', lane, id}
-  picker: null,                 // {at}: the block picker in the right panel inserts a block at that place
+  sel: {kind: 'block', index: 0}, // or {kind: 'look', lane, id}; also: the ids of all selected blocks, if there are several
+  picker: null,                 // {at, pick}: the block picker inserts a block at that place; pick: the entry pointed at
   drawFrame: 0,
   tool: 'pen', stamp: null, stampLabel: '',
   onion: true, playing: true, pausedFrame: null, rehearse: false, // rehearse: play only the selected part
-  clipboard: null, history: new History(), uploading: false,
+  clipboard: null,              // {picture} or {blocks, looks}
+  inEditor: false,              // whether the user was last busy in the pixel editor
+  history: new History(), uploading: false,
 };
 const emptyPlan = () => ({frames: [], segments: [], parts: [], bytes: 64, maxFrames: INFO.maxShowFrames, problems: [], error: null});
 let plan = null; // last /api/render result
@@ -49,6 +55,14 @@ const show = () => state.project.show;
 const blocks = () => show().timeline.blocks;
 const looks = () => show().timeline.looks;
 const selBlock = () => (state.sel.kind === 'block' ? blocks()[state.sel.index] : null);
+/** The selected blocks, in order. */
+function selIndices() {
+  if (state.sel.kind !== 'block') return [];
+  const ids = state.sel.also;
+  return ids ? blocks().flatMap((b, i) => (ids.includes(b.id) ? [i] : [])) : selBlock() ? [state.sel.index] : [];
+}
+/** The selection of these blocks; `index` is the one whose settings are shown. */
+const selectionOf = (indices, index = indices[0]) => ({kind: 'block', index, ...(indices.length > 1 && {also: indices.map(i => blocks()[i].id)})});
 const findSegment = id => Object.values(looks()).flat().find(seg => seg.id === id) || null;
 const selSegment = () => (state.sel.kind === 'look' ? findSegment(state.sel.id) : null);
 /** Frames per second at the show's speed: timed on the user's badge, or else the published (rough) value. */
@@ -76,14 +90,22 @@ function restore(snap) {
   fixSelection();
 }
 function pushUndo() { state.history.push(snapshot()); }
+/** Whether a snapshot has the show as it is now: then only a field or another block was selected. */
+function sameShow() {
+  const now = `{"show":${JSON.stringify(show())},"sel":`;
+  return snap => snap.startsWith(now);
+}
 function undo() {
-  const now = JSON.stringify(show());
-  const snap = state.history.back(snapshot(), s => JSON.stringify(JSON.parse(s).show) === now); // a field was only selected
+  const snap = state.history.back(snapshot(), sameShow());
   if (snap === null) return;
   restore(snap);
   changed();
 }
 function redo() { const snap = state.history.forward(snapshot()); if (snap === null) return; restore(snap); changed(); }
+function updateHistory() {
+  $('#undoBtn').disabled = !state.history.canBack(sameShow());
+  $('#redoBtn').disabled = !state.history.redo.length;
+}
 function edit(fn) { pushUndo(); fn(); changed(); }
 
 /* ================================================================ compile (server) */
@@ -93,23 +115,30 @@ function scheduleCompile(delay = 120) {
   pending.promise = new Promise(resolve => {
     pending.waiting.push(resolve); // whoever waits for an older compile gets the newest one
     pending.timer = setTimeout(async () => {
+      if (!blocks().length) {
+        plan = {...emptyPlan(), problems: ['The timeline is empty.']};
+        return finish();
+      }
       $('#budgetText').textContent = 'Computing frames…';
       try {
         const res = await fetch('/api/render', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({show: showToJSON()})});
         const data = await res.json();
         if (seq !== pending.seq) return;
-        plan = res.ok ? {...data, frames: data.frames.map(fromRows), error: null}
-          : {...(plan || emptyPlan()), error: typeof data.detail === 'string' ? data.detail : 'The show could not be computed.'};
+        plan = res.ok ? {...data, frames: data.frames.map(fromRows), lengths: null, error: null}
+          : {...(plan || emptyPlan()), lengths: data.lengths, error: typeof data.detail === 'string' ? data.detail : 'The show could not be computed.'};
       } catch (err) {
         if (seq !== pending.seq) return;
         plan = {...emptyPlan(), error: `Server not reachable: ${err.message}`};
       }
+      finish();
+    }, delay);
+    const finish = () => {
       rebuildPlaylist();
       renderTimeline(); updateMemory(); updatePreviewInfo();
       if (state.sel.kind === 'block' && blockSeg(state.sel.index)?.issue !== undefined) renderInspector(); // show the problem
       pv.lastKey = '';
       pending.waiting.splice(0).forEach(done => done());
-    }, delay);
+    };
   });
   return pending.promise;
 }
@@ -119,13 +148,62 @@ function problems() {
   if (!plan) return ['The show is still being computed.'];
   return plan.error ? [plan.error] : plan.problems;
 }
+/** Frames of each block, even if the show is too long to be computed; null if unknown. */
+const blockLengths = () => (plan?.lengths?.length === blocks().length ? plan.lengths : spans()?.map(s => s.length) || null);
+const sum = list => list.reduce((a, b) => a + b, 0);
+/** By how many frames the show is too long for the badge. */
+function excess() {
+  const lengths = blockLengths();
+  if (!lengths) return 0;
+  const bytes = plan.lengths ? 0 : plan.bytes - INFO.maxBytes;
+  return Math.max(0, sum(lengths) - INFO.maxShowFrames, Math.ceil(bytes / (H * INFO.frameWidth / 8)));
+}
+/** Ways to repair the first problem of the show: [{label, hint, run}]. */
+function fixes() {
+  if (!plan || !problems().length) return [];
+  if (!blocks().length) return []; // the timeline and the panel on the right offer to add some
+  const [circle] = plan.lengths ? [] : conflicts(blocks());
+  if (circle !== undefined) return circleFixes(circle);
+  if (show().messages === 'manual' && !plan.error && (plan.parts.length > INFO.maxMessages || plan.parts.some(p => p.length > INFO.maxAnimationFrames))) {
+    return [{label: 'Automatic breaks', hint: 'Let the app split the show into badge messages', run: () => edit(() => { show().messages = 'auto'; })}];
+  }
+  const over = excess();
+  return over ? [{label: 'Fit to badge', hint: `Shorten the blocks by ${over} frame${over === 1 ? '' : 's'}, all by the same share`, run: fitToBadge}] : [];
+}
+/** Ways out if block i and the one after it wait for each other. */
+const circleFixes = i => conflictFixes(blocks(), i).map(fix => ({label: fix.label, short: 'Fix it', hint: fix.label, run: () => {
+  edit(() => { state.sel = {kind: 'block', index: applyFix(show(), fix, spans())}; state.picker = null; });
+  showStatus(`Done: ${fix.label[0].toLowerCase()}${fix.label.slice(1)}. Ctrl+Z brings it back.`, 'ok', 5000);
+}}));
+async function fitToBadge() {
+  const before = sum(blockLengths()), show0 = JSON.stringify(show());
+  pushUndo();
+  for (let round = 0; round < 5 && excess(); round++) { // some lengths are only estimated
+    const {changes} = shortened(blocks(), blockLengths(), sum(blockLengths()) - excess() - round);
+    if (!changes.length) break;
+    changes.forEach(c => Object.assign(blocks()[c.index], c.changes));
+    changed({delay: 0});
+    await pending.promise;
+  }
+  if (!excess()) showStatus(`Shortened from ${before} to ${sum(blockLengths())} frames. Ctrl+Z brings it back.`, 'ok', 6000);
+  else showStatus(`${JSON.stringify(show()) === show0 ? 'These blocks cannot be shorter' : 'That is as short as these blocks get'}. Delete one, or pictures of a drawing.`, 'error', 7000);
+}
+/** The first fix as a button next to the problem, the other ones in a menu. */
+function renderFixes() {
+  const list = fixes();
+  $('#fixBtn').hidden = !list.length;
+  $('#moreFixesBtn').hidden = list.length < 2;
+  if (!list.length) return;
+  $('#fixBtn').textContent = list[0].short || list[0].label;
+  $('#fixBtn').title = list[0].hint || 'Repairs this problem (Ctrl+Z brings it back)';
+}
 function updateMemory() {
   const used = plan?.bytes || 64, probs = problems();
   $('#memFill').style.width = `${Math.min(100, (used / INFO.maxBytes) * 100)}%`;
   $('#memText').textContent = `${used} / ${INFO.maxBytes} B`;
   $('.memory').classList.toggle('over', used > INFO.maxBytes);
   $('#uploadBtn').disabled = state.uploading || probs.length > 0;
-  $('#uploadBtn').title = probs.length ? probs.join('\n') : 'Upload the show to the badge';
+  $('#uploadBtn').title = probs.length ? probs.join('\n') : `Upload the show to the badge (${CONNECTION_NAMES[connection()]})`;
 }
 
 /* ================================================================ LED rendering */
@@ -182,20 +260,23 @@ function rebuildPlaylist() {
   });
   playlist = {items, total: t};
 }
-/** The frames of the selection: a block, or where a look segment lies; null if there are none. */
-function selectedRange() {
-  if (state.sel.kind === 'look') return lookFrames(selSegment());
-  const seg = blockSeg(state.sel.index);
-  return seg ? {start: seg.start, length: seg.length} : null;
-}
-function selectedItem() {
-  const r = selectedRange();
-  return r?.length ? {...r, dur: r.length / fps(), t0: 0} : null;
+/** The frames of the selection, as ranges {start, length}: blocks, or where a look segment lies. */
+function selectedRanges() {
+  const list = state.sel.kind === 'look' ? [lookFrames(selSegment())] : selIndices().map(blockSeg), out = [];
+  for (const r of list) {
+    if (!r?.length) continue;
+    if (out.at(-1)?.start + out.at(-1)?.length === r.start) out.at(-1).length += r.length;
+    else out.push({start: r.start, length: r.length});
+  }
+  return out;
 }
 /** What the preview plays: the show, or only the selected part. */
 function nowPlaying() {
-  const it = state.rehearse && selectedItem();
-  return it ? {items: [it], total: it.dur} : playlist;
+  const ranges = state.rehearse ? selectedRanges() : [];
+  if (!ranges.length) return playlist;
+  let total = 0;
+  const items = ranges.map(r => { const it = {...r, dur: r.length / fps(), t0: total}; total += it.dur; return it; });
+  return {items, total};
 }
 /** Continue the preview at a frame. */
 function seek(frame) {
@@ -207,8 +288,8 @@ function seek(frame) {
   pv.lastKey = '';
 }
 function seekSelection() {
-  const r = selectedRange();
-  if (r?.length) seek(r.start);
+  const [r] = selectedRanges();
+  if (r) seek(r.start);
 }
 function toggleRehearse() {
   state.rehearse = !state.rehearse;
@@ -235,6 +316,7 @@ function previewTick(now) {
   if (key !== pv.lastKey) {
     drawLeds($('#previewCanvas'), g);
     pv.lastKey = key;
+    updateNow();
     $$('#track .playing').forEach(e => e.classList.remove('playing'));
     if (idx >= 0) {
       $(`.film[data-i="${idx}"]`)?.classList.add('playing');
@@ -245,14 +327,21 @@ function previewTick(now) {
   movePlayhead(idx >= 0 ? {frame: idx, share} : null);
   requestAnimationFrame(previewTick);
 }
+/** What plays now, in the corner of the timeline. */
+function updateNow() {
+  const parts = state.rehearse ? selectedRanges() : [], n = plan?.frames.length || 0;
+  $('#nowText').textContent = !n ? '' : !state.playing ? `Paused at ${Math.min((state.pausedFrame ?? 0) + 1, n)}`
+    : parts.length ? `Looping ${parts.map(r => `${r.start + 1}–${r.start + r.length}`).slice(0, 3).join(', ')}${parts.length > 3 ? ', …' : ''}` : `Frame ${pv.idx + 1}`;
+}
 function updatePreviewInfo() {
   renderTiming(); // depends on the number of frames, too
-  let txt = `${fpsText()} frames/s · loop ${playlist.total.toFixed(1)} s`;
-  const part = state.rehearse && selectedItem();
-  if (!state.playing) txt = `Paused at frame ${Math.max(1, Math.min((state.pausedFrame ?? 0) + 1, plan?.frames.length || 1))} · ${txt}`;
-  else if (part) txt = `Looping frames ${part.start + 1}–${part.start + part.length} (${part.dur.toFixed(1)} s) · ${txt}`;
-  $('#previewInfo').textContent = txt;
-  $('#playBtn').textContent = state.playing ? 'Pause' : 'Play';
+  updateNow();
+  $('#rateText').textContent = `${playlist.total.toFixed(1)} s at ${fpsText()} frames/s`;
+  const play = $('#playBtn'), action = state.playing ? 'Pause' : 'Play';
+  if (play.getAttribute('aria-label') !== action) {
+    play.setAttribute('aria-label', action);
+    play.title = `${action} (Space)`;
+  }
   $('#rehearseBtn').classList.toggle('active', state.rehearse);
   $('#rehearseBtn').setAttribute('aria-pressed', state.rehearse);
 }
@@ -273,26 +362,16 @@ function blockSeg(i) {
   const segs = plan?.segments;
   return segs && segs.length === blocks().length && segs[i]?.type === blocks()[i]?.type ? segs[i] : null;
 }
-/** The frames of a look segment, as the server places it (see _anchor in timeline.py); null while unknown. */
-function lookFrames(seg) {
-  const segs = plan?.segments, n = plan?.frames.length || 0, list = blocks();
-  if (!seg || !segs || segs.length !== list.length) return null;
-  const at = (end, side) => {
-    if (!end) return side === 'from' ? 0 : n;
-    const i = list.findIndex(b => b.id === end.id);
-    if (i < 0) return NaN;
-    return (edgeOf(end, side) === 'start' ? segs[i].start : segs[i].start + segs[i].length) + (end.offset || 0);
-  };
-  const a = at(seg.from, 'from'), b = at(seg.to, 'to');
-  if (!Number.isFinite(a + b)) return null;
-  const start = Math.max(0, Math.min(n, a)), end = Math.max(0, Math.min(n, b));
-  return {start, length: Math.max(0, end - start)};
-}
+/** Where the blocks are in the compiled show (see model.js); null while the last result does not match them. */
+const spans = () => (blocks().length && blocks().every((_, i) => blockSeg(i)) ? plan.segments : null);
+/** The frames of a look segment; null while unknown. */
+const lookFrames = seg => (seg && spans() ? lookSpan(seg, blocks(), spans()) : null);
 /** In words: where an end of a look is attached. */
 function endText(end, side) {
-  if (!end) return side === 'from' ? 'start of the show' : 'end of the show';
-  const i = blocks().findIndex(b => b.id === end.id), shift = end.offset ? ` ${end.offset > 0 ? '+' : '−'}${Math.abs(end.offset)} frames` : '';
-  return `${edgeOf(end, side)} of block ${i + 1} (${blockName(blocks()[i].type)})${shift}`;
+  if (!end) return side === 'from' ? 'the start of the show' : 'the end of the show';
+  const i = blocks().findIndex(b => b.id === end.id), by = Math.abs(end.offset || 0);
+  const shift = by ? `${by} frame${by === 1 ? '' : 's'} ${end.offset > 0 ? 'after' : 'before'} ` : '';
+  return `${shift}the ${edgeOf(end, side)} of block ${i + 1} (${blockName(blocks()[i])})`;
 }
 
 function blockLabel(b) {
@@ -300,11 +379,16 @@ function blockLabel(b) {
   if (b.type === 'text') return `“${b.text || ' '}”`;
   if (b.type === 'hold') return `Pause (${b.show === 'next' ? 'next start' : 'previous end'})`;
   if (b.type === 'life') return SCENE_FRAMES[b.start] ? LIFE_STARTS[b.start] : `Life${b.start === 'previous' ? ' (goes on)' : ''}`;
-  if (b.type === 'generator') return INFO.generators[b.effect][0];
-  return blockName(b.type);
+  return blockName(b);
 }
+/** The sides of the display that a solid or blinking border has, in the usual order. */
+const sidesOf = seg => Object.keys(BORDER_SIDES).filter(side => seg.border_sides.includes(side));
 function lookLabel(lane, seg) {
-  if (lane === 'border') return `${BORDERS[seg.style] || seg.style} border`;
+  if (lane === 'border') {
+    const sides = seg.style === 'dashes' ? [] : sidesOf(seg), all = Object.keys(BORDER_SIDES).length;
+    const which = seg.style === 'dashes' || sides.length === all ? '' : `: ${sides.map(s => BORDER_SIDES[s].toLowerCase()).join(', ') || 'no side'}`;
+    return `${BORDERS[seg.style] || seg.style} border${which}`;
+  }
   if (lane === 'invert') return `Inverted: ${INVERSIONS[seg.style] || seg.style}`;
   return `Blinks every ${seg.blink_every} frames`;
 }
@@ -329,13 +413,16 @@ function releaseRedraw() {
  * places from the same layout, so every block encloses its own frames, and everything scrolls together. */
 const ZOOMS = [14, 26, 48, 70, 92], NORMAL_ZOOM = 48; // width of a frame; its picture is 4 pixels narrower
 const WAITING_W = 110, MESSAGE_GAP = 10; // WAITING_W: a block whose frames are not computed yet
+const GHOST_W = 120; // where a new block will go while the picker is open
 const GUTTER = 96; // room on the left for the names of the look lanes
 const view = {zoom: NORMAL_ZOOM, layout: null, playhead: 0, holdUntil: 0, offset: 0, scrolled: 0, jumped: false, reveal: false};
 
 function layoutTimeline(fw) {
   const starts = new Set((plan?.parts || []).map(p => p.start));
-  const at = {fw, frames: [], blocks: [], end: GUTTER};
+  const at = {fw, frames: [], blocks: [], ghost: null, end: GUTTER};
+  const leaveRoom = i => { if (state.picker?.at === i) { at.ghost = {left: at.end, right: at.end + GHOST_W}; at.end += GHOST_W; } };
   blocks().forEach((b, i) => {
+    leaveRoom(i);
     const seg = blockSeg(i), left = at.end;
     if (!seg?.length) { at.end += WAITING_W; at.blocks[i] = {left, right: at.end}; return; }
     for (let f = seg.start; f < seg.start + seg.length; f++) {
@@ -345,6 +432,7 @@ function layoutTimeline(fw) {
     }
     at.blocks[i] = {left: at.frames[seg.start], right: at.end};
   });
+  leaveRoom(blocks().length);
   return at;
 }
 /** Width of a frame at the chosen zoom; "fit" shows the whole show at once if possible. */
@@ -377,76 +465,105 @@ function boundaryX(at, k) {
   const n = at.blocks.length;
   return k < n ? at.blocks[k].left : at.blocks[n - 1].right;
 }
+/** Where frame boundary f is on the track: the left side of frame f, or with `right` the right side of the one before. */
+const frameX = (at, f, right = false) => ((right && f > 0) || at.frames[f] === undefined ? at.frames[f - 1] + at.fw : at.frames[f]);
+const spanBox = (at, a, b) => ({left: frameX(at, a), right: frameX(at, b, true)});
+/** The frame boundary nearest to a place on the track. */
+function boundaryNear(at, x) {
+  let best = 0;
+  for (let f = 1; f <= at.frames.length; f++) if (Math.abs(frameX(at, f) - x) < Math.abs(frameX(at, best) - x)) best = f;
+  return best;
+}
+/** The frame at a place on the track, or the nearest one. */
+function frameUnder(at, x) {
+  const next = at.frames.findIndex(left => left > x);
+  return Math.max(0, (next < 0 ? at.frames.length : next) - 1);
+}
 /** Where a look segment lies on the track: on its frames, or at its block edges while they are computed. */
 function lookBox(seg, at) {
   const r = lookFrames(seg);
-  if (r?.length && at.frames[r.start] !== undefined) return {left: at.frames[r.start], right: at.frames[r.start + r.length - 1] + at.fw};
+  if (r?.length && at.frames[r.start] !== undefined) return spanBox(at, r.start, r.start + r.length);
   const {from, to} = segmentBounds(seg, blocks());
   if (from < 0 || to < 0) return null;
   const left = boundaryX(at, from);
   return {left, right: Math.max(left + 10, boundaryX(at, to))};
 }
 
+const overlaps = (a, b) => a.start < b.start + b.length && b.start < a.start + a.length;
+
 function blockElement(b, i, box) {
-  const list = blocks(), seg = blockSeg(i), n = seg?.length || 0, selected = state.sel.kind === 'block' && state.sel.index === i;
+  const seg = blockSeg(i), n = seg?.length || 0, selected = selIndices().includes(i);
   const meta = n ? `${n} frame${n === 1 ? '' : 's'} · ${(n / fps()).toFixed(1)} s` : '…';
   const needs = seg?.needs || [];
   const pins = (needs.includes('previous') ? '<span class="pin prev" aria-hidden="true">&lt;</span>' : '')
     + (needs.includes('next') ? '<span class="pin next" aria-hidden="true">&gt;</span>' : '');
   const takes = needs.length ? ` It takes ${needs.map(x => NEEDS_TEXT[x]).join(' and ')}.` : '';
   const issue = seg?.issue ? ` Problem: ${issueText(seg)}` : '';
-  const del = list.length > 1 ? `<button class="block-del" data-del="${i}" title="Delete this block (Ctrl+Z undoes)" aria-label="Delete this block">×</button>` : '';
-  const look = state.sel.kind === 'look' && selSegment() && coveredBlocks(selSegment(), list), covered = look && i >= look.first && i <= look.last;
+  const del = `<button class="block-del" data-del="${i}" title="Delete this block (Del)" aria-label="Delete block ${i + 1}">×</button>`;
+  const look = state.sel.kind === 'look' && lookFrames(selSegment()), covered = look && seg && overlaps(look, seg);
   const classes = ['block', isTransition(b) && 'trans', selected && 'selected', covered && 'covered', seg?.issue && 'issue', sizeClass(box)].filter(Boolean).join(' ');
   return `<div class="${classes}" data-block="${i}" data-type="${b.type}" draggable="true" style="${placeCss(box)};--block-color:${BLOCK_INFO[b.type].color}"
-      title="${esc(blockLabel(b))}, ${meta}.${takes}${issue} Drag to rearrange.">${pins}
+      title="${esc(blockLabel(b))}, ${meta}.${takes}${issue} Drag it to move it, or its right end to change its length.">${pins}
     <span class="block-label"><span class="block-name">${seg?.issue ? '! ' : ''}${esc(blockLabel(b))}</span><span class="block-meta">${meta}</span></span>${del}</div>`;
 }
-/** A button between two blocks, or after the last one, that inserts a block there. */
-function joint(i, at) {
-  const n = blocks().length, left = i < n ? at.blocks[i].left : at.blocks[n - 1].right + 16;
-  const active = state.picker?.at === i ? 'active' : '';
-  return `<button class="joint ${i === n ? 'end' : ''} ${active}" data-insert="${i}" style="left:${left}px" title="Insert a block here" aria-label="Insert a block here">+</button>`;
+/** The end of a block, to change its length by dragging. */
+function grip(b, i, {left, right}) {
+  const width = Math.min(10, (right - left) / 3);
+  return blockSeg(i) ? `<span class="grip" data-grip="${i}" style="left:${right - width}px;width:${width}px" title="Drag to change how long block ${i + 1} lasts"></span>` : '';
 }
-const LANE_HINTS = {border: 'Drag across blocks to add a border', invert: 'Drag across blocks to invert the display', blink: 'Drag across blocks to let the display blink'};
+/** A button before a block, or after the last one, that inserts a block there. */
+function joint(i, at) {
+  const n = blocks().length;
+  if (!n) return state.picker ? '' : `<button class="empty-track" data-insert="0" style="left:${GUTTER + 1}px">The timeline is empty. Add a block</button>`;
+  const left = i < n ? at.blocks[i].left : at.blocks[n - 1].right + 16;
+  if (state.picker?.at === i) return ''; // the ghost is there
+  const tight = i > 0 && i < n && Math.min(at.blocks[i].right - left, left - at.blocks[i - 1].left) < 40;
+  const where = i === n ? 'at the end' : i ? `between block ${i} and block ${i + 1}` : 'at the start';
+  return `<button class="joint ${tight ? 'tight' : ''}" data-insert="${i}" style="left:${left}px" title="Add a block ${where}" aria-label="Add a block ${where}">+</button>`;
+}
+/** Where the new block will go, while the picker is open. */
+function ghostElement(at) {
+  const pick = state.picker?.pick;
+  return at.ghost ? `<div class="block ghost-block" id="ghostBlock" style="${placeCss(at.ghost)};--block-color:${pick?.color || '#8b90a0'}" title="The new block goes here">
+    <span class="block-label"><span class="block-name">${esc(pick?.name || 'New block')}</span><span class="block-meta">goes here</span></span>
+    <button class="block-del" data-cancel-pick title="Do not add a block (Esc)" aria-label="Do not add a block">×</button></div>` : '';
+}
+const LANE_HINTS = {border: 'Drag here to add a border', invert: 'Drag here to invert the display', blink: 'Drag here to let the display blink'};
 function lookElement(lane, seg, at) {
   const box = lookBox(seg, at);
   if (!box || !Number.isFinite(box.left + box.right)) return '';
   const selected = state.sel.kind === 'look' && state.sel.id === seg.id, label = lookLabel(lane, seg);
   const shift = (end, cls) => (end?.offset ? `<span class="shift ${cls}">${end.offset > 0 ? '+' : '−'}${Math.abs(end.offset)}</span>` : '');
-  const del = selected && box.right - box.left > 60 ? '<button class="look-del" data-look-del title="Delete this look (Delete)" aria-label="Delete this look">×</button>' : '';
+  const del = box.right - box.left > 44 ? `<button class="look-del" data-look-del="${seg.id}" title="Delete this look (Del)" aria-label="Delete this look">×</button>` : '';
   return `<div class="look ${selected ? 'selected' : ''}" data-lane="${lane}" data-style="${esc(seg.style || '')}" data-seg="${seg.id}" ${place(box)}
-      title="${esc(label)}: from the ${esc(endText(seg.from, 'from'))} to the ${esc(endText(seg.to, 'to'))}. Drag it to move it, or its ends to other blocks.">
-    <span class="handle start" data-side="from"></span>${shift(seg.from, 'start')}<span class="look-name">${esc(label)}</span>${shift(seg.to, 'end')}${del}<span class="handle end" data-side="to"></span></div>`;
+      title="${esc(label)}: from ${esc(endText(seg.from, 'from'))} to ${esc(endText(seg.to, 'to'))}. Drag it to move it, or its ends to make it longer or shorter.">
+    <span class="handle start" data-side="from"></span>${shift(seg.from, 'start')}<span class="look-name">${esc(label)}</span><span class="fill"></span>${shift(seg.to, 'end')}${del}<span class="handle end" data-side="to"></span></div>`;
 }
 
 function renderTimeline() {
   if (postponed(renderTimeline)) return;
-  const list = blocks(), frames = plan?.frames || [], parts = plan?.parts || [], segs = plan?.segments || [];
+  const list = blocks(), frames = plan?.frames || [], parts = plan?.parts || [];
   const at = view.layout = layoutTimeline(frameWidth()), track = $('#track');
   track.style.width = `${at.end + 60}px`;
   track.style.setProperty('--fw', `${at.fw}px`);
   track.style.setProperty('--fh', `${Math.max(9, Math.round((at.fw - 4) / 4))}px`);
 
-  $('#blockStrip').innerHTML = list.map((b, i) => blockElement(b, i, at.blocks[i])).join('')
-    + list.map((_, i) => (i ? joint(i, at) : '')).join('') + joint(list.length, at);
+  $('#blockStrip').innerHTML = list.map((b, i) => blockElement(b, i, at.blocks[i])).join('') + ghostElement(at)
+    + list.map((b, i) => grip(b, i, at.blocks[i])).join('') + list.map((_, i) => joint(i, at)).join('') + joint(list.length, at);
 
   $('#laneStrip').innerHTML = Object.entries(LANES).map(([lane, name]) => {
     const segments = looks()[lane];
     return `<div class="lane" data-lane="${lane}"><div class="lane-head"><span>${name}</span>
-        <button class="lane-add ghost small" data-lane-add="${lane}" title="Add a ${name.toLowerCase()} look over the selected block" aria-label="Add a ${name.toLowerCase()} look">+</button></div>
-      ${segments.length ? '' : `<span class="lane-hint" style="left:${GUTTER + 8}px">${LANE_HINTS[lane]}</span>`}${segments.map(seg => lookElement(lane, seg, at)).join('')}</div>`;
+        <button class="lane-add ghost small" data-lane-add="${lane}" title="${list.length ? `Add a ${name.toLowerCase()} look over the selected block` : 'Add a block first: looks lie on blocks'}" ${list.length ? '' : 'disabled'} aria-label="Add a ${name.toLowerCase()} look">+</button></div>
+      ${segments.length || !list.length ? '' : `<span class="lane-hint" style="left:${GUTTER + 8}px">${LANE_HINTS[lane]}</span>`}${segments.map(seg => lookElement(lane, seg, at)).join('')}</div>`;
   }).join('');
-  const gap = state.picker ? boundaryX(at, state.picker.at) : null;
-  $('#gapMark').hidden = gap === null;
-  if (gap !== null) $('#gapMark').style.left = `${gap - 2}px`;
 
   // budget: frames of the whole show and badge messages
   const n = frames.length, max = plan?.maxFrames || INFO.maxAnimationFrames, probs = problems();
-  $('#budgetFill').style.width = `${Math.min(100, (n / max) * 100)}%`;
   $('#budgetText').textContent = !plan ? 'Computing frames…' : plan.error ? `Problem: ${plan.error}`
     : probs.length ? `Problem: ${probs[0]}` : `${n} / ${max} frames · ${parts.length} / ${INFO.maxMessages} messages`;
   $('#budget').classList.toggle('over', probs.length > 0);
+  renderFixes();
   $('#budget').title = probs.length ? probs.join('\n') : `Frames of the whole show. The badge memory holds about ${INFO.maxShowFrames} frames in up to ${INFO.maxMessages} messages.`;
 
   // badge messages, each exactly above its frames
@@ -459,12 +576,12 @@ function renderTimeline() {
   }).join('');
 
   // every frame as the badge plays it
-  const film = $('#filmstrip'), tiles = [], every = at.fw >= 26 ? 1 : 5, chosen = selectedRange();
+  const film = $('#filmstrip'), tiles = [], every = at.fw >= 26 ? 1 : 5, chosen = selectedRanges();
   for (const p of parts) {
     for (let i = p.start; i < p.start + p.length; i++) {
       if (at.frames[i] === undefined || !frames[i]) continue;
       const el = document.createElement('div'), canvas = document.createElement('canvas');
-      el.className = `film${chosen && i >= chosen.start && i < chosen.start + chosen.length ? ' selected' : ''}`;
+      el.className = `film${chosen.some(r => i >= r.start && i < r.start + r.length) ? ' selected' : ''}`;
       el.style.left = `${at.frames[i]}px`;
       drawThumb(canvas, frames[i], at.fw > 60 ? 2 : 1);
       el.append(canvas, every === 1 || (i + 1) % every === 0 ? String(i + 1) : '');
@@ -474,6 +591,15 @@ function renderTimeline() {
     }
   }
   film.replaceChildren(...tiles);
+  const where = $('#lookWhere');
+  if (where) where.textContent = whereText(selSegment());
+  if (view.showGhost && at.ghost) { // it may be out of sight
+    const scroller = $('#trackScroll');
+    view.showGhost = false;
+    if (at.ghost.right > scroller.scrollLeft + scroller.clientWidth) scroller.scrollLeft = at.ghost.right - scroller.clientWidth + 20;
+    if (at.ghost.left < scroller.scrollLeft) scroller.scrollLeft = at.ghost.left - 20;
+    view.holdUntil = performance.now() + 3000;
+  }
   $('#zoomFit').classList.toggle('active', view.zoom === 'fit');
   $('#zoomOut').disabled = at.fw <= ZOOMS[0];
   $('#zoomIn').disabled = at.fw >= ZOOMS.at(-1);
@@ -522,51 +648,28 @@ function goToFrame(i) {
   else if (selBlock()?.type === 'drawing') selectDrawFrame(i - seg.start);
 }
 
-/** The boundaries that a look may reach without running into another look of its lane. */
-function laneRoom(lane, seg) {
-  const list = blocks(), self = seg ? segmentBounds(seg, list) : null;
-  let lo = 0, hi = list.length;
-  for (const other of looks()[lane]) {
-    if (other === seg) continue;
-    const o = segmentBounds(other, list);
-    if (self ? o.to <= self.from : false) lo = Math.max(lo, o.to);
-    if (self ? o.from >= self.to : false) hi = Math.min(hi, o.from);
-  }
-  return [lo, hi];
-}
-/** Around block k: the blocks that no look of the lane covers. Null if one covers k. */
-function freeAround(lane, k) {
-  const list = blocks();
-  let lo = 0, hi = list.length;
-  for (const other of looks()[lane]) {
-    const o = segmentBounds(other, list);
-    if (o.from <= k && k < o.to) return null;
-    if (o.to <= k) lo = Math.max(lo, o.to);
-    if (o.from > k) hi = Math.min(hi, o.from);
-  }
-  return [lo, hi - 1];
-}
-/** The block above a place on the track, and the boundary nearest to it. */
-function blockAt(x) {
-  const at = view.layout;
-  return at ? at.blocks.findIndex(box => x >= box.left && x < box.right) : -1;
-}
-function boundaryAt(x, lo = 0, hi = blocks().length) {
-  let best = lo;
-  for (let k = lo; k <= hi; k++) if (Math.abs(boundaryX(view.layout, k) - x) < Math.abs(boundaryX(view.layout, best) - x)) best = k;
-  return best;
-}
-/** A new look over blocks first to last, or the one that covers the first already. */
-function addSegment(lane, first, last = first) {
-  const list = blocks(), covering = looks()[lane].find(seg => { const {from, to} = segmentBounds(seg, list); return from <= first && first < to; });
-  if (covering) return select({kind: 'look', lane, id: covering.id});
-  const seg = newSegment(lane, list[first].id, list[last].id);
+/** The frames of the other looks in a lane. */
+const otherLooks = (lane, seg = null) => looks()[lane].filter(other => other !== seg).map(lookFrames).filter(Boolean);
+/** A new look over frames a to b (exclusive). */
+function addLook(lane, a, b) {
+  const seg = newSegment(lane), list = blocks(), at = spans();
+  Object.assign(seg, {from: endAtFrame(list, at, a, 'from'), to: endAtFrame(list, at, b, 'to')});
   edit(() => { looks()[lane].push(seg); state.sel = {kind: 'look', lane, id: seg.id}; state.picker = null; });
   seekSelection();
 }
-/** Light up blocks first to last while a look is dragged over them. */
-function markCovered(first = -1, last = -2) {
-  $$('#blockStrip .block').forEach((el, i) => el.classList.toggle('covered', i >= first && i <= last));
+/** A new look over these blocks, as far as the lane is free there, or the look that is there already. */
+function addLookOver(lane, indices, frame = null) {
+  const at = spans();
+  if (!at) return;
+  const start = at[indices[0] ?? 0].start, last = at[indices.at(-1) ?? 0], block = {start, length: last.start + last.length - start};
+  const first = frame ?? block.start, free = freeFrames(first, otherLooks(lane), plan.frames.length);
+  if (free) return addLook(lane, Math.max(free[0], block.start), Math.min(free[1], block.start + block.length));
+  const covering = looks()[lane].find(seg => { const r = lookFrames(seg); return r && r.start <= first && first < r.start + r.length; });
+  select({kind: 'look', lane, id: covering.id});
+}
+/** Light up the blocks that a look over frames a to b touches, while it is dragged. */
+function markCovered(a = 0, b = 0) {
+  $$('#blockStrip [data-block]').forEach((el, i) => el.classList.toggle('covered', b > a && !!blockSeg(i) && overlaps({start: a, length: b - a}, blockSeg(i))));
 }
 /** A line at a boundary and a note on what happens there, while something is dragged. */
 function showTip(x, text) {
@@ -574,7 +677,25 @@ function showTip(x, text) {
   tip.hidden = x === null;
   if (x === null) return;
   tip.style.left = `${x}px`;
-  $('span', tip).textContent = text;
+  const note = $('span', tip), scroller = $('#trackScroll');
+  note.textContent = text;
+  note.classList.toggle('left', x - scroller.scrollLeft > scroller.clientWidth - note.offsetWidth - 20);
+}
+
+/** Something that is dragged on the track: {now, done, end(cancelled)}, see setupTimeline(). */
+const drag = {now: null, done: false, end: () => {}};
+/** Shows block i longer or shorter while its end is dragged, and moves what follows it along. */
+function stretcher(i, at) {
+  const edge = at.blocks[i].right, track = $('#track'), width = track.offsetWidth;
+  const items = $$('#messageBar > *, #blockStrip > *, #filmstrip > *, #laneStrip .look').map(el => ({el, left: el.offsetLeft, right: el.offsetLeft + el.offsetWidth}));
+  return dx => {
+    track.style.width = `${width + dx}px`;
+    for (const {el, left, right} of items) {
+      if (left >= edge - 2 || el.dataset.grip === String(i)) el.style.translate = `${dx}px 0`;
+      else if (el.matches('.film')) el.style.visibility = left >= edge + dx - 2 ? 'hidden' : '';
+      else if (!el.matches('.joint, .grip') && right >= edge - 4) el.style.width = `${Math.max(6, right - left + dx)}px`;
+    }
+  };
 }
 
 function setupTimeline() {
@@ -585,116 +706,186 @@ function setupTimeline() {
     scroller.scrollLeft += edge * 12;
     requestAnimationFrame(scrollAtEdge);
   };
-  document.addEventListener('pointerdown', e => { redraw.pressed = !!e.target.closest('button, select, .block, .film, .lane'); }, true);
+  document.addEventListener('pointerdown', e => { redraw.pressed = !!e.target.closest('button, select, .block, .film, .lane, .grip, .msg, #playhead') && e.button === 0; }, true);
   window.addEventListener('pointerup', () => setTimeout(releaseRedraw)); // after the click
   window.addEventListener('pointercancel', () => { if (dragFrom === null) releaseRedraw(); }); // also comes when a drag starts
   document.addEventListener('change', e => { // the list of a select may swallow the pointerup
     if (e.target.matches('select')) { redraw.pressed = false; setTimeout(releaseRedraw); }
   }, true);
   track.addEventListener('click', e => {
-    if (lookDrag.done) { lookDrag.done = false; return; } // the end of dragging a look
+    if (drag.done) { drag.done = false; return; } // the end of dragging something
     const d = e.target.closest('[data-del]');
     if (d) { e.stopPropagation(); return deleteBlock(Number(d.dataset.del)); }
     const ins = e.target.closest('[data-insert]');
     if (ins) return openPicker(Number(ins.dataset.insert));
+    if (e.target.closest('[data-cancel-pick]')) return closePicker();
     const add = e.target.closest('[data-lane-add]');
-    if (add) {
-      return addSegment(add.dataset.laneAdd, state.sel.kind === 'block' ? state.sel.index : 0);
-    }
-    if (e.target.closest('[data-look-del]')) return deleteSegment(state.sel.id);
+    if (add) return addLookOver(add.dataset.laneAdd, selIndices());
+    const gone = e.target.closest('[data-look-del]');
+    if (gone) return deleteSegment(gone.dataset.lookDel);
     const b = e.target.closest('[data-block]');
-    if (b) select({kind: 'block', index: Number(b.dataset.block)});
+    if (b) clickBlock(Number(b.dataset.block), e);
   });
 
-  /* Looks are made and changed by dragging in their lanes:
-   * - on an empty spot: paint a new look over the blocks the pointer passes (a click covers one block);
-   * - at an end of a look: move that end to another block boundary;
-   * - on a look: move it by whole blocks (a click selects it).
-   * While dragging, the blocks under it light up and a note says where it would be attached. */
-  const lookDrag = {kind: '', done: false};
-  const trackX = e => e.clientX - track.getBoundingClientRect().left;
+  /* Everything but the order of the blocks is dragged with pointer events. `drags` below turns a pointerdown into
+   * {move(x, e), drop(), click(), cancel()}, all optional. A drag begins after a few pixels; before, it is a click. */
+  const trackX = clientX => clientX - track.getBoundingClientRect().left;
   track.addEventListener('pointerdown', e => {
-    const lane = e.target.closest('.lane');
-    if (!lane || e.button !== 0 || e.target.closest('.lane-head, button')) return;
-    const at = view.layout, list = blocks(), x = trackX(e), name = lane.dataset.lane;
-    const el = e.target.closest('.look'), seg = el && findSegment(el.dataset.seg), handle = e.target.closest('.handle');
-    if (seg) {
-      const bounds = segmentBounds(seg, list);
-      if (bounds.from < 0 || bounds.to < 0) return;
-      Object.assign(lookDrag, {kind: handle ? 'end' : 'move', side: handle?.dataset.side, lane: name, seg, el, bounds, room: laneRoom(name, seg),
-        start: boundaryAt(x), x0: x, moved: false, now: {...bounds}});
-    } else {
-      const k = blockAt(x), free = k >= 0 && freeAround(name, k);
-      if (!free) return;
-      const ghost = document.createElement('div');
-      ghost.className = 'look ghost';
-      lane.append(ghost);
-      Object.assign(lookDrag, {kind: 'paint', lane: name, first: k, last: k, k0: k, free, el: ghost, moved: false});
-      ghost.setAttribute('style', placeCss({left: at.blocks[k].left, right: at.blocks[k].right}));
-      markCovered(k, k);
-    }
+    if (e.button !== 0 || e.target.closest('button') || drag.now) return;
+    const x = trackX(e.clientX), g = drags.map(begin => begin(e, x)).find(Boolean);
+    if (!g) return;
     e.preventDefault();
     track.setPointerCapture(e.pointerId);
+    drag.now = Object.assign(g, {x0: x, clientX: e.clientX, whole: e.shiftKey, moved: false});
+    if (g.atOnce) { g.moved = true; g.move(x, g); }
+    requestAnimationFrame(scrollWhileDragging);
   });
-  track.addEventListener('pointermove', e => {
-    const g = lookDrag;
-    if (!g.kind) return;
-    const at = view.layout, list = blocks(), x = trackX(e);
-    if (g.kind === 'paint') {
-      const k = Math.max(g.free[0], Math.min(g.free[1], blockAt(x) < 0 ? (x < at.blocks[0].left ? 0 : list.length - 1) : blockAt(x)));
-      [g.first, g.last] = [Math.min(g.k0, k), Math.max(g.k0, k)];
-      g.moved ||= k !== g.k0;
-      g.el.setAttribute('style', placeCss({left: at.blocks[g.first].left, right: at.blocks[g.last].right}));
-      markCovered(g.first, g.last);
-      return showTip(at.blocks[g.first].left, g.first === g.last ? `Block ${g.first + 1}` : `Blocks ${g.first + 1} to ${g.last + 1}`);
-    }
-    if (!g.moved && Math.abs(x - g.x0) < 4) return; // still a click
+  const dragTo = () => {
+    const g = drag.now, x = trackX(g.clientX);
+    if (!g.moved && Math.abs(x - g.x0) < 5) return;
     g.moved = true;
-    const [lo, hi] = g.room, now = {...g.bounds};
-    if (g.kind === 'end' && g.side === 'from') now.from = boundaryAt(x, lo, g.bounds.to - 1);
-    else if (g.kind === 'end') now.to = boundaryAt(x, g.bounds.from + 1, hi);
-    else {
-      const d = Math.max(lo - g.bounds.from, Math.min(hi - g.bounds.to, boundaryAt(x) - g.start));
-      Object.assign(now, {from: g.bounds.from + d, to: g.bounds.to + d});
-    }
-    g.now = now;
-    g.el.setAttribute('style', placeCss({left: boundaryX(at, now.from), right: boundaryX(at, now.to)}));
-    markCovered(now.from, now.to - 1);
-    const end = side => endText(endAt(list, now[side], side, g.seg[side]?.offset || 0), side);
-    if (g.kind === 'end') showTip(boundaryX(at, now[g.side]), `${g.side === 'from' ? 'From' : 'To'}: ${end(g.side)}`);
-    else showTip(boundaryX(at, now.from), `From the ${end('from')} to the ${end('to')}`);
+    g.move?.(x, g);
+  };
+  /** Scroll on while the pointer is held at the left or right end of the visible track. */
+  const scrollWhileDragging = () => {
+    const g = drag.now;
+    if (!g) return;
+    const box = scroller.getBoundingClientRect(), before = scroller.scrollLeft;
+    if (g.moved) scroller.scrollLeft += g.clientX < box.left + 30 ? -10 : g.clientX > box.right - 30 ? 10 : 0;
+    if (scroller.scrollLeft !== before) dragTo();
+    requestAnimationFrame(scrollWhileDragging);
+  };
+  track.addEventListener('pointermove', e => {
+    if (!drag.now) return;
+    Object.assign(drag.now, {clientX: e.clientX, whole: e.shiftKey});
+    dragTo();
   });
-  const endLookDrag = cancelled => {
-    const g = lookDrag;
-    if (!g.kind) return;
-    const kind = g.kind;
-    g.kind = '';
+  drag.end = cancelled => {
+    const g = drag.now;
+    if (!g) return;
+    drag.now = null;
     showTip(null);
     markCovered();
-    if (kind === 'paint') {
-      g.el.remove();
-      lookDrag.done = true;
-      if (!cancelled) addSegment(g.lane, g.first, g.last);
-    } else if (!g.moved) {
-      lookDrag.done = true;
-      select({kind: 'look', lane: g.lane, id: g.seg.id});
-    } else {
-      lookDrag.done = true;
-      const list = blocks(), {seg, now} = g;
-      if (cancelled || now.from === g.bounds.from && now.to === g.bounds.to) return renderTimeline();
-      edit(() => {
-        for (const side of ['from', 'to']) {
-          if (now[side] === g.bounds[side]) continue;
-          seg[side] = (side === 'from' ? now.from === 0 && !seg.from : now.to === list.length && !seg.to) ? null
-            : endAt(list, now[side], side, seg[side]?.offset || 0);
-        }
-        state.sel = {kind: 'look', lane: g.lane, id: seg.id};
-      });
-    }
-    setTimeout(() => { lookDrag.done = false; }); // only the click right after the drag is swallowed
+    drag.done = true;
+    if (cancelled) { g.cancel?.(); releaseRedraw(); renderTimeline(); } else if (g.moved) g.drop?.(); else g.click?.();
+    setTimeout(() => { drag.done = false; }); // only the click right after the drag is swallowed
   };
-  track.addEventListener('pointerup', () => endLookDrag(false));
-  track.addEventListener('pointercancel', () => endLookDrag(true));
+  for (const type of ['keydown', 'keyup']) { // Shift counts at once, not only when the pointer moves
+    document.addEventListener(type, e => { if (e.key === 'Shift' && drag.now?.moved) { drag.now.whole = type === 'keydown'; dragTo(); } });
+  }
+  track.addEventListener('pointerup', () => drag.end(false));
+  track.addEventListener('pointercancel', () => drag.end(true));
+
+  /** The frame boundary for a dragged look end: the nearest one, or with Shift the nearest edge of a block. */
+  const landingFrame = (at, where, x, whole) => {
+    if (!whole) return boundaryNear(at, x);
+    const away = f => Math.abs(frameX(at, f) - x);
+    return [...where.map(s => s.start), at.frames.length].reduce((best, f) => (away(f) < away(best) ? f : best));
+  };
+  const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+  const boxCss = (at, a, b) => placeCss(spanBox(at, a, b));
+  const lengthText = n => `${n} frame${n === 1 ? '' : 's'}, ${(n / fps()).toFixed(1)} s`;
+
+  const drags = [
+    /** The playhead, or the badge messages above the blocks: move through the show, then go on if it was playing. */
+    (e, x) => {
+      const head = e.target.closest('#playhead');
+      if (!head && !e.target.closest('.msg')) return null;
+      const at = view.layout, wasPlaying = state.playing, grabbed = head ? x - view.playhead : 0;
+      const go = () => { if (wasPlaying) togglePlay(); };
+      return {atOnce: true, move: to => { const f = frameUnder(at, to - grabbed); if (state.playing || f !== state.pausedFrame) togglePlay(f); }, drop: go, cancel: go};
+    },
+    /** The right end of a block: change how long it lasts. */
+    e => {
+      const el = e.target.closest('.grip'), i = Number(el?.dataset.grip), seg = el && blockSeg(i);
+      if (!seg) return null;
+      const at = view.layout, b = blocks()[i], stretch = stretcher(i, at);
+      let result = null;
+      return {
+        move: (x, g) => {
+          const target = Math.max(1, seg.length + Math.round((x - g.x0) / at.fw));
+          result = withLength(b, seg.length, target);
+          const note = result.note || (result.frames > target ? 'not shorter' : result.frames < target ? 'not longer' : '');
+          stretch((result.frames - seg.length) * at.fw);
+          showTip(at.blocks[i].right + (result.frames - seg.length) * at.fw, (result.about ? 'About ' : '') + lengthText(result.frames) + (note && ` (${note})`));
+        },
+        click: () => select({kind: 'block', index: i}),
+        drop: () => {
+          if (result.frames === seg.length) return renderTimeline();
+          pushUndo();
+          Object.assign(b, result.changes);
+          Object.assign(state, {sel: {kind: 'block', index: i}, picker: null});
+          changed({timeline: false, delay: 0}); // the timeline keeps the stretched block until its frames are here
+        },
+      };
+    },
+    /** A look or one of its ends. */
+    e => {
+      const el = e.target.closest('.look'), seg = el && findSegment(el.dataset.seg);
+      if (!seg) return null;
+      const at = view.layout, list = blocks(), where = spans(), lane = el.dataset.lane, side = e.target.closest('.handle')?.dataset.side;
+      const span = lookFrames(seg), click = () => select({kind: 'look', lane, id: seg.id});
+      if (!span) return {click, drop: click};
+      const old = [span.start, span.start + span.length], [lo, hi] = freeFrames(old[0], otherLooks(lane, seg), at.frames.length) || [0, at.frames.length];
+      let now = old;
+      return {
+        click,
+        move: (x, g) => {
+          if (side) {
+            const f = landingFrame(at, where, x, g.whole);
+            now = side === 'from' ? [clamp(f, lo, Math.max(lo, old[1] - 1)), old[1]] : [old[0], clamp(f, Math.min(hi, old[0] + 1), hi)];
+          } else {
+            const by = landingFrame(at, where, frameX(at, old[0]) + x - g.x0, g.whole) - old[0];
+            now = old.map(f => f + clamp(by, lo - old[0], Math.max(lo - old[0], hi - old[1])));
+          }
+          el.setAttribute('style', boxCss(at, ...now));
+          markCovered(...now);
+          const text = k => endText(endAtFrame(list, where, now[k], k ? 'to' : 'from'), k ? 'to' : 'from');
+          const ends = side ? `${side === 'from' ? 'From' : 'To'} ${text(side === 'from' ? 0 : 1)}` : `From ${text(0)} to ${text(1)}`;
+          showTip(side === 'to' ? frameX(at, now[1], true) : frameX(at, now[0]), `${ends} · ${lengthText(now[1] - now[0])}`);
+        },
+        drop: () => {
+          if (now[0] === old[0] && now[1] === old[1]) return renderTimeline();
+          edit(() => {
+            if (now[0] !== old[0]) seg.from = endAtFrame(list, where, now[0], 'from');
+            if (now[1] !== old[1]) seg.to = endAtFrame(list, where, now[1], 'to');
+            state.sel = {kind: 'look', lane, id: seg.id};
+          });
+        },
+      };
+    },
+    /** An empty spot in a lane: draw a new look. A click covers the block above. */
+    (e, x) => {
+      const lane = e.target.closest('.lane');
+      if (!lane || e.target.closest('.lane-head') || !spans()) return null;
+      const at = view.layout, where = spans(), name = lane.dataset.lane, under = frameUnder(at, x);
+      const free = freeFrames(under, otherLooks(name), at.frames.length);
+      if (!free) return null;
+      const ghost = document.createElement('div'), i = where.findIndex(s => under >= s.start && under < s.start + s.length);
+      const put = (a, b) => { ghost.setAttribute('style', boxCss(at, a, b)); markCovered(a, b); };
+      ghost.className = 'look ghost';
+      lane.append(ghost);
+      put(Math.max(free[0], where[i].start), Math.min(free[1], where[i].start + where[i].length));
+      const first = boundaryNear(at, x), blockOf = f => where.find(s => f >= s.start && f < s.start + s.length);
+      let now = null;
+      return {
+        move: (to, g) => {
+          const f = boundaryNear(at, to), here = frameUnder(at, to);
+          let [a, b] = [Math.min(first, f), Math.max(first, f)].map(v => clamp(v, ...free));
+          if (g.whole) { // the blocks that the pointer passed
+            const [one, other] = [blockOf(Math.min(under, here)), blockOf(Math.max(under, here))];
+            [a, b] = [one.start, other.start + other.length].map(v => clamp(v, ...free));
+          }
+          if (a === b) [a, b] = [Math.min(under, a), Math.max(under + 1, b)]; // at least the frame where it began
+          put(...(now = [a, b]));
+          showTip(to < x ? frameX(at, a) : frameX(at, b, true), `Frames ${a + 1} to ${b} · ${lengthText(b - a)}`);
+        },
+        click: () => { ghost.remove(); addLookOver(name, [i], under); },
+        drop: () => { ghost.remove(); addLook(name, ...now); },
+        cancel: () => ghost.remove(),
+      };
+    },
+  ];
 
   // The track stops flying while the user points at it or scrolls it.
   const hold = ms => { view.holdUntil = Math.max(view.holdUntil, performance.now() + ms); };
@@ -748,11 +939,11 @@ function setupTimeline() {
     mark(-1);
     dragFrom = null;
     releaseRedraw();
-    if (to !== from) edit(() => moveBlock(from, to));
+    if (to === from) return;
+    const group = selIndices().includes(from) ? selIndices() : [from];
+    if (!group.includes(to)) edit(() => moveTo(group, to < from ? to : to + 1));
   });
   track.addEventListener('dragend', () => { mark(-1); dragFrom = null; releaseRedraw(); });
-
-  $('#addBlockBtn').addEventListener('click', () => (state.picker ? closePicker() : openPicker(null)));
 
   // Click a frame to stop there, or drag along the frames to scrub.
   let scrubbed = -1;
@@ -767,14 +958,114 @@ function setupTimeline() {
   film.addEventListener('click', e => {
     const f = e.target.closest('.film');
     if (!f) return;
+    if (e.ctrlKey || e.metaKey || e.shiftKey) {
+      const i = (spans() || []).findIndex(s => f.dataset.i >= s.start && f.dataset.i < s.start + s.length);
+      return i < 0 ? undefined : clickBlock(i, e);
+    }
     togglePlay(Number(f.dataset.i));
     selectFrame(Number(f.dataset.i));
   });
 }
 
+/* ---------- right-click menus */
+/** What one can do with the selected blocks. `frame` is the one under the pointer. */
+function blockMenu(frame) {
+  const indices = selIndices(), i = state.sel.index, seg = blockSeg(i), many = indices.length > 1, n = frame - seg?.start;
+  const cut = !many && seg && canSplit(blocks()[i]), inside = n > 0 && n < seg?.length;
+  return [
+    {label: many ? `Duplicate ${indices.length} blocks` : 'Duplicate', key: 'Ctrl+D', run: duplicateSelection},
+    {label: 'Copy', key: 'Ctrl+C', run: copySelection},
+    {label: 'Paste after', key: 'Ctrl+V', disabled: !state.clipboard?.blocks, hint: state.clipboard?.blocks ? '' : 'Copy blocks first', run: () => paste()},
+    {label: cut && inside ? `Split before frame ${frame + 1}` : 'Split here', disabled: !cut || !inside,
+      hint: many ? 'Select a single block to split it' : !cut ? 'Only still texts, drawings and pauses can be split: the other ones would start again' : inside ? '' : 'Right-click further inside the block',
+      run: () => edit(() => { splitBlock(show(), i, n); state.sel = {kind: 'block', index: i + 1}; state.drawFrame = 0; })},
+    null,
+    {label: 'Move earlier', key: 'Ctrl+Shift+Left', disabled: !canMove(-1), run: () => moveSelection(-1)},
+    {label: 'Move later', key: 'Ctrl+Shift+Right', disabled: !canMove(1), run: () => moveSelection(1)},
+    null,
+    {label: 'Add a block before', run: () => openPicker(indices[0])},
+    {label: 'Add a block after', key: 'A', run: () => openPicker(indices.at(-1) + 1)},
+    {label: state.rehearse ? 'Stop looping' : 'Loop', key: 'O', run: toggleRehearse},
+    null,
+    {label: many ? `Delete ${indices.length} blocks` : 'Delete', key: 'Del', danger: true, run: deleteSelection},
+  ];
+}
+function lookMenu(frame) {
+  const seg = selSegment(), {lane} = state.sel, r = lookFrames(seg), where = spans();
+  const put = (a, b) => edit(() => Object.assign(seg, {from: endAtFrame(blocks(), where, a, 'from'), to: endAtFrame(blocks(), where, b, 'to')}));
+  const total = plan.frames.length, [lo, hi] = freeFrames(r.start, otherLooks(lane, seg), total) || [0, total], end = r.start + r.length;
+  const under = where.filter(s => overlaps(s, r)), first = Math.max(lo, under[0]?.start ?? 0), last = Math.min(hi, under.length ? under.at(-1).start + under.at(-1).length : total);
+  return [
+    {label: 'Cover whole blocks', disabled: first === r.start && last === end, run: () => put(first, last)},
+    {label: 'Cover the whole show', disabled: lo > 0 || hi < total || r.length === total, hint: lo > 0 || hi < total ? 'There are other looks in this lane' : '', run: () => put(0, total)},
+    {label: `Split before frame ${frame + 1}`, disabled: frame <= r.start || frame >= end, run: () => edit(() => {
+      const copy = {...structuredClone(seg), id: uid(), from: endAtFrame(blocks(), where, frame, 'from')};
+      seg.to = endAtFrame(blocks(), where, frame, 'to');
+      looks()[lane].push(copy);
+      state.sel = {kind: 'look', lane, id: copy.id};
+    })},
+    {label: state.rehearse ? 'Stop looping' : 'Loop', key: 'O', run: toggleRehearse},
+    null,
+    {label: 'Delete', key: 'Del', danger: true, run: deleteSelection},
+  ];
+}
+function laneMenu(lane, frame) {
+  const what = {border: 'a border', invert: 'an inversion', blink: 'blinking'}[lane], i = spans().findIndex(s => frame >= s.start && frame < s.start + s.length);
+  return [
+    {label: `Add ${what} over this block`, run: () => addLookOver(lane, [i], frame)},
+    {label: `Add ${what} over the whole show`, disabled: looks()[lane].length > 0, hint: looks()[lane].length ? 'There are other looks in this lane' : '', run: () => addLook(lane, 0, plan.frames.length)},
+  ];
+}
+function setupContextMenus() {
+  const track = $('#track');
+  track.addEventListener('contextmenu', e => {
+    const look = e.target.closest('.look'), lane = e.target.closest('.lane'), at = view.layout;
+    if (e.target.closest('.lane-head, #ghostBlock') || !spans() || drag.now) return;
+    const frame = frameUnder(at, e.clientX - track.getBoundingClientRect().left);
+    const over = e.target.closest('[data-block]'), i = over ? Number(over.dataset.block) : spans().findIndex(s => frame >= s.start && frame < s.start + s.length);
+    e.preventDefault();
+    let items;
+    if (look) {
+      select({kind: 'look', lane: look.dataset.lane, id: look.dataset.seg}, true);
+      items = lookFrames(selSegment()) && lookMenu(frame);
+    } else if (lane) items = freeFrames(frame, otherLooks(lane.dataset.lane), plan.frames.length) && laneMenu(lane.dataset.lane, frame);
+    else {
+      if (!selIndices().includes(i)) select({kind: 'block', index: i}, true);
+      items = blockMenu(frame);
+    }
+    if (items) openMenu(e.clientX, e.clientY, items);
+  });
+}
+/** The menu of the selection, for the keyboard. */
+function openSelectionMenu() {
+  const el = $('#track .look.selected, #track .block.selected');
+  if (!el || !spans()) return;
+  el.scrollIntoView({block: 'nearest', inline: 'nearest'});
+  const box = el.getBoundingClientRect();
+  openMenu(Math.max(box.left, $('#trackScroll').getBoundingClientRect().left) + 20, box.top + 24, state.sel.kind === 'look' ? lookMenu(hereNow()) : blockMenu(hereNow()));
+}
+
+/* ---------- live previews in the block picker */
+const previews = {key: '', frames: null};
+/** Show every entry between the pictures that the new block would lie between. */
+async function loadPreviews() {
+  const n = blocks().length, where = spans(), {at} = state.picker;
+  const before = where?.[(at - 1 + n) % n], after = where?.[at % n];
+  const body = JSON.stringify(where ? {before: toRows(plan.frames[before.start + before.length - 1]), after: toRows(plan.frames[after.start])} : {});
+  if (body !== previews.key) {
+    try {
+      const res = await fetch('/api/previews', {method: 'POST', headers: {'Content-Type': 'application/json'}, body});
+      if (!res.ok) return;
+      Object.assign(previews, {key: body, frames: (await res.json()).map(frames => frames.map(fromRows))});
+    } catch { return; } // the names are enough
+  }
+  $$('#selBody [data-add]').forEach(card => playThumb($('canvas', card), previews.frames[card.dataset.add], (canvas, g) => drawThumb(canvas, g, 3)));
+}
+
 /** Open the block picker in the right panel, to insert a block at index `at` (null: after the selected block). */
 function openPicker(at) {
-  state.picker = {at: at ?? insertionIndex()};
+  state.picker = {at: at ?? insertionIndex(), pick: null};
+  view.showGhost = true;
   renderTimeline(); renderInspector();
 }
 function closePicker() {
@@ -784,16 +1075,67 @@ function closePicker() {
 /** After the selected block, or after the last block of the selected look. */
 function insertionIndex() {
   if (state.sel.kind === 'look') { const seg = selSegment(); return seg ? Math.max(0, segmentBounds(seg, blocks()).to) : blocks().length; }
-  return state.sel.index + 1;
+  return (selIndices().at(-1) ?? blocks().length - 1) + 1;
 }
-function moveBlock(from, to) {
-  const list = blocks(), [b] = list.splice(from, 1);
-  list.splice(to, 0, b);
-  state.sel = {kind: 'block', index: to};
+/** Move blocks to boundary k, and select them. */
+function moveTo(indices, k) {
+  const at = selIndices().indexOf(state.sel.index), now = moveBlocks(blocks(), indices, k);
+  state.sel = selectionOf(now, now[Math.max(0, at)] ?? now[0]);
 }
-function addBlock(type, at = null) {
+/** Whether the selected blocks can go one place further; dir is -1 or 1. Blocks with others between them move together first. */
+function canMove(dir) {
+  const all = selIndices();
+  return all.length > 0 && (dir < 0 ? all.at(-1) >= all.length : all[0] < blocks().length - all.length);
+}
+/** Move the selected blocks one place earlier or later. */
+function moveSelection(dir) {
+  const all = selIndices();
+  if (!canMove(dir)) return;
+  edit(() => moveTo(all, dir < 0 ? Math.max(0, all[0] - 1) : Math.min(blocks().length, all.at(-1) + 2)));
+  view.holdUntil = performance.now() + 3000; // rather show the block than follow the playhead
+  pending.promise.then(() => $('#track .block.selected')?.scrollIntoView({block: 'nearest', inline: 'nearest'}));
+}
+/** A click on a block selects it; with Ctrl it is added or removed, with Shift all up to it are selected. */
+function clickBlock(i, e = {}) {
+  const now = selIndices();
+  if (e.shiftKey && now.length) {
+    const from = state.sel.index, all = Array.from({length: Math.abs(i - from) + 1}, (_, k) => Math.min(i, from) + k);
+    return select(selectionOf(all, from), true);
+  }
+  if (!(e.ctrlKey || e.metaKey) || !now.length) return select({kind: 'block', index: i});
+  const rest = now.includes(i) ? now.filter(k => k !== i) : [...now, i].sort((a, b) => a - b);
+  if (rest.length) select(selectionOf(rest, now.includes(i) ? rest[0] : i), true);
+}
+function duplicateSelection() {
+  const indices = selIndices();
+  if (indices.length) insertCopies(copyBlocks(show(), indices), indices.at(-1) + 1);
+}
+function copySelection() {
+  const indices = selIndices();
+  if (!blocks().length) return;
+  if (!indices.length) return showStatus('Looks are copied together with the blocks they lie on. Select the blocks.', '', 4000);
+  state.clipboard = copyBlocks(show(), indices);
+  showStatus(`${indices.length === 1 ? 'Block' : `${indices.length} blocks`} copied. Ctrl+V inserts ${indices.length === 1 ? 'it' : 'them'} after the selection.`, 'ok', 2500);
+}
+/** Paste what was copied last: a picture into the pixel editor, or blocks after the selection (or at boundary k). */
+function paste(k = null) {
+  if (state.clipboard?.picture) return OPS.paste();
+  if (state.clipboard) insertCopies(state.clipboard, k ?? insertionIndex());
+}
+function insertCopies(copies, k) {
+  if (blocks().length + copies.blocks.length > INFO.maxBlocks) return showStatus(`A show can have at most ${INFO.maxBlocks} blocks.`, 'error', 4000);
+  edit(() => { const now = pasteBlocks(show(), copies, k); state.sel = selectionOf(now); state.picker = null; state.drawFrame = 0; });
+  return true;
+}
+
+/** Add an entry of the picker. */
+function addBlock({type, settings}, at = null) {
   if (blocks().length >= INFO.maxBlocks) return showStatus(`A show can have at most ${INFO.maxBlocks} blocks.`, 'error', 4000);
-  const where = at ?? insertionIndex(), b = newBlock(type);
+  const where = at ?? insertionIndex(), b = newBlock(type, settings);
+  if (type === 'grains' && blocks().length) { // after a pile, or a block that waits for the next picture, the next one rises
+    const k = (where - 1 + blocks().length) % blocks().length, before = blocks()[k];
+    if (blockSeg(k)?.needs.includes('next') || (before.type === 'grains' && before.way === 'falls')) b.way = 'rises';
+  }
   edit(() => {
     if (type === 'drawing') {
       const seg = blockSeg(where - 1);
@@ -815,20 +1157,43 @@ async function randomizeLife(b, seed = '') {
     if (block) edit(() => { block.grid = fromRows(data.rows); block.seed = data.seed; });
   } catch (err) { showStatus(`Could not make a random picture: ${err.message}`, 'error', 4000); }
 }
+/** Delete what is selected: blocks or a look. */
+function deleteSelection() {
+  const indices = selIndices();
+  if (state.sel.kind === 'look') deleteSegment(state.sel.id);
+  else if (indices.length === 1) deleteBlock(indices[0]);
+  else if (indices.length) {
+    edit(() => { removeBlocks(show(), indices, spans()); state.sel = {kind: 'block', index: Math.max(0, Math.min(indices[0], blocks().length - 1))}; state.picker = null; });
+    deletedNote(`${indices.length} blocks`, 'them');
+  }
+}
+const deletedNote = (what, them = 'it') => showStatus(`${what} deleted. Ctrl+Z brings ${them} back.`, '', 3000);
 function deleteBlock(i) {
-  if (blocks().length === 1) return;
-  edit(() => { removeBlock(show(), i); state.sel = {kind: 'block', index: Math.min(i, blocks().length - 1)}; });
+  const kept = blocks()[state.sel.index]?.id, name = `Block ${i + 1} (${blockName(blocks()[i])})`;
+  edit(() => {
+    removeBlock(show(), i, spans());
+    const still = blocks().findIndex(b => b.id === kept);
+    if (state.sel.kind === 'block') state.sel.index = still >= 0 ? still : Math.max(0, Math.min(i, blocks().length - 1));
+    state.picker = null;
+  });
+  deletedNote(name);
 }
 function deleteSegment(id) {
+  const [lane] = Object.entries(looks()).find(([, segments]) => segments.some(seg => seg.id === id)), under = segmentBounds(findSegment(id), blocks()).from;
   edit(() => {
-    for (const lane of Object.keys(looks())) looks()[lane] = looks()[lane].filter(seg => seg.id !== id);
-    state.sel = {kind: 'block', index: 0};
+    looks()[lane] = looks()[lane].filter(seg => seg.id !== id);
+    if (state.sel.id === id) state.sel = {kind: 'block', index: Math.max(0, under)}; // the block where it began
   });
+  deletedNote(`${LANES[lane]} look`);
 }
 function fixSelection() {
   const n = blocks().length;
   if (state.sel.kind === 'look' && !selSegment()) state.sel = {kind: 'block', index: 0};
-  if (state.sel.kind === 'block') state.sel.index = Math.max(0, Math.min(state.sel.index, n - 1));
+  if (state.sel.kind === 'block') {
+    state.sel.index = Math.max(0, Math.min(state.sel.index, n - 1));
+    const all = selIndices();
+    if (state.sel.also) state.sel = all.length ? selectionOf(all, all.includes(state.sel.index) ? state.sel.index : all[0]) : {kind: 'block', index: state.sel.index};
+  }
   const b = selBlock();
   if (b?.type === 'drawing') state.drawFrame = Math.max(0, Math.min(state.drawFrame, b.frames.length - 1));
 }
@@ -979,7 +1344,7 @@ function pictureChanged() {
     const el = $(`.frame-thumb[data-i="${state.drawFrame}"] canvas`);
     if (el) drawThumb(el, curGrid());
   }
-  scheduleCompile(); scheduleSave(); updateMemory(); pv.lastKey = '';
+  scheduleCompile(); scheduleSave(); updateMemory(); updateHistory(); pv.lastKey = '';
 }
 
 function onPointerDown(ev) {
@@ -1049,10 +1414,10 @@ const OPS = {
   invert: () => pictureOp(g => g.map(r => r.map(v => 1 - v))),
   clear: () => pictureOp(g => blank(gw(g), H)),
   undo, redo,
-  copy: () => { if (curGrid()) { state.clipboard = clone(curGrid()); showStatus('Picture copied.', 'ok', 1200); } },
+  copy: () => { if (curGrid()) { state.clipboard = {picture: clone(curGrid())}; showStatus('Picture copied.', 'ok', 1200); } },
   paste: () => {
-    if (!state.clipboard || !curGrid()) return;
-    pictureOp(() => (gw(state.clipboard) === W ? clone(state.clipboard) : centerInto(state.clipboard)));
+    const picture = state.clipboard?.picture;
+    if (picture && curGrid()) pictureOp(() => (gw(picture) === W ? clone(picture) : centerInto(picture)));
   },
   addFrame: () => framesOp(c => { c.frames.splice(state.drawFrame + 1, 0, blank()); state.drawFrame++; }),
   dupFrame: () => framesOp(c => { c.frames.splice(state.drawFrame + 1, 0, clone(c.frames[state.drawFrame])); state.drawFrame++; }),
@@ -1212,9 +1577,8 @@ function blockFields(b) {
 }
 
 function transitionOptionFields(t) {
-  const unused = t.by === 'grains' ? ['bounces'] : []; // only letters bounce
-  return Object.entries(INFO.transitionOptions[t.type] || {}).filter(([key]) => !unused.includes(key)).map(([key, [standard, choices]]) => {
-    const [label, names] = (t.type.startsWith('rise_') && RISE_OPTIONS[key]) || TRANS_OPTIONS[key], chosen = String(t[key] ?? standard);
+  return Object.entries(INFO.transitionOptions[t.type] || {}).filter(([key]) => optionMatters(t, key)).map(([key, [standard, choices]]) => {
+    const [label, names] = (t.way === 'rises' && RISE_OPTIONS[key]) || TRANS_OPTIONS[key], chosen = String(t[key] ?? standard);
     return field(label, `<select data-k="${key}">${choices.map(v => `<option value="${v}" ${v === chosen ? 'selected' : ''}>${names[v]}</option>`).join('')}</select>`);
   }).join('');
 }
@@ -1225,14 +1589,13 @@ function setTransitionType(t, type) {
   for (const [key, [standard]] of Object.entries(known)) if (!(key in t)) t[key] = standard;
   Object.assign(t, {type, frames: fresh.frames});
 }
-const flashFrames = t => (t.type === 'flash' && Number(t.flashes) ? 2 * t.flashes - 1 : 1); // needed at least
 
 function transitionFields(t) {
-  const info = BLOCK_INFO[t.type], kinds = TRANS_GROUPS.find(([title]) => title === info.group)[1];
-  const types = `<div class="type-grid">${kinds.map(k =>
-    `<button class="${t.type === k ? 'active' : 'ghost'}" data-trans-type="${k}" title="${esc(BLOCK_INFO[k].description)}">${BLOCK_INFO[k].name}</button>`).join('')}</div>`;
-  return group(info.group, types, `<p class="hint">${info.description}</p>`,
-    framesField('Length', 'frames', t.frames, flashFrames(t), RANGES.transition_frames[1]) + (t.type.endsWith('sand') ? '<p class="hint">At most: it ends when every grain has landed.</p>' : ''),
+  const info = BLOCK_INFO[t.type], kinds = INFO.changes.includes(t.type) ? INFO.changes : [];
+  const types = kinds.length ? `<div class="type-grid">${kinds.map(k =>
+    `<button class="${t.type === k ? 'active' : 'ghost'}" data-trans-type="${k}" title="${esc(BLOCK_INFO[k].description)}">${BLOCK_INFO[k].name}</button>`).join('')}</div>` : '';
+  return group(kinds.length ? 'Transition' : info.name, types, `<p class="hint">${info.description}</p>`,
+    framesField('Length', 'frames', t.frames, flashFrames(t), RANGES.transition_frames[1]) + (t.material === 'sand' ? '<p class="hint">At most: it ends when every grain has landed.</p>' : ''),
     ['wipe', 'push'].includes(t.type) ? selectField('Direction', 'direction', {left: 'Left', right: 'Right', up: 'Up', down: 'Down'}, t.direction) : '',
     transitionOptionFields(t),
     seedField(t),
@@ -1244,7 +1607,7 @@ function transitionFields(t) {
 function bindingText(b, i) {
   const seg = blockSeg(i), needs = seg?.needs || [], n = blocks().length;
   if (!needs.length) return '';
-  const name = k => `block ${k + 1} (${blockName(blocks()[k].type)})`;
+  const name = k => `block ${k + 1} (${blockName(blocks()[k])})`;
   const parts = needs.map(side => (side === 'previous' ? `the end of ${name((i - 1 + n) % n)}` : `the start of ${name((i + 1) % n)}`));
   return `<p class="hint">Takes ${parts.join(' and ')}.</p>`;
 }
@@ -1253,12 +1616,16 @@ const lookOptions = lane => ({border: BORDERS, invert: INVERSIONS, blink: {blink
 /** Something that repeats faster than twice per dash seems to flicker or to move backwards. */
 const dashHint = c => (c.border_speed * 2 >= Number(c.border_dash) + Number(c.border_gap) ? 'At this speed, dashes this short seem to flicker or to move backwards. Make them longer or slower.'
   : 'The dashes are fitted to the display, so their lengths are approximate.');
+function sidesField(seg) {
+  const chosen = sidesOf(seg), button = ([side, name]) => `<button class="small ${chosen.includes(side) ? 'active' : ''}" data-border-side="${side}" aria-pressed="${chosen.includes(side)}">${name}</button>`;
+  return `<div class="field"><span class="name">Sides</span><span class="control sides" role="group" aria-label="Sides of the border">${Object.entries(BORDER_SIDES).map(button).join('')}</span></div>${
+    chosen.length ? '' : '<p class="hint">No side is chosen, so there is no border to see.</p>'}`;
+}
 function lookSettings(lane, seg) {
   if (lane === 'blink') return framesField('Blink every', 'blink_every', seg.blink_every);
   if (lane === 'invert') return seg.style === 'blink' ? framesField('Blink every', 'invert_blink', seg.invert_blink)
     : seg.style === 'wipe' ? framesField('Sweep every', 'invert_sweep', seg.invert_sweep) : '';
-  if (seg.style === 'blink') return framesField('Blink every', 'border_blink', seg.border_blink);
-  if (seg.style !== 'dashes') return '';
+  if (seg.style !== 'dashes') return sidesField(seg) + (seg.style === 'blink' ? framesField('Blink every', 'border_blink', seg.border_blink) : '');
   return `<div class="field"><span class="name">Presets</span><span class="control">${Object.entries(BORDER_PRESETS).map(([k, p]) => `<button class="ghost small" data-preset="${k}">${p.name}</button>`).join('')}</span></div>${
     numberField('Dash', 'border_dash', seg.border_dash, 'pixels')}${numberField('Gap', 'border_gap', seg.border_gap, 'pixels')}${
     selectField('Direction', 'border_direction', BORDER_DIRECTIONS, seg.border_direction)}${
@@ -1267,34 +1634,55 @@ function lookSettings(lane, seg) {
 /** Where a look begins or ends: the start or end of a block, and frames before or after it. */
 function endFields(seg, side) {
   const list = blocks(), names = {'': side === 'from' ? 'Start of the show' : 'End of the show'};
-  list.forEach((b, k) => { names[b.id] = `Block ${k + 1}: ${blockName(b.type)}`; });
+  list.forEach((b, k) => { names[b.id] = `Block ${k + 1}: ${blockName(b)}`; });
   const at = seg[side];
   return field(side === 'from' ? 'From' : 'To', `<select data-end="${side}">${options(names, at?.id ?? '')}</select>`)
     + (at ? field('Edge', `<select data-edge="${side}">${options({start: 'Start of the block', end: 'End of the block'}, edgeOf(at, side))}</select>`)
       + numberField('Shift by', 'offset', at.offset || 0, 'frames (negative: earlier)', `data-offset="${side}"`) : '');
 }
+/** Which frames a look covers, in words. */
+function whereText(seg) {
+  const r = lookFrames(seg);
+  if (!r) return '';
+  return r.length ? `Now on frames ${r.start + 1} to ${r.start + r.length}: ${r.length} frame${r.length === 1 ? '' : 's'}, ${secs(r.length)}.`
+    : 'Nothing is left of it: its end is not after its start. Move one of them.';
+}
 function lookFields(lane, seg) {
   const style = lane === 'blink' ? '' : selectField('Style', 'style', lookOptions(lane), seg.style);
   return group(LANES[lane], style, lookSettings(lane, seg))
     + group('Where', endFields(seg, 'from'), endFields(seg, 'to'),
-      '<p class="hint">Each end is attached to the start or end of a block, so the look stays with it when blocks are moved or get longer. In the lane, drag the look to move it, or its ends to other blocks.</p>')
-    + '<button class="ghost danger" data-act="deleteLook">Delete this look</button>';
+      `<p class="hint" id="lookWhere">${whereText(seg)}</p>`,
+      '<p class="hint">In the lane, drag the look or its ends to any frame. Each end stays with the block edge that it is attached to when blocks are moved or change their length.</p>');
 }
 
 /** What the inspector shows. A field that disappears while it has the focus still reports its value afterwards;
  * that must not end up in the block that is selected by then. */
 let inspected = '';
-const inspectedNow = () => (state.picker ? 'picker' : state.sel.kind === 'look' ? `look ${state.sel.id}` : `block ${blocks()[state.sel.index]?.id}`);
+const inspectedNow = () => (state.picker ? 'picker' : state.sel.kind === 'look' ? `look ${state.sel.id}` : `block ${blocks()[state.sel.index]?.id} ${state.sel.also || ''}`);
 
 /** The block picker: every kind of block, by group, to insert at state.picker.at. */
 function pickerHtml() {
   const n = blocks().length, at = state.picker.at;
   const where = at >= n ? 'at the end of the show' : at === 0 ? 'at the start of the show' : `between block ${at} and block ${at + 1}`;
-  const card = type => `<button class="pick" data-add="${type}" style="--block-color:${BLOCK_INFO[type].color}"><b>${BLOCK_INFO[type].name}</b><span>${esc(BLOCK_INFO[type].description || '')}</span></button>`;
-  const groups = [...INFO.contentGroups, ...TRANS_GROUPS];
-  return `<p class="hint">The new block goes ${where} (marked in the timeline). Transitions take their pictures from the blocks next to them.</p>
-    ${groups.map(([title, kinds]) => `<div class="group"><h3>${title}</h3><div class="pick-grid">${kinds.map(card).join('')}</div></div>`).join('')}
+  const card = pick => `<button class="pick" data-thumb data-add="${PICKS.indexOf(pick)}" style="--block-color:${pick.color}" title="${esc(pick.description)}" aria-label="${esc(`${pick.name}. ${pick.description}`)}"><canvas width="132" height="33"></canvas><b>${pick.name}</b></button>`;
+  return `<p class="hint">The new block goes ${where} (see the dashed one in the timeline). Transitions take their pictures from the blocks next to them.</p>
+    ${INFO.picker.map(([title, entries]) => `<div class="group"><h3>${title}</h3><div class="pick-grid">${entries.map(card).join('')}</div></div>`).join('')}
     <button class="ghost" data-act="closePicker">Cancel</button>`;
+}
+
+/** The problem of a block, with buttons that repair it. */
+let offered = [];
+function issueBox(seg, i) {
+  const all = conflicts(blocks()), k = seg.issue === 'next' ? i : (i - 1 + blocks().length) % blocks().length;
+  offered = all.length ? circleFixes(all.includes(k) ? k : all[0]) : [];
+  return `<div class="info-box warn"><p>${issueText(seg)}</p>${offered.map((fix, f) => `<button class="ghost small" data-fix="${f}">${esc(fix.label)}</button>`).join('')}</div>`;
+}
+/** What several blocks have in common. */
+function severalFields(indices, same) {
+  const lengths = indices.map(i => blockSeg(i)?.length);
+  const all = lengths.every(n => n === lengths[0]) ? lengths[0] : '';
+  return `${group('All of them', field('Last for', `<input type="number" data-each min="1" max="${INFO.maxShowFrames}" value="${all ?? ''}" placeholder="mixed">`, 'frames each'))}
+    <p class="hint">${same ? `The settings below are those of block ${state.sel.index + 1}. What you change there changes in all of them.` : 'These are different kinds of blocks, so they have no other settings in common.'}</p>`;
 }
 
 function renderInspector() {
@@ -1314,29 +1702,34 @@ function renderInspector() {
   if (state.picker) {
     $('#selTitle').textContent = 'Add a block';
     body.innerHTML = pickerHtml();
+    loadPreviews();
   } else if (state.sel.kind === 'look') {
     const seg = selSegment();
     $('#selTitle').textContent = `Look: ${LANES[state.sel.lane]}`;
     body.innerHTML = lookFields(state.sel.lane, seg);
+  } else if (!blocks().length) {
+    $('#selTitle').textContent = 'No blocks';
+    body.innerHTML = `<p class="hint">The timeline is empty, so there is nothing to upload. Add a block, or start from a ready-made show.</p>
+      <div class="row"><button class="primary" data-act="addBlock">Add a block</button><button class="ghost" data-act="readyMade">Ready-made shows…</button></div>`;
   } else {
-    const i = state.sel.index, b = blocks()[i], n = blocks().length, seg = blockSeg(i);
-    $('#selTitle').textContent = `Block ${i + 1}: ${blockName(b.type)}`;
-    const issue = seg?.issue ? `<p class="info-box warn">${issueText(seg)}</p>` : '';
+    const i = state.sel.index, b = blocks()[i], seg = blockSeg(i);
+    $('#selTitle').textContent = `Block ${i + 1}: ${blockName(b)}`;
+    const many = selIndices(), same = many.every(k => blocks()[k].type === b.type);
+    const issue = seg?.issue ? issueBox(seg, i) : '';
     const message = show().messages === 'manual' && i > 0
       ? `<label class="check new-msg"><input type="checkbox" data-k="new_message" ${b.new_message ? 'checked' : ''}> Start a new badge message here</label>` : '';
-    body.innerHTML = `<div class="block-actions">
-        <button class="ghost small" data-act="left" title="Move earlier" aria-label="Move earlier" ${i === 0 ? 'disabled' : ''}>Earlier</button>
-        <button class="ghost small" data-act="right" title="Move later" aria-label="Move later" ${i === n - 1 ? 'disabled' : ''}>Later</button>
-        <button class="ghost small" data-act="duplicate" title="Duplicate this block">Duplicate</button>
-        <button class="ghost small danger" data-act="delete" title="Delete this block (Ctrl+Z undoes)" ${n === 1 ? 'disabled' : ''}>Delete</button>
-      </div>${issue}${bindingText(b, i)}${isTransition(b) ? transitionFields(b) : blockFields(b)}${message}`;
+    if (many.length > 1) $('#selTitle').textContent = `${many.length} blocks${same ? `: ${BLOCK_INFO[b.type].name}` : ''}`;
+    body.innerHTML = `${many.length > 1 ? severalFields(many, same) : issue + bindingText(b, i)}${many.length > 1 && !same ? '' : isTransition(b) ? transitionFields(b) : blockFields(b)}${many.length > 1 ? '' : message}`;
   }
   inspected = inspectedNow();
 }
 
 function setupInspector() {
   const body = $('#selBody');
-  body.addEventListener('focusin', () => pushUndo());
+  // What is typed into one field is one step to undo; so is every other change.
+  let typing = null;
+  const beforeTyping = el => { if (typing !== el) pushUndo(); typing = el; };
+  body.addEventListener('focusout', () => { typing = null; });
   /** The block or look segment that the fields belong to. */
   const target = () => (state.sel.kind === 'look' ? selSegment() : selBlock());
   const apply = (e, live) => {
@@ -1359,6 +1752,11 @@ function setupInspector() {
     }
     const k = el.dataset.k;
     if (!k) return;
+    if (state.sel.also) blocks().forEach((b, i) => { if (selIndices().includes(i) && b !== c) setValue(b, k, el); });
+    setValue(c, k, el);
+    changed({inspector: !live});
+  };
+  const setValue = (c, k, el) => {
     const lo = el.min === '' ? -Infinity : Number(el.min), hi = el.max === '' ? Infinity : Number(el.max);
     c[k] = el.type === 'checkbox' ? el.checked
       : k === 'wrap' ? el.value === '1'
@@ -1370,18 +1768,26 @@ function setupInspector() {
     if (k.startsWith('border_') && $('#dashHint')) $('#dashHint').textContent = dashHint(c);
     if (k === 'start' && SCENE_FRAMES[c.start]) Object.assign(c, {generations: SCENE_FRAMES[c.start], every: 1}); // one loop
     if (k === 'flashes') c.frames = Math.max(c.frames, flashFrames(c));
-    changed({inspector: !live});
+    if (k === 'material') c.frames = INFO.blockDefaults.grains.frames;
   };
   body.addEventListener('input', e => {
-    if (!e.target.matches('input[type=text], input[type=number]')) return;
+    if (!e.target.matches('input[type=text], input[type=number]') || inspected !== inspectedNow()) return;
+    beforeTyping(e.target);
     apply(e, true);
     const time = $('.time', e.target.closest('.field') || body);
     if (time) time.textContent = secs(Number(e.target.value)); // the fields are only redrawn after typing
   });
   body.addEventListener('change', e => {
     const el = e.target;
-    if (!el.matches('input[type=text], input[type=number]')) return apply(e, false);
     if (inspected !== inspectedNow()) return;
+    if (!el.matches('input[type=text], input[type=number]')) { pushUndo(); return apply(e, false); }
+    beforeTyping(el);
+    if (el.hasAttribute('data-each')) {
+      if (!spans() || !(Number(el.value) >= 1)) return;
+      const where = spans();
+      selIndices().forEach(i => Object.assign(blocks()[i], withLength(blocks()[i], where[i].length, Number(el.value)).changes));
+      return changed();
+    }
     apply(e, true);
     const c = target();
     if (!c) return;
@@ -1392,23 +1798,33 @@ function setupInspector() {
   body.addEventListener('click', e => {
     const b = e.target.closest('button');
     if (!b) return;
-    if (b.dataset.add) return addBlock(b.dataset.add, state.picker?.at ?? null);
-    if (b.dataset.transType) return edit(() => setTransitionType(selBlock(), b.dataset.transType));
+    if (b.dataset.add) return addBlock(PICKS[b.dataset.add], state.picker?.at ?? null);
+    if (b.dataset.transType) return edit(() => selIndices().forEach(k => setTransitionType(blocks()[k], b.dataset.transType)));
+    if (b.dataset.fix) return offered[b.dataset.fix].run();
+    if (b.dataset.borderSide) {
+      const side = b.dataset.borderSide, seg = selSegment(), sides = sidesOf(seg);
+      return edit(() => { seg.border_sides = sides.includes(side) ? sides.filter(s => s !== side) : [...sides, side]; });
+    }
     if (b.dataset.preset) return edit(() => Object.assign(selSegment(), BORDER_PRESETS[b.dataset.preset].settings, {style: 'dashes'}));
-    const i = state.sel.index, act = b.dataset.act;
-    if (act === 'left') edit(() => moveBlock(i, i - 1));
-    else if (act === 'right') edit(() => moveBlock(i, i + 1));
-    else if (act === 'duplicate') {
-      if (blocks().length >= INFO.maxBlocks) return showStatus(`A show can have at most ${INFO.maxBlocks} blocks.`, 'error', 4000);
-      const copy = blockFromJSON({...JSON.parse(JSON.stringify(blockToJSON(blocks()[i]))), id: uid()});
-      edit(() => { blocks().splice(i + 1, 0, copy); state.sel = {kind: 'block', index: i + 1}; });
-    } else if (act === 'delete') deleteBlock(i);
-    else if (act === 'deleteLook') deleteSegment(state.sel.id);
-    else if (act === 'closePicker') closePicker();
-    else if (act === 'reseed') edit(() => { selBlock().seed = String(randSeed()); });
+    const all = selIndices(), act = b.dataset.act;
+    if (act === 'closePicker') closePicker();
+    else if (act === 'addBlock') openPicker(0);
+    else if (act === 'readyMade') openReadyMade();
+    else if (act === 'reseed') edit(() => all.forEach(k => { blocks()[k].seed = String(randSeed()); }));
     else if (act === 'newStart') randomizeLife(selBlock());
     else if (act === 'randomize') randomizeLife(selBlock(), String(selBlock().seed));
   });
+
+  // The ghost in the timeline shows the entry of the picker that the user points at.
+  const point = e => {
+    const pick = PICKS[e.target.closest('[data-add]')?.dataset.add], ghost = $('#ghostBlock');
+    if (!pick || !ghost || !state.picker || state.picker.pick === pick) return;
+    state.picker.pick = pick;
+    ghost.style.setProperty('--block-color', pick.color);
+    $('.block-name', ghost).textContent = pick.name;
+  };
+  body.addEventListener('pointerover', point);
+  body.addEventListener('focusin', point);
 
   $('#showSpeed').addEventListener('pointerdown', () => pushUndo());
   $('#showSpeed').addEventListener('input', e => { show().speed = Number(e.target.value); pv.t0 = performance.now(); changed({compile: false}); });
@@ -1498,11 +1914,6 @@ function setupExtras() {
     a.href = URL.createObjectURL(new Blob([data], {type: 'application/json'}));
     a.download = name; a.click(); URL.revokeObjectURL(a.href);
   };
-  $('#exportBtn').addEventListener('click', () => download(serialize(), 'badge-project.json'));
-  $('#exportTimelineBtn').addEventListener('click', () => {
-    download(JSON.stringify(showToJSON(), null, 1), 'badge-show.json');
-    showStatus('Saved. Upload it with: uv run badge show badge-show.json', 'ok', 8000);
-  });
   $('#importFile').addEventListener('change', async e => {
     const file = e.target.files[0];
     if (!file) return;
@@ -1515,12 +1926,65 @@ function setupExtras() {
     } catch (err) { showStatus(`Import failed: ${err.message}`, 'error'); }
     e.target.value = '';
   });
-  $('#resetBtn').addEventListener('click', () => {
-    if (!confirm('Start over with an empty show? Export first if you want to keep it.')) return;
+  const startOver = () => {
+    if (!confirm('Start over with an empty show? Ctrl+Z brings yours back.')) return;
     pushUndo();
     state.project = newProject();
     afterProjectLoad();
+  };
+  const file = $('#fileBtn');
+  file.addEventListener('click', () => {
+    const box = file.getBoundingClientRect();
+    if (file.getAttribute('aria-expanded') === 'true') return closeMenu();
+    openMenu(box.left, box.bottom + 6, [
+      {label: 'Ready-made shows…', run: openReadyMade},
+      {label: 'Start over…', run: startOver},
+      null,
+      {label: 'Import a project…', run: () => $('#importFile').click()},
+      {label: 'Export the project', hint: 'Projects are also saved automatically in this browser', run: () => download(serialize(), 'badge-project.json')},
+      {label: 'Export for the command line', run: () => {
+        download(JSON.stringify(showToJSON(), null, 1), 'badge-show.json');
+        showStatus('Saved. Upload it with: uv run badge show badge-show.json', 'ok', 8000);
+      }},
+    ], file);
   });
+  const more = $('#moreFixesBtn');
+  $('#fixBtn').addEventListener('click', () => fixes()[0]?.run());
+  more.addEventListener('click', () => { const box = more.getBoundingClientRect(); openMenu(box.right - 260, box.bottom + 6, fixes(), more); });
+  $('#undoBtn').addEventListener('click', undo);
+  $('#redoBtn').addEventListener('click', redo);
+}
+
+/* ---------- ready-made shows */
+let readyMade = [];
+async function openReadyMade() {
+  const dialog = $('#readyMade'), list = $('#readyMadeList');
+  list.textContent = 'Loading…';
+  dialog.showModal();
+  try { readyMade = await (await fetch('/api/ready-made')).json(); } catch (err) { list.textContent = `They could not be loaded: ${err.message}`; return; }
+  list.innerHTML = readyMade.map((r, i) => `<article class="ready" data-thumb><canvas width="132" height="33"></canvas><h3>${esc(r.name)}</h3><p>${esc(r.description)}</p>
+    <div class="row"><button class="primary small" data-open="${i}">Open</button><button class="ghost small" data-append="${i}" title="Add its blocks at the end of your show">Add to my show</button></div></article>`).join('');
+  $$('canvas', list).forEach((canvas, i) => playThumb(canvas, readyMade[i].frames.map(fromRows), (c, g) => drawThumb(c, g, 4)));
+}
+function setupReadyMade() {
+  const dialog = $('#readyMade');
+  dialog.addEventListener('click', e => {
+    const b = e.target.closest('button');
+    if (e.target === dialog || b?.id === 'readyMadeClose') return dialog.close();
+    if (!b) return;
+    const {name, show: made} = readyMade[b.dataset.open ?? b.dataset.append], fresh = showFromJSON(structuredClone(made));
+    dialog.close();
+    if (b.dataset.append) {
+      if (insertCopies(copyBlocks(fresh, fresh.timeline.blocks.map((_, i) => i)), blocks().length)) showStatus(`“${name}” was added at the end of your show. Ctrl+Z removes it.`, 'ok', 5000);
+      return;
+    }
+    fresh.brightness = show().brightness;
+    pushUndo();
+    state.project.show = fresh;
+    afterProjectLoad();
+    showStatus(`“${name}” is open. Ctrl+Z brings your show back.`, 'ok', 6000);
+  });
+  dialog.addEventListener('close', () => { $('#readyMadeList').textContent = ''; }); // ends the animations
 }
 /** The interface has the color of the LEDs. */
 function applyAccent() {
@@ -1530,11 +1994,18 @@ function applyAccent() {
   style.setProperty('--on-accent', 0.299 * r + 0.587 * g + 0.114 * b > 140 ? '#000' : '#fff'); // readable on bright colors
   $$('#colorMenu button').forEach(el => el.classList.toggle('active', el.dataset.color === color));
 }
+/** A menu that a button opens; it closes with Escape or a click elsewhere. Returns a function to open or close it. */
+function setupPopup(btn, menu) {
+  const open = on => { menu.hidden = !on; btn.setAttribute('aria-expanded', on); };
+  btn.addEventListener('click', () => open(menu.hidden));
+  document.addEventListener('pointerdown', e => { if (!menu.contains(e.target) && !btn.contains(e.target)) open(false); });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape' && !menu.hidden) { open(false); btn.focus(); } });
+  return open;
+}
 function setupColor() {
   const btn = $('#colorBtn'), menu = $('#colorMenu');
-  const open = on => { menu.hidden = !on; btn.setAttribute('aria-expanded', on); };
+  const open = setupPopup(btn, menu);
   $$('button', menu).forEach(el => $('.brand-dot', el).style.setProperty('--accent', el.dataset.color));
-  btn.addEventListener('click', () => open(menu.hidden));
   menu.addEventListener('click', e => {
     const el = e.target.closest('button');
     if (!el) return;
@@ -1542,24 +2013,45 @@ function setupColor() {
     open(false);
     applyAccent(); renderAll(); scheduleSave();
   });
-  document.addEventListener('pointerdown', e => { if (!e.target.closest('.brand')) open(false); });
-  document.addEventListener('keydown', e => { if (e.key === 'Escape') open(false); });
 }
 
 /* ================================================================ keys */
 /** The frame that the preview shows. */
 const hereNow = () => Math.min(state.playing ? pv.idx : state.pausedFrame ?? 0, Math.max(0, (plan?.frames.length || 0) - 1));
+/** Whether a key belongs to the control that has the focus instead of being a shortcut. */
+function belongsTo(el, e) {
+  const control = el.closest('input, select, textarea');
+  if (!control || control.type === 'checkbox') return false;
+  if (control.matches('select, [type=radio], [type=range]')) return !(e.key === 'Delete' || e.ctrlKey || e.metaKey);
+  return true;
+}
+const modalOpen = () => !$('#uploadModal').hidden || $('#readyMade').open;
 function setupKeys() {
+  document.addEventListener('pointerdown', e => { state.inEditor = !!e.target.closest('#editorPanel'); }, true);
+  // The space bar plays and pauses wherever the focus is, except where one types a text. Buttons, check boxes and
+  // folds that have the focus react to Enter instead.
+  const isPlayKey = e => e.key === ' ' && !e.ctrlKey && !e.metaKey && !e.altKey && !modalOpen()
+    && !e.target.closest('input[type=text], textarea, #timingTap, [role=menu]');
   document.addEventListener('keydown', e => {
-    if (e.target.closest('input, select, textarea') || !$('#uploadModal').hidden) return;
-    if (e.key === ' ' && e.target.closest('summary')) return; // opens it
+    if (isPlayKey(e)) { e.preventDefault(); e.stopPropagation(); if (!e.repeat) togglePlay(); }
+    else if (e.key === 'Enter' && e.target.matches('input[type=checkbox]')) { e.preventDefault(); e.target.click(); }
+  }, true);
+  document.addEventListener('keyup', e => { if (isPlayKey(e)) e.preventDefault(); }, true); // Firefox clicks buttons here
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Escape' && drag.now) return drag.end(true);
+    if (belongsTo(e.target, e) || modalOpen()) return;
     const k = e.key.toLowerCase(), ctrl = e.ctrlKey || e.metaKey, drawing = selBlock()?.type === 'drawing';
     let handled = true;
     if (ctrl && k === 'z') (e.shiftKey ? redo : undo)();
     else if (ctrl && k === 'y') redo();
-    else if (ctrl && k === 'c') OPS.copy();
-    else if (ctrl && k === 'v') OPS.paste();
+    else if (ctrl && k === 'c' && String(getSelection())) handled = false; // text of the page
+    else if (ctrl && k === 'c') (state.inEditor && curGrid() ? OPS.copy() : copySelection());
+    else if (ctrl && k === 'v') paste();
+    else if (ctrl && k === 'd') duplicateSelection();
+    else if (ctrl && k === 'a') select(selectionOf(blocks().map((_, i) => i), Math.max(0, state.sel.index ?? 0)), true);
+    else if (k === 'contextmenu' || (e.shiftKey && k === 'f10')) openSelectionMenu();
     else if (ctrl && !e.shiftKey && (k === 'arrowleft' || k === 'arrowright')) goToFrame(stepSegment(plan?.segments || [], hereNow(), k === 'arrowright' ? 1 : -1));
+    else if (ctrl && e.shiftKey && (k === 'arrowleft' || k === 'arrowright')) moveSelection(k === 'arrowright' ? 1 : -1);
     else if (ctrl || e.altKey) handled = false;
     else if (e.shiftKey && e.key.startsWith('Arrow')) OPS[{ArrowLeft: 'shiftLeft', ArrowRight: 'shiftRight', ArrowUp: 'shiftUp', ArrowDown: 'shiftDown'}[e.key]]();
     else if (k === 'b') setTool('pen');
@@ -1568,12 +2060,12 @@ function setupKeys() {
     else if (k === 'r') setTool('rect');
     else if (k === 'f') setTool('fill');
     else if (k === 'q' && state.stamp) { state.stamp = rotateCW(state.stamp); renderEditor(); }
-    else if (k === 'escape') { if (state.picker) closePicker(); setTool('pen'); }
+    else if (k === 'escape') { if (state.picker) closePicker(); else if (state.sel.also) select({kind: 'block', index: state.sel.index}, true); setTool('pen'); }
     else if (k === 'i') OPS.invert();
     else if (e.key === 'Delete' && e.shiftKey && drawing) OPS.delFrame();
-    else if (e.key === 'Delete' && state.sel.kind === 'look') deleteSegment(state.sel.id);
-    else if (e.key === 'Delete') OPS.clear();
-    else if (k === ' ') togglePlay();
+    else if ((e.key === 'Delete' && !e.shiftKey) || k === 'backspace') deleteSelection();
+    else if (k === 'c') OPS.clear();
+    else if (k === 'a') (state.picker ? closePicker() : openPicker(null));
     else if (k === 'o') toggleRehearse();
     else if (k === 'arrowleft' || k === 'arrowright') goToFrame(stepFrame(hereNow(), k === 'arrowright' ? 1 : -1, plan?.frames.length || 0));
     else if (k === 'home') goToFrame(0);
@@ -1603,26 +2095,34 @@ function setConnection(kind, address) {
   if (address) localStorage.setItem(ADDRESS_KEY, address);
   else if (address === '') localStorage.removeItem(ADDRESS_KEY);
 }
-function renderDevices(devices = []) {
-  const sel = $('#deviceSelect'), saved = savedAddress(), known = new Set();
-  sel.textContent = '';
-  const opts = [['auto', 'Auto: USB if plugged in, else Bluetooth'], ['usb', 'USB']];
-  devices.forEach(d => { known.add(d.address); opts.push([`ble ${d.address}`, `Bluetooth: ${d.name || 'Badge'} · ${d.address} · ${d.rssi} dBm`]); });
-  if (saved && !known.has(saved)) opts.push([`ble ${saved}`, `Bluetooth: saved badge · ${saved}`]);
-  opts.push(['ble', 'Bluetooth: first badge found'], ['manual', 'Bluetooth: enter address…']);
-  for (const [v, t] of opts) sel.add(new Option(t, v));
-  sel.value = connection() === 'ble' && saved ? `ble ${saved}` : connection();
+const CONNECTION_NAMES = {auto: 'USB if plugged in, else Bluetooth', usb: 'USB', ble: 'Bluetooth'};
+let nearby = []; // Bluetooth badges that the last search found
+function renderDevices(devices = nearby) {
+  nearby = devices;
+  const saved = savedAddress(), known = new Set(devices.map(d => d.address));
+  const opts = [['auto', 'Automatic', CONNECTION_NAMES.auto], ['usb', 'USB', ''], ['ble', 'Bluetooth', 'The first badge found']];
+  devices.forEach(d => opts.push([`ble ${d.address}`, `Bluetooth: ${d.name || 'Badge'}`, `${d.address} · ${d.rssi} dBm`]));
+  if (saved && !known.has(saved)) opts.push([`ble ${saved}`, 'Bluetooth: saved badge', saved]);
+  const now = connection() === 'ble' && saved ? `ble ${saved}` : connection();
+  $('#deviceList').innerHTML = opts.map(([v, name, note]) => `<label class="device"><input type="radio" name="device" value="${esc(v)}" ${v === now ? 'checked' : ''}>
+    <span>${esc(name)}${note && `<small>${esc(note)}</small>`}</span></label>`).join('') + '<button class="ghost small" id="addressBtn">Enter a Bluetooth address…</button>';
+  updateMemory(); // the upload button names the connection
 }
 function setupDevice() {
+  setupPopup($('#connectionBtn'), $('#connectionMenu'));
   renderDevices();
-  $('#deviceSelect').addEventListener('change', e => {
+  $('#deviceList').addEventListener('change', e => {
     const [kind, address = ''] = e.target.value.split(' ');
-    if (kind === 'manual') {
-      const v = (prompt('Badge Bluetooth address (e.g. AA:BB:CC:DD:EE:FF):', savedAddress()) || '').trim().toUpperCase();
-      if (/^([0-9A-F]{2}:){5}[0-9A-F]{2}$/.test(v)) setConnection('ble', v);
-      else if (v) alert('That does not look like a Bluetooth address.');
-    } else if (kind === 'ble') setConnection('ble', address); // "first badge found" forgets the saved one
+    if (kind === 'ble') setConnection('ble', address); // "the first badge found" forgets the saved one
     else setConnection(kind);
+    renderDevices();
+    $('#deviceList input:checked')?.focus();
+  });
+  $('#deviceList').addEventListener('click', e => {
+    if (!e.target.closest('#addressBtn')) return;
+    const v = (prompt('Badge Bluetooth address (e.g. AA:BB:CC:DD:EE:FF):', savedAddress()) || '').trim().toUpperCase();
+    if (/^([0-9A-F]{2}:){5}[0-9A-F]{2}$/.test(v)) setConnection('ble', v);
+    else if (v) alert('That does not look like a Bluetooth address.');
     renderDevices();
   });
   $('#scanBtn').addEventListener('click', async () => {
@@ -1735,22 +2235,23 @@ function setupUpload() {
 
 /* ================================================================ orchestration */
 /** Something in the show changed. */
-function changed({compile = true, inspector = true} = {}) {
+function changed({compile = true, inspector = true, timeline = true, delay = undefined} = {}) {
   fixSelection();
-  if (compile) scheduleCompile();
+  if (compile) scheduleCompile(delay);
   rebuildPlaylist();
-  renderTimeline();
+  if (timeline) renderTimeline();
   renderEditorPanel();
   if (inspector) renderInspector();
   updateMemory();
   updatePreviewInfo();
+  updateHistory();
   pv.lastKey = '';
   scheduleSave();
 }
 function renderAll() {
   fixSelection();
   rebuildPlaylist();
-  renderTimeline(); renderEditorPanel(); renderInspector(); updateMemory(); updatePreviewInfo();
+  renderTimeline(); renderEditorPanel(); renderInspector(); updateMemory(); updatePreviewInfo(); updateHistory();
   pv.lastKey = '';
 }
 function afterProjectLoad() {
@@ -1775,7 +2276,8 @@ async function boot() {
   } catch { state.project = newProject(); }
   if (!saved) $('#explainer').open = true;
   plan = null;
-  setupTimeline(); setupEditor(); setupInspector(); setupExtras(); setupColor(); setupDevice(); setupUpload(); setupKeys();
+  setupTimeline(); setupEditor(); setupInspector(); setupExtras(); setupReadyMade(); setupContextMenus(); setupColor(); setupDevice(); setupUpload(); setupKeys();
+  $('#explainerReady').addEventListener('click', openReadyMade);
   $('#playBtn').addEventListener('click', () => togglePlay());
   $('#rehearseBtn').addEventListener('click', toggleRehearse);
   $('#statusClose').addEventListener('click', () => { $('#statusBar').hidden = true; });

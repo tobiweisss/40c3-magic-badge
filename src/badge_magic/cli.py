@@ -7,7 +7,7 @@ import os
 import sys
 
 from . import timeline as tl
-from .effects import BORDER_DIRECTIONS, BORDER_PRESETS, BORDERS, FALLS, INVERSIONS, OUTLINES
+from .effects import BORDER_DIRECTIONS, BORDER_PRESETS, BORDER_SIDES, BORDERS, INVERSIONS, MATERIALS, OUTLINES
 from .font import FONTS
 from .patterns import GOSPER_GUN, SCENES, lively_seed, random_grid
 from .protocol import BRIGHTNESS, H, W, Grid
@@ -15,7 +15,7 @@ from .show import compile_show
 from .uploader import CONNECTIONS, UploadError, upload_to_badge
 
 SPEED = {"text": 7, "life": 6}
-BORDER_SETTINGS = ("border_dash", "border_gap", "border_speed", "border_direction", "border_blink")
+BORDER_SETTINGS = ("border_dash", "border_gap", "border_speed", "border_direction", "border_blink", "border_sides")
 INVERT_SETTINGS = ("invert_blink", "invert_sweep")
 MOTION_NUMBERS = {  # settings of text motions: name -> help
     "wave_height": "pixels up and down (default: as fits)", "wave_length": "pixels from wave to wave (default: 30)",
@@ -35,11 +35,11 @@ def text_show(args) -> dict:
         clip |= {"second": "line", "text2": args.second_line}
     blocks = [clip]
     if args.collapse:
-        blocks.append({"type": args.collapse, "seed": args.seed})
+        blocks.append({"type": "grains", "way": "falls", "material": args.collapse, "seed": args.seed})
     if args.collapse and args.rise:  # from one pile to the other
         blocks.append({"type": "juggle", "seed": args.seed})
     if args.rise:  # rises into the text, which follows again
-        blocks.append({"type": f"rise_{args.rise}", "seed": args.seed})
+        blocks.append({"type": "grains", "way": "rises", "material": args.rise, "seed": args.seed})
     return {"timeline": {"blocks": blocks}}
 
 
@@ -124,6 +124,13 @@ def number(lo: float, hi: float, kind=int):
     return parse
 
 
+def border_sides(text: str) -> list[str]:
+    sides = text.split(",")
+    if unknown := [side for side in sides if side not in BORDER_SIDES]:
+        raise argparse.ArgumentTypeError(f"unknown side {unknown[0]!r}, choose from {', '.join(BORDER_SIDES)}")
+    return sides
+
+
 def parser() -> argparse.ArgumentParser:
     common = argparse.ArgumentParser(add_help=False)
     g = common.add_argument_group("show")
@@ -141,6 +148,8 @@ def parser() -> argparse.ArgumentParser:
     look("border_speed", float, "pixels per frame that the dashes move")
     g.add_argument("--border-direction", choices=BORDER_DIRECTIONS, help="where the dashes move")
     look("border_blink", int, "frames per blink of the border (default: 8)")
+    g.add_argument("--border-sides", type=border_sides, metavar="SIDE,...",
+                   help="sides of a solid or blinking border: top, bottom, left, right (default: all)")  # fmt: skip
     look("invert_blink", int, "frames per blink of the inversion (default: 8)")
     look("invert_sweep", int, "frames per sweep of the inverted band (default: 32)")
     g.add_argument("--blink", type=number(*tl.RANGES["blink_every"]), metavar="FRAMES",
@@ -176,8 +185,8 @@ def parser() -> argparse.ArgumentParser:
     for key, (default, choices) in tl.TEXT_OPTIONS.items():
         c.add_argument(f"--{key.replace('_', '-')}", choices=choices, help=f"default: {default}")
     c.add_argument("--step", type=number(1, 8), default=3, help="pixels per frame when scrolling (default: 3)")
-    c.add_argument("--collapse", choices=FALLS, help="let the text fall down in the end")
-    c.add_argument("--rise", choices=FALLS, help="let the text rise from the ground in the beginning")
+    c.add_argument("--collapse", choices=MATERIALS, help="let the text fall down in the end")
+    c.add_argument("--rise", choices=MATERIALS, help="let the text rise from the ground in the beginning")
     c.add_argument("--seed", type=number(0, 2**31), default=1, help="other randomness for pixels, glitch, collapse and rise")
 
     c = commands.add_parser("life", parents=[common], help="show Conway's Game of Life")

@@ -5,7 +5,9 @@ The labels are keyed by the options of timeline.py, effects.py and font.py; test
 every option has a label, so the two cannot drift apart.
 """
 
-from .effects import BORDER_DIRECTIONS, BORDER_PRESETS, BORDERS, FALLS, INVERSIONS, OUTLINES
+import itertools
+
+from .effects import BORDER_DIRECTIONS, BORDER_PRESETS, BORDER_SIDES, BORDERS, INVERSIONS, MATERIALS, OUTLINES
 from .font import FONTS
 from .games import ENDINGS, LOSERS
 from .generators import GENERATOR_OPTIONS, GENERATORS
@@ -14,8 +16,8 @@ from .protocol import (
     ANIMATION_FPS, BRIGHTNESS, FRAME_W, H, MAX_ANIMATION_FRAMES, MAX_BYTES, MAX_MESSAGES, W, animation_frames_that_fit,
 )  # fmt: skip
 from .timeline import (
-    BLOCK_TYPES, CHANGES, CONTENT_TYPES, DEFAULT_TRANSITION_FRAMES, LANES, LOOK_DEFAULTS, MAX_BLOCKS, MAX_TEXT, RANGES,
-    RISES, SECOND_TEXTS, TEXT_MOTIONS, TEXT_OPTIONS, TRANSITION_OPTIONS, TRANSITIONS, seed_from,
+    BLOCK_TYPES, CHANGES, CONTENT_TYPES, DEFAULT_TRANSITION_FRAMES, FORMER_TYPES, LANES, LOOK_DEFAULTS, MAX_BLOCKS,
+    MAX_TEXT, RANGES, SECOND_TEXTS, TEXT_MOTIONS, TEXT_OPTIONS, TRANSITION_OPTIONS, TRANSITIONS, seed_from,
 )  # fmt: skip
 
 CONTENT_INFO = {
@@ -27,7 +29,6 @@ CONTENT_INFO = {
     "snake": {"name": "Snake", "color": "#bf5af2", "description": "A snake that hunts for food by itself."},
     "generator": {"name": "Effect", "color": "#ffd60a", "description": "Matrix rain, a starfield, fireworks or an equalizer."},
 }
-CONTENT_GROUPS = [["Content", ["text", "drawing", "hold", "generator"]], ["Simulations", ["life", "pong", "snake"]]]
 # kind -> (name, description)
 GENERATOR_INFO = {
     "matrix": ("Matrix rain", "Drops of light run down the display."),
@@ -58,28 +59,23 @@ TRANSITION_INFO = {
     "flash": ("Flash", "An inverted flash between the pictures."),
     "glitch": ("Glitch", "The picture breaks up and comes back as the new one."),
     "rain": ("Letter rain", "The letters of the new picture fall from above into their places."),
-    "sand": ("Sand (fast)", "The old picture falls down at once, like sand."),
-    "sand_slow": ("Sand (slow)", "The old picture trickles down grain by grain and piles up."),
-    "snow": ("Snow", "The old picture melts like snow and leaves a puddle."),
-    "rise_sand": ("Sand (fast)", "The new picture shoots up from a pile."),
-    "rise_sand_slow": ("Sand (slow)", "The new picture rises from a pile, grain by grain."),
-    "rise_snow": ("Snow", "The new picture freezes out of a puddle."),
+    "grains": ("Sand and snow", "The picture before collapses into a pile, or the next one rises from it."),
 }
-TRANSITION_GROUPS = [
-    ["Transition", list(CHANGES)],
-    ["Collapse", list(FALLS)],
-    ["Rise", list(RISES)],
-]
-_GROUP_COLORS = {"Transition": "#64d2ff", "Collapse": "#d4a373", "Rise": "#ac8e68"}
-# Every block type: name, color, description and group.
-BLOCK_INFO = {kind: CONTENT_INFO[kind] | {"group": group} for group, kinds in CONTENT_GROUPS for kind in kinds} | {
-    kind: {"name": name, "description": text, "color": _GROUP_COLORS[group], "group": group}
-    for group, kinds in TRANSITION_GROUPS
-    for kind in kinds
-    for name, text in [TRANSITION_INFO[kind]]
+# Every block type: name, color and description.
+BLOCK_INFO = CONTENT_INFO | {
+    kind: {"name": name, "description": text, "color": "#d4a373" if kind == "grains" else "#64d2ff"}
+    for kind, (name, text) in TRANSITION_INFO.items()
 }
+# What the block picker offers, by group: block types with the settings that make them this entry.
+PICKER = [
+    ("Content", [("drawing", {}), ("text", {}),
+                 *(("generator", {"effect": effect}) for effect in ("matrix", "fireworks", "starfield", "equalizer")),
+                 ("hold", {})]),
+    ("Simulations", [("life", {}), ("pong", {}), ("snake", {}), ("grains", {})]),
+    ("Transitions", [(kind, {}) for kind in CHANGES]),
+]  # fmt: skip
 _STRENGTHS = {"light": "Light", "medium": "Medium", "strong": "Strong"}
-_SIDES = {"top": "Top", "bottom": "Bottom", "left": "Left", "right": "Right", "middle": "Middle",
+_SIDES = {"auto": "Automatic", "top": "Top", "bottom": "Bottom", "left": "Left", "right": "Right", "middle": "Middle",
           "random": "Everywhere (random)"}  # fmt: skip
 # Labels of the settings in TRANSITION_OPTIONS: name -> (label, {choice: label})
 TRANSITION_OPTION_LABELS = {
@@ -100,11 +96,18 @@ TRANSITION_OPTION_LABELS = {
     "strength": ("Strength", _STRENGTHS),
     "by": ("What falls", {"letters": "Whole letters", "grains": "Single grains"}),
     "old": ("Old picture", {"falls": "Falls out of the display", "covered": "Is replaced bit by bit", "gone": "Is gone at once"}),
+    "way": ("What it does", {"falls": "Collapse", "rises": "Rise"}),
+    "material": ("Made of", {"sand": "Sand (fast)", "sand_slow": "Sand (slow)", "snow": "Snow"}),
     "start": ("First to fall", _SIDES),
     "wind": ("Wind", {"none": "None", "left": "To the left", "right": "To the right"}),
     "stays": ("Puddle", {"little": "Small", "medium": "Medium", "all": "Everything stays"}),
 }  # fmt: skip
-# Rising transitions use some settings the other way round.
+# When a setting of a transition does something, if not always: if all settings of one of the cases are as here.
+OPTION_WHEN = {
+    "grains": {"start": [{"material": "sand_slow"}, {"material": "snow"}], "stays": [{"material": "snow"}]},
+    "rain": {"bounces": [{"by": "letters"}]},
+}
+# Rising sand and snow uses some settings the other way round.
 RISE_OPTION_LABELS = {
     "start": ("First to rise", _SIDES),
     "wind": ("Pile", {"none": "Where it fell", "left": "Blown to the left", "right": "Blown to the right"}),
@@ -120,10 +123,11 @@ MOVES = ("run", "jump", "pixels", "wave")  # motions with a duration in frames
 FONT_LABELS = {"normal": "Normal", "bold": "Bold", "large": "Large (capitals)", "small": "Small (capitals)"}
 OUTLINE_LABELS = {"none": "None", "solid": "Solid", "ants": "Marching ants", "blink": "Blinking"}
 SECOND_TEXT_LABELS = {"none": "None", "alternate": "Alternates with the first", "line": "Second line (small font)"}
-BORDER_LABELS = {"none": "None", "solid": "Solid", "dashes": "Moving dashes", "blink": "Blinking"}
+BORDER_LABELS = {"solid": "Solid", "dashes": "Moving dashes", "blink": "Blinking"}
 BORDER_PRESET_LABELS = {"ants": "Marching ants", "chase": "Chasing lines"}
 BORDER_DIRECTION_LABELS = {"clockwise": "Clockwise", "counterclockwise": "Counterclockwise"}
-INVERSION_LABELS = {"none": "None", "solid": "Always", "blink": "Blinking", "wipe": "Sweeping band"}
+BORDER_SIDE_LABELS = {"top": "Top", "bottom": "Bottom", "left": "Left", "right": "Right"}
+INVERSION_LABELS = {"solid": "Always", "blink": "Blinking", "wipe": "Sweeping band"}
 LANE_LABELS = {"border": "Border", "invert": "Inversion", "blink": "Blink"}
 LIFE_START_LABELS = {
     "previous": "End of the previous block", "own": "Own picture (draw, stamp or random)",
@@ -163,9 +167,15 @@ RANDOM_WHEN = {
     "text": [{"motion": "pixels"}, {"motion": "glitch"}],
     "wipe": [{"edge": "soft"}],
     "rain": [{"by": "grains"}, {"start": "random"}],
-} | {kind: [{}] for kind in ("pong", "snake", "generator", "dissolve", "juggle", "glitch", *FALLS, *RISES)}  # fmt: skip
+} | {kind: [{}] for kind in ("pong", "snake", "generator", "dissolve", "juggle", "glitch", "grains")}  # fmt: skip
+# When a block takes the end of the block before, or the start of the block after (see needs() in timeline.py).
+NEEDS_WHEN = {
+    "previous": {kind: [{}] for kind in CHANGES}
+    | {"grains": [{"way": "falls"}], "hold": [{"show": "previous"}], "life": [{"start": "previous"}]},
+    "next": {kind: [{}] for kind in CHANGES} | {"grains": [{"way": "rises"}], "hold": [{"show": "next"}]},
+}
 # Settings of a new look segment, by lane (without from and to: the whole show).
-_BORDER_KEYS = ("border_dash", "border_gap", "border_speed", "border_direction", "border_blink")
+_BORDER_KEYS = ("border_dash", "border_gap", "border_speed", "border_direction", "border_blink", "border_sides")
 LANE_DEFAULTS = {
     "border": {"style": "ants"} | {k: LOOK_DEFAULTS[k] for k in _BORDER_KEYS},
     "invert": {"style": "solid", "invert_blink": LOOK_DEFAULTS["invert_blink"], "invert_sweep": LOOK_DEFAULTS["invert_sweep"]},
@@ -195,6 +205,14 @@ STAMPS = [
 ]
 
 
+def picker_entry(kind: str, settings: dict) -> dict:
+    """One entry of the block picker. The effects have names of their own."""
+    entry = {"type": kind, "settings": settings} | BLOCK_INFO[kind]
+    if kind == "generator":
+        entry["name"], entry["description"] = GENERATOR_INFO[settings["effect"]]
+    return entry
+
+
 def info() -> dict:
     """Everything the web app needs to know about the badge and the editor."""
     return {
@@ -212,8 +230,11 @@ def info() -> dict:
         "brightness": sorted(BRIGHTNESS),
         "transitions": TRANSITIONS,
         "transitionOptions": TRANSITION_OPTIONS,
-        "transitionGroups": TRANSITION_GROUPS,
-        "contentGroups": CONTENT_GROUPS,
+        "changes": CHANGES,
+        "picker": [[title, [picker_entry(*entry) for entry in entries]] for title, entries in PICKER],
+        "formerTypes": FORMER_TYPES,
+        "optionWhen": OPTION_WHEN,
+        "needsWhen": NEEDS_WHEN,
         "randomWhen": RANDOM_WHEN,
         "transitionOptionLabels": TRANSITION_OPTION_LABELS,
         "riseOptionLabels": RISE_OPTION_LABELS,
@@ -230,6 +251,7 @@ def info() -> dict:
         "borders": BORDER_LABELS,
         "borderPresets": {k: {"name": BORDER_PRESET_LABELS[k], "settings": v} for k, v in BORDER_PRESETS.items()},
         "borderDirections": BORDER_DIRECTION_LABELS,
+        "borderSides": BORDER_SIDE_LABELS,
         "inversions": INVERSION_LABELS,
         "lifeStarts": LIFE_START_LABELS,
         "sceneFrames": {name: frames for name, (_, frames) in SCENES.items()},
@@ -258,22 +280,24 @@ def check() -> list[str]:
     pairs = [
         ("fonts", set(FONTS), set(FONT_LABELS)),
         ("outlines", {"none", *OUTLINES}, set(OUTLINE_LABELS)),
-        ("borders", {"none", *BORDERS}, set(BORDER_LABELS)),
+        ("borders", set(BORDERS), set(BORDER_LABELS)),
         ("border presets", set(BORDER_PRESETS), set(BORDER_PRESET_LABELS)),
+        ("border sides", set(BORDER_SIDES), set(BORDER_SIDE_LABELS)),
         ("border directions", set(BORDER_DIRECTIONS), set(BORDER_DIRECTION_LABELS)),
         ("second texts", {"none", *SECOND_TEXTS}, set(SECOND_TEXT_LABELS)),
-        ("inversions", {"none", *INVERSIONS}, set(INVERSION_LABELS)),
+        ("inversions", set(INVERSIONS), set(INVERSION_LABELS)),
         ("motions", set(TEXT_MOTIONS), set(MOTION_LABELS)),
         ("transitions", set(TRANSITIONS), set(TRANSITION_INFO)),
         ("lanes", set(LANES), set(LANE_LABELS) & set(LANE_DEFAULTS)),
-        ("transition groups", set(TRANSITIONS), {k for _, kinds in TRANSITION_GROUPS for k in kinds}),
+        ("picker", set(BLOCK_TYPES), {kind for _, entries in PICKER for kind, _ in entries}),
+        ("picker effects", set(GENERATORS), {s["effect"] for _, entries in PICKER for kind, s in entries if kind == "generator"}),
+        ("materials", set(MATERIALS), set(TRANSITION_OPTION_LABELS["material"][1])),
         ("life starts", {"previous", "own", *SCENES}, set(LIFE_START_LABELS)),
         ("pong endings", set(ENDINGS), set(GAME_ENDING_LABELS["pong"])),
         ("snake endings", set(ENDINGS), set(GAME_ENDING_LABELS["snake"])),
         ("losers", set(LOSERS), set(LOSER_LABELS)),
         ("generators", set(GENERATORS), set(GENERATOR_INFO)),
         ("content types", set(CONTENT_TYPES), set(CONTENT_INFO)),
-        ("content groups", set(CONTENT_TYPES), {k for _, kinds in CONTENT_GROUPS for k in kinds}),
         ("text options", set(TEXT_OPTIONS), set(TEXT_OPTION_LABELS)),
         ("block types", set(BLOCK_TYPES), set(BLOCK_INFO)),
         ("block defaults", set(BLOCK_TYPES), set(BLOCK_DEFAULTS)),
@@ -284,8 +308,8 @@ def check() -> list[str]:
         for key, (_, choices) in options.items():
             if key not in GENERATOR_OPTION_LABELS or set(choices) - set(GENERATOR_OPTION_LABELS[key][1]):
                 out.append(f"generator option {kind}.{key}")
-    for kind, options in TRANSITION_OPTIONS.items():
-        labels = {**TRANSITION_OPTION_LABELS, **(RISE_OPTION_LABELS if kind.startswith("rise_") else {})}
+    for way, (kind, options) in itertools.product(("falls", "rises"), TRANSITION_OPTIONS.items()):
+        labels = {**TRANSITION_OPTION_LABELS, **(RISE_OPTION_LABELS if way == "rises" else {})}
         for key, (_, choices) in options.items():
             if key not in labels or set(choices) - set(labels[key][1]):
                 out.append(f"transition option {kind}.{key}")

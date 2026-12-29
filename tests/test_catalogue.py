@@ -1,7 +1,7 @@
 import json
 
 import pytest
-from badge_magic import catalogue
+from badge_magic import catalogue, samples
 from badge_magic import timeline as tl
 from badge_magic.games import ENDINGS
 from badge_magic.generators import GENERATORS
@@ -24,9 +24,35 @@ def test_info_is_json_and_knows_the_limits():
 
 def test_simulations_have_their_own_group():
     info = catalogue.info()
-    groups = dict(info["contentGroups"])
-    assert groups["Simulations"] == ["life", "pong", "snake"] and "generator" in groups["Content"]
-    assert info["blockInfo"]["life"]["group"] == "Simulations"
+    names = {title: [entry["name"] for entry in entries] for title, entries in info["picker"]}
+    assert names["Simulations"] == ["Game of Life", "Pong", "Snake", "Sand and snow"]
+    assert names["Content"] == ["Drawing", "Text", "Matrix rain", "Fireworks", "Starfield", "Equalizer", "Pause"]
+    assert [entry["type"] for entry in dict(info["picker"])["Transitions"]] == list(tl.CHANGES)
+
+
+def test_every_entry_of_the_picker_makes_a_block():
+    texts = [{"type": "text", "text": t} for t in ("HELLO", "BADGE")]
+    for _, entries in catalogue.info()["picker"]:
+        for entry in entries:
+            block = catalogue.BLOCK_DEFAULTS[entry["type"]] | {"type": entry["type"]} | entry["settings"]
+            assert compile_show({"timeline": {"blocks": [texts[0], block, texts[1]]}}).problems == [], entry["name"]
+
+
+def _matters(kind, key, settings):
+    """Whether the editor shows a setting of a transition."""
+    return any(when.items() <= settings.items() for when in catalogue.OPTION_WHEN.get(kind, {}).get(key, [{}]))
+
+
+@pytest.mark.parametrize("kind", catalogue.OPTION_WHEN)
+def test_the_editor_hides_settings_that_do_nothing(kind):
+    options = tl.TRANSITION_OPTIONS[kind]
+    a, b = (compile_show({"timeline": {"blocks": [{"type": "text", "text": t}]}}).frames[0] for t in ("HELLO", "BADGE"))
+    for key, cases in catalogue.OPTION_WHEN[kind].items():
+        for other in {k for when in cases for k in when}:
+            for value in options[other][1]:
+                settings = {k: default for k, (default, _) in options.items()} | {other: value}
+                looks = {str(tl.transition({"type": kind, "frames": 20} | settings | {key: v}, a, b)) for v in options[key][1]}
+                assert (len(looks) > 1) == _matters(kind, key, settings), (key, value)
 
 
 def _variants(kind):
@@ -92,3 +118,33 @@ def test_seeds():
 def test_stamps_are_rectangles():
     for stamp in catalogue.STAMPS:
         assert len({len(r) for r in stamp["rows"]}) == 1 and set("".join(stamp["rows"])) <= {"#", "."}
+
+
+def test_page_knows_what_the_blocks_take_from_their_neighbours():
+    for kind in tl.BLOCK_TYPES:
+        for settings in ({}, {"way": "falls"}, {"way": "rises"}, {"show": "previous"}, {"show": "next"}, {"start": "previous"}, {"start": "own"}):
+            block = catalogue.BLOCK_DEFAULTS[kind] | {"type": kind} | settings
+            told = tuple(
+                any(all(block.get(k) == v for k, v in case.items()) for case in catalogue.NEEDS_WHEN[side].get(kind, []))
+                for side in ("previous", "next")
+            )
+            assert told == tl.needs(block), (kind, settings)
+
+
+def test_ready_made_shows_fit_on_the_badge():
+    shows = samples.ready_made()
+    assert len({s["name"] for s in shows}) == len(shows) == 9
+    for s in shows:
+        plan = compile_show(s["show"])
+        assert not plan.problems and len(plan.frames) == len(s["frames"]) <= 123, s["name"]
+
+
+def test_previews_show_every_entry_of_the_picker():
+    entries = [entry for _, group in catalogue.info()["picker"] for entry in group]
+    picture = ["1" * W] * H
+    for pictures in ((None, None), (picture, None), (picture, picture), (["0" * W] * H, picture)):
+        previews = samples.previews(*pictures)
+        assert len(previews) == len(entries)
+        assert all(frames and all(len(f) == H and len(f[0]) == W for f in frames) for frames in previews)
+    wipe = [e["type"] for e in entries].index("wipe")
+    assert samples.previews(picture, None)[wipe][0] == picture
