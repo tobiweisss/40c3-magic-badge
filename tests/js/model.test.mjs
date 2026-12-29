@@ -8,108 +8,169 @@ import * as M from '../../src/badge_magic/web/model.js';
 const INFO = JSON.parse(readFileSync(process.env.BADGE_INFO, 'utf8'));
 M.init(INFO);
 
+const showOf = (...types) => M.newShow(types.map(M.newBlock));
+
 test('takes the size of the display from the server', () => {
   assert.equal(M.W, INFO.width);
   assert.equal(M.H, INFO.height);
   assert.deepEqual([M.blank().length, M.blank()[0].length], [INFO.height, INFO.width]);
 });
 
-test('new clips have the defaults of the server', () => {
-  for (const type of Object.keys(INFO.clipInfo)) {
-    const c = M.newClip(type);
-    assert.equal(c.type, type);
-    assert.equal(c.transition.type, 'cut');
-    for (const [k, v] of Object.entries(INFO.clipDefaults[type])) {
-      if (k !== 'seed' || type === 'life') assert.deepEqual(c[k], v); // a new game gets its own seed
+test('new blocks have the defaults of the server', () => {
+  for (const type of Object.keys(INFO.blockInfo)) {
+    const b = M.newBlock(type);
+    assert.equal(b.type, type);
+    for (const [k, v] of Object.entries(INFO.blockDefaults[type])) {
+      if (k !== 'seed' || type === 'life') assert.deepEqual(b[k], v); // games, effects and transitions get their own seed
     }
   }
-  const a = M.newClip('text'), b = M.newClip('text');
+  const a = M.newBlock('text'), b = M.newBlock('text');
   assert.notEqual(a.id, b.id);
   a.text = 'changed';
-  assert.equal(M.newClip('text').text, INFO.clipDefaults.text.text); // defaults are copied, not shared
+  assert.equal(M.newBlock('text').text, INFO.blockDefaults.text.text); // defaults are copied, not shared
 });
 
-test('every new game plays differently', () => {
-  for (const type of ['pong', 'snake', 'generator']) {
-    const a = M.newClip(type), b = M.newClip(type);
-    assert.match(a.seed, /^\d+$/);
+test('every new game, effect and transition plays differently', () => {
+  for (const type of ['pong', 'snake', 'generator', 'juggle', 'sand']) {
+    const a = M.newBlock(type), b = M.newBlock(type);
     assert.notEqual(a.seed, b.seed);
   }
+  assert.ok(M.isTransition(M.newBlock('rise_snow')) && !M.isTransition(M.newBlock('hold')));
 });
 
-test('new transitions take their length from the server', () => {
-  assert.equal(M.newTransition('juggle').frames, INFO.transitionFrames.juggle);
-  assert.equal(M.newTransition('cut').frames, 4);
+test('names of transitions say what they do', () => {
+  assert.equal(M.blockName('rise_snow'), `Rise: ${INFO.blockInfo.rise_snow.name}`);
+  assert.equal(M.blockName('snow'), `Collapse: ${INFO.blockInfo.snow.name}`);
+  assert.equal(M.blockName('wipe'), INFO.blockInfo.wipe.name);
+});
+
+test('new look segments have the defaults of their lane, presets as dashes', () => {
+  for (const lane of Object.keys(INFO.lanes)) {
+    const seg = M.newSegment(lane);
+    assert.equal(seg.from, null);
+    assert.equal(seg.to, null);
+  }
+  const border = M.newSegment('border', 'a', 'b'), preset = INFO.borderPresets[INFO.laneDefaults.border.style];
+  assert.deepEqual([border.from, border.to], [{id: 'a', edge: 'start', offset: 0}, {id: 'b', edge: 'end', offset: 0}]);
+  if (preset) {
+    assert.equal(border.style, 'dashes');
+    for (const [k, v] of Object.entries(preset.settings)) assert.equal(border[k], v);
+  }
 });
 
 test('a project survives saving and loading', () => {
-  const p = M.newProject();
-  const life = M.newClip('life');
+  const p = M.newProject(), blocks = p.show.timeline.blocks;
+  const life = M.newBlock('life');
   life.grid[3][5] = 1;
-  const drawing = M.newClip('drawing');
+  const drawing = M.newBlock('drawing');
   drawing.frames = [M.blank(), M.blank()];
   drawing.frames[1][0][0] = 1;
-  const ticker = Object.assign(M.newClip('ticker'), {custom: true, image: [[1, 0, 1], ...Array(INFO.height - 1).fill([0, 0, 0])]});
-  p.show.timeline.clips.push(life, drawing, ticker);
-  p.show.timeline.loop = M.newTransition('morph');
-  Object.assign(p.show, {speed: 6, brightness: 50, blink: true, messages: 'manual'});
+  blocks.push(M.newBlock('sand'), life, drawing);
+  const looks = p.show.timeline.looks;
+  looks.border.push(M.newSegment('border', blocks[1].id, blocks[2].id));
+  looks.invert.push(Object.assign(M.newSegment('invert'), {style: 'blink'}));
+  looks.blink.push(M.newSegment('blink', blocks[3].id));
+  looks.border[0].to.offset = -2;
+  Object.assign(p.show, {speed: 6, brightness: 50, messages: 'manual'});
   const again = M.deserialize(M.serialize(p));
-  assert.deepEqual(again, p);
+  const withoutIds = s => JSON.parse(JSON.stringify(M.showToJSON(s)));
+  assert.deepEqual(withoutIds(again.show), withoutIds(p.show));
+  assert.deepEqual(again.show.timeline.blocks.map(b => b.id), blocks.map(b => b.id));
+  assert.equal(again.show.timeline.looks.border[0].from.id, blocks[1].id); // attached to the same blocks
 });
 
-test('the former borders become dashes with their settings', () => {
-  const {settings} = INFO.borderPresets.chase, c = M.clipFromJSON({type: 'text', border: 'chase', invert: 'blink'});
-  assert.equal(c.border, 'dashes');
-  for (const [k, v] of Object.entries(settings)) assert.equal(c[k], v);
-  assert.deepEqual(Object.keys(M.lookOf(c)), Object.keys(INFO.lookDefaults));
-  assert.equal(M.clipFromJSON({type: 'text', border: 'ants', border_dash: 7}).border_dash, 7);
-  assert.equal(M.clipFromJSON({type: 'text', border: 'solid'}).border, 'solid');
+test('saved shows number the blocks of a look segment', () => {
+  const s = showOf('text', 'wipe', 'text'), [a, , c] = s.timeline.blocks;
+  s.timeline.looks.border.push(Object.assign(M.newSegment('border', a.id, c.id), {style: 'solid'}));
+  s.timeline.looks.border[0].to.offset = 3;
+  const seg = M.showToJSON(s).timeline.looks.border[0];
+  assert.deepEqual([seg.from, seg.to, seg.style, 'id' in seg], [{block: 0, edge: 'start', offset: 0}, {block: 2, edge: 'end', offset: 3}, 'solid', false]);
+  const whole = M.showToJSON(Object.assign(s, {timeline: {...s.timeline, looks: {...s.timeline.looks, border: [M.newSegment('border')]}}}));
+  assert.ok(!('from' in whole.timeline.looks.border[0]) && !('to' in whole.timeline.looks.border[0])); // the whole show
 });
 
-test('pauses of older projects keep their look', () => {
-  const follows = o => { const c = M.clipFromJSON({type: 'hold', ...o}); return [c.follow_border, c.follow_invert]; };
-  assert.deepEqual(follows({border: 'solid'}), [false, false]);
-  assert.deepEqual(follows({show: 'next'}), [true, true]);
-  const c = M.clipFromJSON({type: 'hold', show: 'next', invert: 'solid', inverted: false});
-  assert.deepEqual([c.follow_border, c.follow_invert, c.invert, 'inverted' in c], [true, false, 'none', false]);
-  assert.deepEqual(follows({follow_border: true}), [true, false]);
-  assert.equal(M.newClip('hold').follow_border, true); // new ones have the look of the clip that they show
+test('the ends of a look are at the start or end of a block', () => {
+  const s = showOf('text', 'sand', 'juggle', 'text'), blocks = s.timeline.blocks;
+  const seg = M.newSegment('border', blocks[1].id, blocks[2].id);
+  assert.deepEqual(M.segmentBounds(seg, blocks), {from: 1, to: 3});
+  seg.from.edge = 'end';
+  seg.to.edge = 'start';
+  assert.deepEqual(M.segmentBounds(seg, blocks), {from: 2, to: 2});
+  assert.equal(M.coveredBlocks(seg, blocks), null); // the same moment
+  assert.deepEqual(M.segmentBounds(M.newSegment('invert'), blocks), {from: 0, to: 4}); // the whole show
+  assert.deepEqual(M.endAt(blocks, 2, 'from'), {id: blocks[2].id, edge: 'start', offset: 0}); // the block inside the look
+  assert.deepEqual(M.endAt(blocks, 2, 'to', 3), {id: blocks[1].id, edge: 'end', offset: 3});
+  assert.deepEqual(M.endAt(blocks, 4, 'from'), {id: blocks[3].id, edge: 'end', offset: 0}); // at the end of the show
+  assert.deepEqual(M.endAt(blocks, 0, 'to'), {id: blocks[0].id, edge: 'start', offset: 0});
+  const json = M.showToJSON(Object.assign(s, {timeline: {...s.timeline, looks: {...s.timeline.looks, border: [seg]}}}));
+  assert.deepEqual([json.timeline.looks.border[0].from, json.timeline.looks.border[0].to], [{block: 1, edge: 'end', offset: 0}, {block: 2, edge: 'start', offset: 0}]);
+  const again = M.showFromJSON(json).timeline.looks.border[0];
+  assert.deepEqual([again.from.edge, again.to.edge], ['end', 'start']);
 });
 
-test('steps through frames and clips', () => {
-  assert.deepEqual([M.stepFrame(4, 1, 5), M.stepFrame(0, -1, 5), M.stepFrame(2, 1, 5), M.stepFrame(0, 1, 0)], [0, 4, 3, 0]);
-  const segments = [{start: 0, length: 4}, {start: 4, length: 0}, {start: 4, length: 3}, {start: 7, length: 2}];
-  assert.deepEqual([0, 5, 8].map(f => M.stepSegment(segments, f, 1)), [4, 7, 0]);
-  assert.deepEqual([8, 7, 5, 0].map(f => M.stepSegment(segments, f, -1)), [7, 4, 4, 7]);
-  assert.equal(M.stepSegment([], 3, 1), 0);
+test('look segments stay on their blocks when blocks are moved or deleted', () => {
+  const s = showOf('text', 'sand', 'juggle', 'rise_sand', 'text'), blocks = s.timeline.blocks;
+  const seg = M.newSegment('border', blocks[1].id, blocks[3].id);
+  s.timeline.looks.border.push(seg);
+  blocks.push(...blocks.splice(0, 1)); // the first text goes to the end
+  assert.deepEqual(M.segmentBounds(seg, blocks), {from: 0, to: 3});
+  M.removeBlock(s, 0); // where it begins: it begins with the next block
+  assert.deepEqual([seg.from.id, seg.from.edge], [blocks[0].id, 'start']);
+  M.removeBlock(s, 1); // where it ends: it ends with the block before
+  assert.deepEqual([seg.to.id, seg.to.edge], [blocks[0].id, 'end']);
+  assert.deepEqual(M.segmentBounds(seg, blocks), {from: 0, to: 1});
+  M.removeBlock(s, 0); // nothing is left of it
+  assert.deepEqual(s.timeline.looks.border, []);
+  const whole = M.newSegment('invert');
+  s.timeline.looks.invert.push(whole);
+  M.removeBlock(s, 0);
+  assert.deepEqual(s.timeline.looks.invert, [whole]); // over the whole show, as long as there is one
 });
 
-test('scrolling texts that follow their text are saved without picture', () => {
-  const c = M.newClip('ticker');
-  assert.equal('image' in M.clipToJSON(c), false);
-  assert.deepEqual(M.clipFromJSON(M.clipToJSON(c)).image, M.blank(1, INFO.height));
+test('a look end at the edge of a deleted block keeps its place', () => {
+  const s = showOf('text', 'text', 'text', 'text'), blocks = s.timeline.blocks;
+  const seg = M.newSegment('border', blocks[0].id, blocks[3].id);
+  seg.from = {id: blocks[1].id, edge: 'end', offset: 2}; // from the end of block 1
+  s.timeline.looks.border.push(seg);
+  M.removeBlock(s, 1);
+  assert.deepEqual(seg.from, {id: blocks[1].id, edge: 'start', offset: 2}); // the start of the block that followed
+  assert.deepEqual(M.segmentBounds(seg, blocks), {from: 1, to: 3});
 });
 
 test('loads shows exported for the command line, and bare timelines', () => {
-  const timeline = {clips: [{type: 'hold', frames: 3}], loop: null};
-  assert.equal(M.deserialize(JSON.stringify({speed: 7, timeline})).show.speed, 7);
-  assert.equal(M.deserialize(JSON.stringify(timeline)).show.timeline.clips[0].frames, 3);
+  const timeline = {blocks: [{type: 'hold', frames: 3}], looks: {border: [{style: 'solid', from: {block: 0}}]}};
+  const loaded = M.deserialize(JSON.stringify({speed: 7, timeline})).show;
+  assert.equal(loaded.speed, 7);
+  assert.deepEqual(loaded.timeline.looks.border[0].from, {id: loaded.timeline.blocks[0].id, edge: 'start', offset: 0});
+  assert.equal(M.deserialize(JSON.stringify(timeline)).show.timeline.blocks[0].frames, 3);
   assert.throws(() => M.deserialize('{"slots": []}'), /not a Badge Studio project/);
+  assert.throws(() => M.deserialize('{"show": {"timeline": {"clips": []}}}'), /not a Badge Studio project/); // the former format
 });
 
 test('repairs what does not fit', () => {
   const [lo, hi] = INFO.ranges.speed;
-  const clips = Array.from({length: INFO.maxClips + 5}, () => ({type: 'hold'}));
-  const s = M.showFromJSON({speed: 99, brightness: 33, messages: 'odd', timeline: {clips: [...clips, {type: 'nope'}, null]}});
+  const blocks = Array.from({length: INFO.maxBlocks + 5}, () => ({type: 'hold'}));
+  const looks = {border: [{style: 'solid', from: {block: 999}}, null], sparkles: [{}]};
+  const s = M.showFromJSON({speed: 99, brightness: 33, messages: 'odd', timeline: {blocks: [...blocks, {type: 'nope'}, null], looks}});
   assert.equal(s.speed, hi);
   assert.equal(M.showFromJSON({speed: -5}).speed, lo);
   assert.equal(s.brightness, 100);
   assert.equal(s.messages, 'auto');
-  assert.equal(s.timeline.clips.length, INFO.maxClips);
-  assert.equal(M.showFromJSON({}).timeline.clips[0].type, 'text'); // never empty
-  const broken = M.clipFromJSON({type: 'life', grid: ['01']});
-  assert.deepEqual(broken.grid, M.blank());
-  assert.deepEqual(M.clipFromJSON({type: 'drawing', frames: [['1']]}).frames, [M.blank()]);
+  assert.equal(s.timeline.blocks.length, INFO.maxBlocks);
+  assert.deepEqual(Object.keys(s.timeline.looks), Object.keys(INFO.lanes));
+  assert.equal(s.timeline.looks.border[0].from, null); // an unknown block: from the start
+  assert.equal(M.showFromJSON({}).timeline.blocks[0].type, 'text'); // never empty
+  assert.deepEqual(M.blockFromJSON({type: 'life', grid: ['01']}).grid, M.blank());
+  assert.deepEqual(M.blockFromJSON({type: 'drawing', frames: [['1']]}).frames, [M.blank()]);
+  assert.equal(M.blockFromJSON({type: 'ticker'}), null);
+});
+
+test('steps through frames and blocks', () => {
+  assert.deepEqual([M.stepFrame(4, 1, 5), M.stepFrame(0, -1, 5), M.stepFrame(2, 1, 5), M.stepFrame(0, 1, 0)], [0, 4, 3, 0]);
+  const segments = [{start: 0, length: 4}, {start: 4, length: 3}, {start: 7, length: 2}];
+  assert.deepEqual([0, 5, 8].map(f => M.stepSegment(segments, f, 1)), [4, 7, 0]);
+  assert.deepEqual([8, 7, 5, 0].map(f => M.stepSegment(segments, f, -1)), [7, 4, 4, 7]);
+  assert.equal(M.stepSegment([], 3, 1), 0);
 });
 
 test('undo and redo', () => {
@@ -131,11 +192,6 @@ test('frames per second follow the badges that were timed', () => {
   assert.ok(Math.abs(doubled - INFO.animationFps[4] * 2) < 1e-9);
 });
 
-test('scrolling texts take as long as the badge needs', () => {
-  const c = Object.assign(M.newClip('ticker'), {image: M.blank(56, INFO.height), speed: 4});
-  assert.ok(Math.abs(M.tickerSeconds(c) - (56 + INFO.width) / INFO.scrollPps[3]) < 1e-9);
-});
-
 test('grid helpers', () => {
   const g = M.fromRows(['10', '00']);
   assert.deepEqual(M.toRows(M.flipH(g)), ['01', '00']);
@@ -146,9 +202,4 @@ test('grid helpers', () => {
   const centered = M.centerInto(M.fromRows(Array(INFO.height).fill('11')));
   assert.equal(centered[0].indexOf(1), Math.floor((INFO.width - 2) / 2));
   assert.ok(M.validGrid(M.blank()) && !M.validGrid(M.blank(3)) && M.validGrid(M.blank(3), null));
-});
-
-test('names of rising transitions', () => {
-  assert.equal(M.transName('rise_snow'), `Rise: ${INFO.transitionInfo.rise_snow[1]}`);
-  assert.equal(M.transName('wipe'), INFO.transitionInfo.wipe[1]);
 });

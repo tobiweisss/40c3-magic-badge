@@ -12,7 +12,7 @@ A timeline is plain JSON so the web app and the CLI share it:
         ...
       ],
       "looks": {
-        "border": [{"style": "ants", "from": {"block": 0}, "to": {"block": 2, "offset": -4}}],
+        "border": [{"style": "ants", "from": {"block": 0}, "to": {"block": 2, "edge": "start", "offset": -4}}],
         "invert": [{"style": "blink", "invert_blink": 8, "from": {"block": 4}}],
         "blink": []
       }
@@ -31,8 +31,9 @@ Games, effects, collapses, rises, juggling and jumping texts play in a playing f
 minus "margin" pixels on each side.
 
 Looks are drawn over the finished frames by lanes of segments that do not overlap (a later one wins).
-A segment's "from" is the start of a block, its "to" the end of one, each shifted by "offset" frames;
-without them it reaches to the start or end of the show. A transition with "take_looks" makes the
+Each end of a segment is the "start" or "end" ("edge") of a block, shifted by "offset" frames; without
+an edge, "from" is the start of its block and "to" the end of its block, and without an end at all the
+segment reaches to the start or end of the show. A transition with "take_looks" makes the
 looks at its start and end part of its pictures (e.g. the border falls with the sand); the border and
 inversion lanes are not drawn over it then.
 
@@ -84,7 +85,8 @@ LANES = ("border", "invert", "blink")
 GAMES = ("pong", "snake")
 MADE = (*GAMES, "generator")  # clips that make their frames by themselves from a few settings
 CONTENT_TYPES = ("text", "drawing", "life", "hold", *MADE)
-SIDES = ("left", "right")  # where a text comes from
+SIDES = ("left", "right")
+EDGES = ("start", "end")  # where an end of a look segment is attached to its block  # where a text comes from
 SECOND_TEXTS = ("alternate", "line")
 TEXT_MOTIONS = ("still", "scroll_in", "scroll_through", "typewriter", "run", "jump", "pixels")
 RISES = tuple(f"rise_{kind}" for kind in FALLS)
@@ -252,6 +254,13 @@ def _text_block(c: dict, margin: int) -> list[Grid]:
         blink = _int(c, "outline_blink", 8, *RANGES["outline_blink"])
         pictures = [effects.outline(p, style, i, len(pictures), blink) for i, p in enumerate(pictures)]
     return [to_grid(p) for p in pictures]
+
+
+def text_picture(c: dict) -> Grid:
+    """A text as one picture as wide as the text, e.g. to stamp it into a drawing."""
+    letters, width = _letters({**c, "outline": None}, str(c.get("text", ""))[:MAX_TEXT])
+    lit = join(letters)
+    return [[int((x, y) in lit) for x in range(max(1, width))] for y in range(H)]
 
 
 # ---------------------------------------------------------------- life
@@ -531,7 +540,7 @@ LANE_STYLES = {"border": border_style, "invert": inversion_style, "blink": blink
 
 
 def _anchor(seg: dict, key: str, spans: list[tuple[int, int]], total: int) -> int:
-    """The frame at which a segment begins ("from") or ends ("to", exclusive)."""
+    """The frame at which a segment begins ("from") or ends ("to", exclusive): an edge of a block, shifted."""
     where = seg.get(key)
     if where is None:
         return 0 if key == "from" else total
@@ -539,7 +548,8 @@ def _anchor(seg: dict, key: str, spans: list[tuple[int, int]], total: int) -> in
         raise ValueError(f"a look segment's {key} must be an object")
     i = _int(where, "block", 0, 0, len(spans) - 1)
     start, length = spans[i]
-    return max(0, min(total, (start if key == "from" else start + length) + _int(where, "offset", 0, *RANGES["offset"])))
+    edge = _choice(where, "edge", EDGES) if "edge" in where else ("start" if key == "from" else "end")
+    return max(0, min(total, (start if edge == "start" else start + length) + _int(where, "offset", 0, *RANGES["offset"])))
 
 
 def _phases(styles: list) -> list[Phase]:

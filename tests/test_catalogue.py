@@ -1,7 +1,7 @@
 import json
 
-import pytest
 from badge_magic import catalogue
+from badge_magic.patterns import GOSPER_GUN
 from badge_magic.protocol import H, MAX_BYTES, W
 from badge_magic.show import compile_show
 
@@ -16,7 +16,6 @@ def test_info_is_json_and_knows_the_limits():
     assert info["maxAnimationFrames"] == 42 and info["maxShowFrames"] == 123
     assert info["ranges"]["generations"][1] >= info["maxShowFrames"]
     assert set(info["blockDefaults"]) == set(info["blockInfo"]) and set(info["laneDefaults"]) == set(info["lanes"])
-    assert set(info["templates"]) == set(catalogue.TEMPLATES)
 
 
 def test_the_largest_show_fits_into_the_badge():
@@ -26,24 +25,12 @@ def test_the_largest_show_fits_into_the_badge():
     assert compile_show({"timeline": {"blocks": [still | {"hold": frames + 1}]}}).problems != []
 
 
-@pytest.mark.parametrize("name", catalogue.TEMPLATES)
-def test_templates_make_shows_that_fit(name):
-    t = catalogue.template(name)
-    compiled = compile_show({"speed": t["speed"], "timeline": {"blocks": t["blocks"]}})
-    assert compiled.problems == [] and len(compiled.frames) > 1
-
-
-def test_the_glider_gun_template_loops_seamlessly():
-    t = catalogue.template("gun")
-    frames = compile_show({"timeline": {"blocks": t["blocks"]}}).frames
+def test_the_glider_gun_loops_seamlessly():
+    grid = ["".join("1" if (x - 1, y) in GOSPER_GUN else "0" for x in range(W)) for y in range(H)]
+    gun = {"type": "life", "start": "own", "grid": grid, "generations": 30, "wrap": False, "skip": 120}
+    frames = compile_show({"timeline": {"blocks": [gun]}}).frames
     assert len(frames) == 30
-    clip = dict(t["blocks"][0], generations=60)  # stops where the picture repeats
-    assert compile_show({"timeline": {"blocks": [clip]}}).frames == frames
-
-
-def test_unknown_template():
-    with pytest.raises(ValueError):
-        catalogue.template("nope")
+    assert compile_show({"timeline": {"blocks": [gun | {"generations": 60}]}}).frames == frames  # stops where it repeats
 
 
 def test_random_pictures():

@@ -17,6 +17,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from . import catalogue
 from .show import compile_show
+from .timeline import text_picture
 from .uploader import UploadError, find_badges, upload_to_badge
 
 WEB_DIR = Path(__file__).resolve().parent / "web"
@@ -42,15 +43,6 @@ def index():
 def info():
     """The badge's limits and everything the editor offers, with its labels (see catalogue.py)."""
     return catalogue.info()
-
-
-@app.get("/api/template/{name}")
-def template(name: str):
-    """A ready-made sequence of clips to add to a show."""
-    try:
-        return catalogue.template(name)
-    except ValueError as e:
-        raise HTTPException(404, str(e)) from e
 
 
 @app.post("/api/random-picture")
@@ -82,6 +74,16 @@ def render(body: dict):
         return compile_show(body.get("show")).to_json()
     except (ValueError, KeyError, TypeError) as e:
         raise HTTPException(400, str(e))
+
+
+@app.post("/api/text-image")
+def text_image(body: dict):
+    """A text as a picture as wide as the text, in the fonts of text blocks (for stamps)."""
+    try:
+        g = text_picture(body)
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
+    return {"rows": ["".join(map(str, r)) for r in g]}
 
 
 @app.websocket("/api/ws")

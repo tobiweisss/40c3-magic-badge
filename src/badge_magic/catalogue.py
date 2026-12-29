@@ -1,11 +1,10 @@
 """What the web app offers and the words it uses: the single source for its options, labels,
-limits, defaults, stamps and templates. The web app receives `info()` and keeps no copies.
+limits, defaults and stamps. The web app receives `info()` and keeps no copies.
 
 The labels are keyed by the options of timeline.py, effects.py and font.py; tests check that
 every option has a label, so the two cannot drift apart.
 """
 
-import random
 
 from .effects import BORDER_DIRECTIONS, BORDER_PRESETS, BORDERS, FALLS, INVERSIONS, OUTLINES
 from .font import FONTS
@@ -21,20 +20,20 @@ from .timeline import (
 )  # fmt: skip
 
 CONTENT_INFO = {
-    "text": {"icon": "Aa", "name": "Text", "color": "#5e9eff"},
-    "drawing": {"icon": "✎", "name": "Drawing", "color": "#ff9f0a"},
-    "life": {"icon": "✦", "name": "Game of Life", "color": "#30d158"},
-    "hold": {"icon": "⏸", "name": "Pause", "color": "#8e8e93"},
-    "pong": {"icon": "🏓", "name": "Pong", "color": "#ff375f"},
-    "snake": {"icon": "🐍", "name": "Snake", "color": "#bf5af2"},
-    "generator": {"icon": "❋", "name": "Effect", "color": "#ffd60a"},
+    "text": {"name": "Text", "color": "#5e9eff", "description": "Stands still, scrolls, is typed, or its letters jump."},
+    "drawing": {"name": "Drawing", "color": "#ff9f0a", "description": "Your own frames, drawn pixel by pixel."},
+    "life": {"name": "Game of Life", "color": "#30d158", "description": "Cells live and die, from your picture or the one before."},
+    "hold": {"name": "Pause", "color": "#8e8e93", "description": "Holds the picture before, or shows the one after."},
+    "pong": {"name": "Pong", "color": "#ff375f", "description": "A game of Pong that plays itself."},
+    "snake": {"name": "Snake", "color": "#bf5af2", "description": "A snake that hunts for food by itself."},
+    "generator": {"name": "Effect", "color": "#ffd60a", "description": "Matrix rain, a starfield, fireworks or an equalizer."},
 }
-# kind -> (icon, name, description)
+# kind -> (name, description)
 GENERATOR_INFO = {
-    "matrix": ("⣿", "Matrix rain", "Drops of light run down the display."),
-    "starfield": ("✧", "Starfield", "Stars rush past: out of the middle or from one side."),
-    "fireworks": ("🎆", "Fireworks", "Rockets go up and burst into sparks that fall and go out."),
-    "equalizer": ("▆", "Equalizer", "Bars jump to a beat, bass on the left."),
+    "matrix": ("Matrix rain", "Drops of light run down the display."),
+    "starfield": ("Starfield", "Stars rush past: out of the middle or from one side."),
+    "fireworks": ("Fireworks", "Rockets go up and burst into sparks that fall and go out."),
+    "equalizer": ("Equalizer", "Bars jump to a beat, bass on the left."),
 }
 _AMOUNT_LABELS = {"few": "Few", "medium": "Medium", "many": "Many"}
 # Labels of the settings in GENERATOR_OPTIONS: name -> (label, {choice: label})
@@ -47,22 +46,22 @@ GENERATOR_OPTION_LABELS = {
     "bars": ("Bar width", {"1": "1 pixel", "2": "2 pixels", "3": "3 pixels", "4": "4 pixels"}),
     "peaks": ("Peak dots", {"on": "Shown", "off": "Hidden"}),
 }
-# type -> (icon, name, description)
+# type -> (name, description)
 TRANSITION_INFO = {
-    "wipe": ("▶", "Wipe", "The new picture wipes over the old one."),
-    "push": ("⇥", "Push", "The old picture slides out, the new one slides in."),
-    "dissolve": ("▒", "Dissolve", "Random pixels switch over."),
-    "morph": ("⤳", "Morph", "Lit pixels travel to their place in the new picture."),
-    "juggle": ("🤹", "Juggle", "The pixels hop to their places in the new picture."),
-    "blinds": ("☰", "Blinds", "Horizontal stripes switch over."),
-    "iris": ("◎", "Iris", "A circle opens to the new picture."),
-    "flash": ("✸", "Flash", "An inverted flash between the pictures."),
-    "sand": ("⏳", "Sand (fast)", "The old picture falls down at once, like sand."),
-    "sand_slow": ("⏳", "Sand (slow)", "The old picture trickles down grain by grain and piles up."),
-    "snow": ("❄", "Snow", "The old picture melts like snow and leaves a puddle."),
-    "rise_sand": ("⏫", "Sand (fast)", "The new picture shoots up from a pile."),
-    "rise_sand_slow": ("⏫", "Sand (slow)", "The new picture rises from a pile, grain by grain."),
-    "rise_snow": ("❅", "Snow", "The new picture freezes out of a puddle."),
+    "wipe": ("Wipe", "The new picture wipes over the old one."),
+    "push": ("Push", "The old picture slides out, the new one slides in."),
+    "dissolve": ("Dissolve", "Random pixels switch over."),
+    "morph": ("Morph", "Lit pixels travel to their place in the new picture."),
+    "juggle": ("Juggle", "The pixels hop to their places in the new picture."),
+    "blinds": ("Blinds", "Horizontal stripes switch over."),
+    "iris": ("Iris", "A circle opens to the new picture."),
+    "flash": ("Flash", "An inverted flash between the pictures."),
+    "sand": ("Sand (fast)", "The old picture falls down at once, like sand."),
+    "sand_slow": ("Sand (slow)", "The old picture trickles down grain by grain and piles up."),
+    "snow": ("Snow", "The old picture melts like snow and leaves a puddle."),
+    "rise_sand": ("Sand (fast)", "The new picture shoots up from a pile."),
+    "rise_sand_slow": ("Sand (slow)", "The new picture rises from a pile, grain by grain."),
+    "rise_snow": ("Snow", "The new picture freezes out of a puddle."),
 }
 TRANSITION_GROUPS = [
     ["Transition", list(CHANGES)],
@@ -70,12 +69,12 @@ TRANSITION_GROUPS = [
     ["Rise", list(RISES)],
 ]
 _GROUP_COLORS = {"Transition": "#64d2ff", "Collapse": "#d4a373", "Rise": "#ac8e68"}
-# Every block type: icon, name, color, description (transitions only) and group ("Content" or a transition group).
+# Every block type: name, color, description and group ("Content" or a transition group).
 BLOCK_INFO = {kind: info | {"group": "Content"} for kind, info in CONTENT_INFO.items()} | {
-    kind: {"icon": icon, "name": name, "description": text, "color": _GROUP_COLORS[group], "group": group}
+    kind: {"name": name, "description": text, "color": _GROUP_COLORS[group], "group": group}
     for group, kinds in TRANSITION_GROUPS
     for kind in kinds
-    for icon, name, text in [TRANSITION_INFO[kind]]
+    for name, text in [TRANSITION_INFO[kind]]
 }
 _SIDES = {"top": "Top", "bottom": "Bottom", "left": "Left", "right": "Right", "random": "Everywhere (random)"}
 # Labels of the settings in TRANSITION_OPTIONS: name -> (label, {choice: label})
@@ -112,7 +111,7 @@ OUTLINE_LABELS = {"none": "None", "solid": "Solid", "ants": "Marching ants", "bl
 SECOND_TEXT_LABELS = {"none": "None", "alternate": "Alternates with the first", "line": "Second line (small font)"}
 BORDER_LABELS = {"none": "None", "solid": "Solid", "dashes": "Moving dashes", "blink": "Blinking"}
 BORDER_PRESET_LABELS = {"ants": "Marching ants", "chase": "Chasing lines"}
-BORDER_DIRECTION_LABELS = {"clockwise": "↻ Clockwise", "counterclockwise": "↺ Counterclockwise"}
+BORDER_DIRECTION_LABELS = {"clockwise": "Clockwise", "counterclockwise": "Counterclockwise"}
 INVERSION_LABELS = {"none": "None", "solid": "Always", "blink": "Blinking", "wipe": "Sweeping band"}
 LANE_LABELS = {"border": "Border", "invert": "Inversion", "blink": "Blink"}
 LIFE_START_LABELS = {
@@ -175,7 +174,6 @@ STAMPS = [
     {"name": "Beehive", "rows": [".##.", "#..#", ".##."]},
     {"name": "Glider gun", "rows": _gun_rows()},
 ]
-TEMPLATES = ("sand", "life", "gun", *SCENES)
 
 
 def info() -> dict:
@@ -220,7 +218,6 @@ def info() -> dict:
         "generatorOptions": GENERATOR_OPTIONS,
         "generatorOptionLabels": GENERATOR_OPTION_LABELS,
         "stamps": STAMPS,
-        "templates": TEMPLATES,
     }
 
 
@@ -241,30 +238,6 @@ def random_picture(density: float, seed: str = "") -> list[str]:
     density = max(lo, min(hi, float(density)))
     grid = random_grid(density, seed_from(seed) if str(seed).strip() else None)
     return ["".join(map(str, row)) for row in grid]
-
-
-def _block(kind: str, **settings) -> dict:
-    seed = {"seed": random.randrange(10**9)} if kind in TRANSITIONS else {}
-    return {"type": kind} | BLOCK_DEFAULTS[kind] | seed | settings
-
-
-def template(name: str) -> dict:
-    """A ready-made sequence: {"blocks", "speed"}. The web app adds it at the end of the show."""
-    if name == "sand":
-        def text(t):
-            return _block("text", text=t, font="large", hold=10)
-
-        blocks = [text("Hello"), _block("sand_slow"), _block("juggle"), _block("rise_snow"),
-                  text("Badge"), _block("snow"), _block("juggle"), _block("rise_sand_slow")]  # fmt: skip
-        return {"blocks": blocks, "speed": 7}
-    if name == "life":
-        return {"blocks": [_block("life", start="own", grid=random_picture(0.25), generations=40)], "speed": 5}
-    if name in SCENES:
-        return {"blocks": [_block("life", start=name, generations=SCENES[name][1])], "speed": 7}
-    if name == "gun":
-        grid = ["".join("1" if (x - 1, y) in GOSPER_GUN else "0" for x in range(W)) for y in range(H)]
-        return {"blocks": [_block("life", start="own", grid=grid, generations=30, wrap=False, skip=120)], "speed": 3}
-    raise ValueError(f"unknown template {name!r}")
 
 
 def check() -> list[str]:

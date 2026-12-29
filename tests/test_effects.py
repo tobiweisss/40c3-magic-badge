@@ -192,6 +192,18 @@ def test_a_look_segment_reaches_from_block_to_block():
     assert all(framed[:15]) and not all(framed[15:])  # a later segment wins
 
 
+def test_a_look_segment_can_end_at_either_edge_of_a_block():
+    blocks = [text(hold=5), text(hold=5), text(hold=5), text(hold=5)]
+    def framed(start, end):
+        looks = {"border": [{"style": "solid", "from": {"block": 1, "edge": start}, "to": {"block": 2, "edge": end}}]}
+        return [all(ring(f)) for f in plan(*blocks, looks=looks).frames]
+    assert framed("end", "end") == [False] * 10 + [True] * 5 + [False] * 5  # from the end of block 1
+    assert framed("start", "start") == [False] * 5 + [True] * 5 + [False] * 10  # to the start of block 2
+    assert framed("end", "start") == [False] * 20  # the same moment: nothing
+    with pytest.raises(ValueError):
+        plan(*blocks, looks={"border": [{"style": "solid", "from": {"block": 1, "edge": "middle"}}]})
+
+
 def test_looks_stay_in_place_during_transitions():
     blocks = [text("ABC"), block("sand", frames=12), block("juggle"), block("rise_snow"), text("XYZ")]
     plain = plan(*blocks).frames

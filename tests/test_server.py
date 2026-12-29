@@ -29,6 +29,11 @@ def test_malformed_shows_are_explained(client, show):
     assert answer.status_code == 400 and answer.json()["detail"]
 
 
+def test_text_image(client):
+    assert len(client.post("/api/text-image", json={"text": "HI"}).json()["rows"]) == 11
+    assert client.post("/api/text-image", json={"text": "HI", "raise": None}).status_code == 400
+
+
 def test_scan_without_bluetooth(client, monkeypatch):
     async def fail(**_):
         raise FileNotFoundError("no D-Bus")
@@ -109,12 +114,9 @@ def test_cancel_stops_the_usb_transfer(client, monkeypatch):
     assert stopped == [True] and not uploader._lock.locked()
 
 
-def test_info_and_templates(client):
+def test_info(client):
     info = client.get("/api/info").json()
     assert info["maxShowFrames"] == 123 and info["stamps"]
-    for name in info["templates"]:
-        assert client.get(f"/api/template/{name}").json()["blocks"]
-    assert client.get("/api/template/nope").status_code == 404
 
 
 def test_random_picture(client):
