@@ -75,22 +75,24 @@ def bits_step(rows: tuple[int, ...], w: int) -> tuple[int, ...]:
     return tuple(out)
 
 
-def random_grid(density: float, seed: int | None = None) -> Grid:
-    """The start picture for a seed, or without one the one out of 30 that lives longest."""
+def random_grid(density: float, seed: int) -> Grid:
+    """The start picture for a seed."""
+    rng = random.Random(seed)
+    return [[int(rng.random() < density) for _ in range(W)] for _ in range(H)]
 
-    def grid(seed: int | None) -> Grid:
-        rng = random.Random(seed)
-        return [[int(rng.random() < density) for _ in range(W)] for _ in range(H)]
 
-    def generations(grid: Grid) -> int:
+def lively_seed(density: float) -> int:
+    """A new seed: the one out of 30 whose start picture lives longest."""
+
+    def generations(seed: int) -> int:
         """How long it takes until something repeats."""
-        rows, seen = to_bits(grid), set()
+        rows, seen = to_bits(random_grid(density, seed)), set()
         while rows not in seen and len(seen) < 60:
             seen.add(rows)
             rows = bits_step(rows, W)
         return len(seen)
 
-    return grid(seed) if seed is not None else max((grid(None) for _ in range(30)), key=generations)
+    return max((random.randrange(10**6) for _ in range(30)), key=generations)
 
 
 def _squadron() -> tuple[int, int, list]:

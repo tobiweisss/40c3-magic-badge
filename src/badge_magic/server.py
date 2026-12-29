@@ -16,8 +16,8 @@ from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from . import catalogue
-from . import timeline as tl
 from .show import compile_show
+from .timeline import text_picture
 from .uploader import UploadError, find_badges, upload_to_badge
 
 WEB_DIR = Path(__file__).resolve().parent / "web"
@@ -45,20 +45,11 @@ def info():
     return catalogue.info()
 
 
-@app.get("/api/template/{name}")
-def template(name: str):
-    """A ready-made sequence of clips to add to a show."""
-    try:
-        return catalogue.template(name)
-    except ValueError as e:
-        raise HTTPException(404, str(e)) from e
-
-
 @app.post("/api/random-picture")
 def random_picture(body: dict):
-    """A random start picture for the Game of Life: {"density": 0.25, "seed": ""} -> {"rows": [...]}."""
+    """A random start picture for the Game of Life: {"density": 0.25, "seed": ""} -> {"rows": [...], "seed": "123"}."""
     try:
-        return {"rows": catalogue.random_picture(body.get("density", 0.25), body.get("seed", ""))}
+        return catalogue.random_picture(body.get("density", 0.25), body.get("seed", ""))
     except (TypeError, ValueError) as e:
         raise HTTPException(400, str(e)) from e
 
@@ -87,9 +78,9 @@ def render(body: dict):
 
 @app.post("/api/text-image")
 def text_image(body: dict):
-    """Render text for scrolling messages (same fonts as text clips)."""
+    """A text as a picture as wide as the text, in the fonts of text blocks (for stamps)."""
     try:
-        g = tl.ticker_image({**body, "custom": False})
+        g = text_picture(body)
     except ValueError as e:
         raise HTTPException(400, str(e)) from e
     return {"rows": ["".join(map(str, r)) for r in g]}

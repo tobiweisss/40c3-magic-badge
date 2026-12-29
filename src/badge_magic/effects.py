@@ -588,6 +588,11 @@ def with_border(grid: Grid, border: Border, frame: int, frames: int) -> Grid:
     return out
 
 
+def blinked(grid: Grid, every: int, frame: int, frames: int) -> Grid:
+    """Dark about every `every` frames, a whole number of times per run of frames."""
+    return [[0] * W for _ in range(H)] if _blink(frame, frames, every) else grid
+
+
 def inverted(grid: Grid, inversion: Inversion, frame: int, frames: int) -> Grid:
     """Swap lit and dark pixels: always, now and then, or in a band that sweeps across the display."""
     if inversion.style == "blink" and not _blink(frame, frames, inversion.period):

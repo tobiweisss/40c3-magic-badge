@@ -23,7 +23,7 @@ def test_all_44_columns_are_visible():
 
 @pytest.mark.parametrize("percent, code", [(25, 0x30), (50, 0x20), (75, 0x10), (100, 0x00)])
 def test_brightness(percent, code):
-    assert compile_show({"brightness": percent, "timeline": {"clips": [{"type": "hold"}]}}).payload[5] == code
+    assert compile_show({"brightness": percent, "timeline": {"blocks": [{"type": "text"}]}}).payload[5] == code
 
 
 def test_usb_upload():

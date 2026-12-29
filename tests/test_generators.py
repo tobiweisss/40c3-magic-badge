@@ -3,11 +3,11 @@ import itertools
 import pytest
 from badge_magic import generators as gen
 from badge_magic.protocol import H, W
-from badge_magic.timeline import _remembered_clip, compile_timeline
+from badge_magic.timeline import _remembered_block, compile_timeline
 
 
 def frames(**clip):
-    return compile_timeline({"timeline": {"clips": [{"type": "generator"} | clip]}})[0]
+    return compile_timeline({"timeline": {"blocks": [{"type": "generator"} | clip]}})[0]
 
 
 def lit(frame):
@@ -61,7 +61,7 @@ def test_the_same_seed_makes_the_same_pictures(kind):
 
 
 @pytest.mark.parametrize("kind", gen.GENERATORS)
-def test_with_a_border_it_stays_inside(kind):
+def test_with_a_margin_it_stays_inside(kind):
     for seed in range(4):
         for f in gen.generate({"effect": kind, "seed": seed}, 40, 1):
             assert not any(f[0] + f[-1] + [row[0] for row in f] + [row[W - 1] for row in f])
@@ -100,6 +100,6 @@ def test_unknown_settings_are_refused(setting):
 def test_settings_of_other_effects_do_not_make_it_again():
     clip = {"effect": "equalizer", "seed": "remembered"}
     first = frames(**clip)
-    hits = _remembered_clip.cache_info().hits
+    hits = _remembered_block.cache_info().hits
     assert frames(**clip, trail="long", motion="left") == first  # matrix and starfield settings
-    assert _remembered_clip.cache_info().hits == hits + 1
+    assert _remembered_block.cache_info().hits == hits + 1

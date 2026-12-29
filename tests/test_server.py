@@ -3,7 +3,7 @@ from badge_magic import server, uploader
 from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
-SHOW = {"timeline": {"clips": [{"type": "text", "text": "HELLO"}]}}
+SHOW = {"timeline": {"blocks": [{"type": "text", "text": "HELLO"}]}}
 
 
 @pytest.fixture
@@ -21,8 +21,8 @@ def test_render(client):
 
 @pytest.mark.parametrize(
     "show",
-    [None, [], {}, {"timeline": []}, {"timeline": {"clips": [{"type": "drawing", "frames": 3}]}},
-     {"timeline": {"clips": [{"type": "text", "hold": "x"}]}}],
+    [None, [], {}, {"timeline": []}, {"timeline": {"blocks": [{"type": "drawing", "frames": 3}]}},
+     {"timeline": {"blocks": [{"type": "text", "hold": "x"}]}}],
 )  # fmt: skip
 def test_malformed_shows_are_explained(client, show):
     answer = client.post("/api/render", json={"show": show})
@@ -114,15 +114,14 @@ def test_cancel_stops_the_usb_transfer(client, monkeypatch):
     assert stopped == [True] and not uploader._lock.locked()
 
 
-def test_info_and_templates(client):
+def test_info(client):
     info = client.get("/api/info").json()
     assert info["maxShowFrames"] == 123 and info["stamps"]
-    for name in info["templates"]:
-        assert client.get(f"/api/template/{name}").json()["clips"]
-    assert client.get("/api/template/nope").status_code == 404
 
 
 def test_random_picture(client):
     rows = client.post("/api/random-picture", json={"density": 0.3, "seed": "7"}).json()["rows"]
+    new = client.post("/api/random-picture", json={"density": 0.3}).json()
+    assert client.post("/api/random-picture", json={"density": 0.3, "seed": new["seed"]}).json() == new
     assert len(rows) == 11 and rows == client.post("/api/random-picture", json={"density": 0.3, "seed": "7"}).json()["rows"]
     assert client.post("/api/random-picture", json={"density": "much"}).status_code == 400

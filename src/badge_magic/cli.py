@@ -9,17 +9,18 @@ import sys
 from . import timeline as tl
 from .effects import BORDER_DIRECTIONS, BORDER_PRESETS, BORDERS, FALLS, INVERSIONS, OUTLINES
 from .font import FONTS
-from .patterns import GOSPER_GUN, SCENES, random_grid
+from .patterns import GOSPER_GUN, SCENES, lively_seed, random_grid
 from .protocol import BRIGHTNESS, H, W, Grid
 from .show import compile_show
 from .uploader import CONNECTIONS, UploadError, upload_to_badge
 
 SPEED = {"text": 7, "life": 6}
+BORDER_SETTINGS = ("border_dash", "border_gap", "border_speed", "border_direction", "border_blink")
+INVERT_SETTINGS = ("invert_blink", "invert_sweep")
 MOTION_NUMBERS = {  # settings of text motions: name -> help
     "wave_height": "pixels up and down (default: as fits)", "wave_length": "pixels from wave to wave (default: 30)",
     "wave_every": "frames per wave (default: 12)", "glitch_every": "frames from glitch to glitch (default: 10)",
 }  # fmt: skip
-LOOK = ("border", "invert", *tl.LOOK_DEFAULTS)
 
 
 # ---------------------------------------------------------------- shows
@@ -32,14 +33,14 @@ def text_show(args) -> dict:
         clip |= {"second": "alternate", "text2": args.alternate}
     elif args.second_line is not None:
         clip |= {"second": "line", "text2": args.second_line}
-    clips, loop = [clip], None
+    blocks = [clip]
     if args.collapse:
-        clips.append({"type": "hold", "frames": 3, "transition": {"type": args.collapse, "seed": args.seed}})
+        blocks.append({"type": args.collapse, "seed": args.seed})
     if args.collapse and args.rise:  # from one pile to the other
-        clips.append({"type": "hold", "frames": 3, "show": "next", "transition": {"type": "juggle", "seed": args.seed}})
-    if args.rise:
-        loop = {"type": f"rise_{args.rise}", "seed": args.seed}
-    return {"timeline": {"clips": clips, "loop": loop}}
+        blocks.append({"type": "juggle", "seed": args.seed})
+    if args.rise:  # rises into the text, which follows again
+        blocks.append({"type": f"rise_{args.rise}", "seed": args.seed})
+    return {"timeline": {"blocks": blocks}}
 
 
 def life_show(args) -> dict:
@@ -52,10 +53,12 @@ def life_show(args) -> dict:
         clip |= {"wrap": False, "skip": 120}  # until the first gliders have left the display
         frames = 30
     else:
-        grid = random_grid(args.density, args.seed)
+        seed = lively_seed(args.density) if args.seed is None else args.seed
+        print(f"Random start: --seed {seed} --density {args.density} shows it again")
+        grid = random_grid(args.density, seed)
     if args.start not in SCENES:
         clip |= {"start": "own", "grid": ["".join(map(str, row)) for row in grid]}
-    return {"timeline": {"clips": [clip | {"generations": args.frames or frames}]}}
+    return {"timeline": {"blocks": [clip | {"generations": args.frames or frames}]}}
 
 
 def file_show(args) -> dict:
@@ -66,6 +69,21 @@ def file_show(args) -> dict:
     except (OSError, ValueError, AttributeError) as e:
         raise SystemExit(f"Cannot read {args.file}: {e}")
     return data if "timeline" in data else {"timeline": data}
+
+
+def add_looks(timeline: dict, args) -> None:
+    """Look segments over the whole show from the look options."""
+    looks = timeline.setdefault("looks", {})
+
+    def settings(keys) -> dict:
+        return {k: v for k in keys if (v := getattr(args, k)) is not None}
+
+    if args.border:
+        looks["border"] = [{"style": args.border} | settings(BORDER_SETTINGS)]
+    if args.invert:
+        looks["invert"] = [{"style": args.invert} | settings(INVERT_SETTINGS)]
+    if args.blink:
+        looks["blink"] = [{"blink_every": args.blink}]
 
 
 # ---------------------------------------------------------------- output
@@ -125,6 +143,8 @@ def parser() -> argparse.ArgumentParser:
     look("border_blink", int, "frames per blink of the border (default: 8)")
     look("invert_blink", int, "frames per blink of the inversion (default: 8)")
     look("invert_sweep", int, "frames per sweep of the inverted band (default: 32)")
+    g.add_argument("--blink", type=number(*tl.RANGES["blink_every"]), metavar="FRAMES",
+                   help="let the whole display blink about every FRAMES frames")  # fmt: skip
     g = common.add_argument_group("upload")
     g.add_argument("-c", "--connection", choices=CONNECTIONS, default="auto",
                    help="auto (default) uses USB if the badge is plugged in, else Bluetooth")  # fmt: skip
@@ -148,7 +168,7 @@ def parser() -> argparse.ArgumentParser:
     second.add_argument("-a", "--alternate", metavar="TEXT", help="a second text that takes turns with the first")
     second.add_argument("-l", "--second-line", metavar="TEXT", help="a second line (both in the small font)")
     c.add_argument("--swap", type=number(*tl.RANGES["swap"]), default=6, help="frames until the texts swap (default: 6)")
-    c.add_argument("--from", dest="from_", choices=tl.TICKER_DIRECTIONS, default="right", help="side to enter from")
+    c.add_argument("--from", dest="from_", choices=tl.SIDES, default="right", help="side to enter from")
     c.add_argument("-H", "--hold", type=number(0, 200), default=12, help="frames the text stands still (default: 12)")
     c.add_argument("--move", type=number(4, 120), default=24, help="frames for run, jump, pixels and wave (default: 24)")  # fmt: skip
     for key, text in MOTION_NUMBERS.items():
@@ -185,8 +205,7 @@ def main(argv: list[str] | None = None) -> None:
     show["speed"] = args.speed or show.get("speed") or SPEED.get(args.command, 4)
     show["brightness"] = args.brightness or show.get("brightness", 100)
     try:
-        for clip in show["timeline"]["clips"]:
-            clip.update({k: v for k in LOOK if (v := getattr(args, k)) is not None})
+        add_looks(show["timeline"], args)
         compiled = compile_show(show)
         payload = compiled.payload
     except (ValueError, KeyError, TypeError, AttributeError) as e:

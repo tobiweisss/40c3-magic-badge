@@ -2,13 +2,13 @@
 
 A show is a timeline (see timeline.py) plus playback settings:
 
-    {"speed": 4, "brightness": 100, "blink": false, "messages": "auto", "timeline": {...}}
+    {"speed": 4, "brightness": 100, "messages": "auto", "timeline": {...}}
 
 `compile_show` splits it into badge messages of at most 42 frames each. In M1-8 mode the badge
 plays every message once and moves on without a pause, so the split is invisible. With
-"messages": "manual", a clip with "new_message": true starts a new badge message and nothing
-else is split; each message may then hold at most 42 frames. A scrolling text ("ticker") is
-always a message of its own.
+"messages": "manual", a block with "new_message": true starts a new badge message and nothing
+else is split; each message may then hold at most 42 frames. Everything is drawn into the frames:
+the badge's own scrolling, blinking and marquee are not used.
 
 Limits are reported in `problems` instead of raised, so an editor can still preview a show
 that is too long; `payload` raises them.
@@ -17,32 +17,27 @@ that is too long; `payload` raises them.
 from dataclasses import dataclass, field
 
 from .protocol import (
-    ANIMATION_FPS, MAX_ANIMATION_FRAMES, MAX_BYTES, MAX_MESSAGES, MODES, Grid,
-    Message, animation_frames_that_fit, bitmap_bytes, build_payload, grid_to_bitmap, payload_size,
+    ANIMATION_FPS, MAX_ANIMATION_FRAMES, MAX_BYTES, MAX_MESSAGES, Grid, Message, animation_frames_that_fit,
+    build_payload, payload_size,
 )  # fmt: skip
-from .timeline import RANGES, TICKER_DIRECTIONS, _int, clip_look, compile_with_tickers
+from .timeline import RANGES, _int, compile_timeline
 
 
 @dataclass(frozen=True)
 class Part:
-    """Where one badge message comes from: frames of the show, or a ticker clip."""
+    """The frames of the show that one badge message plays."""
 
-    kind: str  # "animation" or "ticker"
-    start: int = 0  # animation: first frame
-    length: int = 0  # animation: number of frames
-    index: int = -1  # ticker: clip index
-    width: int = 0  # ticker: picture width in pixels
+    start: int
+    length: int
 
     def to_json(self) -> dict:
-        if self.kind == "animation":
-            return {"kind": self.kind, "start": self.start, "length": self.length}
-        return {"kind": self.kind, "index": self.index, "width": self.width, "bytes": bitmap_bytes(self.width)}
+        return {"start": self.start, "length": self.length}
 
 
 @dataclass
 class CompiledShow:
     frames: list[Grid]
-    segments: list[dict]  # frame ranges of clips and transitions, see timeline.compile_timeline
+    segments: list[dict]  # frame ranges of the blocks, see timeline.compile_timeline
     parts: list[Part]  # one per badge message, in playback order
     messages: list[Message]
     brightness: int
@@ -56,12 +51,11 @@ class CompiledShow:
 
     @property
     def max_frames(self) -> int:
-        """Animation frames the memory could hold next to the scrolling texts."""
-        return animation_frames_that_fit(sum(len(m.bitmap) for p, m in zip(self.parts, self.messages) if p.kind == "ticker"))
+        """Frames the badge's memory holds."""
+        return animation_frames_that_fit()
 
     @property
     def seconds(self) -> float:
-        """Playing time of the animation frames (scrolling texts not included)."""
         return len(self.frames) / ANIMATION_FPS[self.speed - 1]
 
     @property
@@ -75,8 +69,7 @@ class CompiledShow:
         """One line per badge message, for logs."""
         out = []
         for i, (p, m) in enumerate(zip(self.parts, self.messages), 1):
-            size = f"{p.length} frames" if p.kind == "animation" else f"{p.width} px wide"
-            out.append(f"message {i}: {p.kind} mode={m.mode} speed={m.speed} blink={m.blink} marquee={m.marquee} {size}")
+            out.append(f"message {i}: mode={m.mode} speed={m.speed} {p.length} frames")
         return out
 
     def to_json(self) -> dict:
@@ -102,57 +95,27 @@ def _chunks(start: int, n: int) -> list[tuple[int, int]]:
     return out
 
 
-def _layout(show: dict, frames: list[Grid], segments: list[dict], tickers: dict[int, Grid]) -> list[Part]:
-    clips = show["timeline"]["clips"]
-    manual = show.get("messages", "auto") == "manual"
-    breaks = set()
-    if manual:
-        for i, c in enumerate(clips[1:], 1):
-            if c.get("new_message"):
-                breaks.add(min(sg["start"] for sg in segments if sg["index"] == i and sg["kind"] != "loop"))
-    parts: list[Part] = []
-    run_start = 0
-
-    def flush(end: int):
-        if end <= run_start:
-            return
-        if not manual:
-            parts.extend(Part("animation", s, n) for s, n in _chunks(run_start, end - run_start))
-            return
-        cuts = [run_start] + sorted(b for b in breaks if run_start < b < end) + [end]
-        parts.extend(Part("animation", a, b - a) for a, b in zip(cuts, cuts[1:]))
-
-    for seg in segments:
-        if seg.get("ticker"):
-            flush(seg["start"])
-            run_start = seg["start"]
-            parts.append(Part("ticker", index=seg["index"], width=len(tickers[seg["index"]][0])))
-    flush(len(frames))
-    return parts
+def _layout(show: dict, frames: list[Grid], segments: list[dict]) -> list[Part]:
+    if show.get("messages", "auto") != "manual":
+        return [Part(s, n) for s, n in _chunks(0, len(frames))] if frames else []
+    blocks = show["timeline"]["blocks"]
+    cuts = sorted({0, len(frames)} | {seg["start"] for seg in segments if seg["index"] and blocks[seg["index"]].get("new_message")})
+    return [Part(a, b - a) for a, b in zip(cuts, cuts[1:]) if b > a]
 
 
-def _message(show: dict, part: Part, frames: list[Grid], tickers: dict[int, Grid], speed: int) -> Message:
-    blink = bool(show.get("blink"))
-    if part.kind == "animation":
-        return Message.animation(frames[part.start : part.start + part.length], speed, blink)
-    c = show["timeline"]["clips"][part.index]
-    direction = c.get("direction", "left")
-    if direction not in TICKER_DIRECTIONS:
-        raise ValueError(f"unknown scroll direction {direction!r}")
-    # Scrolling texts can only have the badge's own border.
-    marquee = clip_look(c)[0] is not None
-    return Message(grid_to_bitmap(tickers[part.index]), MODES[direction], _int(c, "speed", 4, *RANGES["speed"]), blink, marquee)
-
-
-def _problems(parts: list[Part], size: int) -> list[str]:
+def _problems(parts: list[Part], size: int, segments: list[dict]) -> list[str]:
     problems = []
+    for seg in segments:
+        if "issue" in seg:
+            side = "end of the block before" if seg["issue"] == "previous" else "start of the block after"
+            problems.append(f"Block {seg['index'] + 1} cannot show the {side}: the blocks wait for each other in a circle.")
     for n, p in enumerate(parts, 1):
-        if p.kind == "animation" and p.length > MAX_ANIMATION_FRAMES:
+        if p.length > MAX_ANIMATION_FRAMES:
             problems.append(f"Badge message {n} has {p.length} frames, the badge plays at most "
                             f"{MAX_ANIMATION_FRAMES} per message. Start a new message earlier or switch to automatic.")  # fmt: skip
     if len(parts) > MAX_MESSAGES:
         problems.append(f"The show needs {len(parts)} badge messages, the badge holds {MAX_MESSAGES}. "
-                        "Use fewer scrolling texts or fewer frames.")  # fmt: skip
+                        "Start fewer new messages.")  # fmt: skip
     if size > MAX_BYTES:
         problems.append(f"The show needs {size} bytes, the badge holds {MAX_BYTES}. Shorten it.")
     return problems
@@ -160,10 +123,10 @@ def _problems(parts: list[Part], size: int) -> list[str]:
 
 def compile_show(show: dict) -> CompiledShow:
     """Compile a show and lay it out as badge messages. Raises ValueError for malformed shows."""
-    frames, segments, tickers = compile_with_tickers(show)
+    frames, segments = compile_timeline(show)
     speed = _int(show, "speed", 4, *RANGES["speed"])
-    parts = _layout(show, frames, segments, tickers)
-    messages = [_message(show, p, frames, tickers, speed) for p in parts]
+    parts = _layout(show, frames, segments)
+    messages = [Message.animation(frames[p.start : p.start + p.length], speed) for p in parts]
     compiled = CompiledShow(frames, segments, parts, messages, _int(show, "brightness", 100, 0, 100), speed)
-    compiled.problems = _problems(parts, compiled.bytes)
+    compiled.problems = _problems(parts, compiled.bytes, segments)
     return compiled

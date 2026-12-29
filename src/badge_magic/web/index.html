@@ -10,7 +10,7 @@
 <body>
   <header class="topbar">
     <div class="brand">
-      <button id="colorBtn" class="ghost small" title="Choose the LED color of your badge" aria-label="LED color" aria-expanded="false"><span class="brand-dot"></span>▾</button>
+      <button id="colorBtn" class="ghost small" title="Choose the LED color of your badge" aria-label="LED color" aria-expanded="false"><span class="brand-dot"></span></button>
       Badge Studio
       <div id="colorMenu" class="color-menu" hidden>
         <button data-color="#ff3b30"><span class="brand-dot"></span>Red</button>
@@ -30,12 +30,12 @@
       <div class="meter"><div id="memFill"></div></div>
       <span id="memText"></span>
     </div>
-    <button id="uploadBtn" class="primary">⇪ Upload to badge</button>
+    <button id="uploadBtn" class="primary">Upload to badge</button>
   </header>
 
   <div id="statusBar" class="statusbar" hidden>
     <span id="statusText"></span>
-    <button id="statusClose" class="ghost small" title="Dismiss">✕</button>
+    <button id="statusClose" class="ghost small" title="Dismiss" aria-label="Dismiss">×</button>
   </div>
 
   <main class="layout">
@@ -48,8 +48,8 @@
       <!-- Timeline (animations) -->
       <div class="panel timeline-panel" id="timelinePanel">
         <div class="timeline-head">
-          <button id="playBtn" title="Play / pause (Space)">❚❚ Pause</button>
-          <button id="rehearseBtn" class="ghost" title="Play only the selected clip or transition, over and over (O)" aria-pressed="false">↻ Loop selection</button>
+          <button id="playBtn" title="Play / pause (Space)">Pause</button>
+          <button id="rehearseBtn" class="ghost" title="Play only the selected block or look segment, over and over (O)" aria-pressed="false">Loop selection</button>
           <span id="previewInfo" class="muted"></span>
           <div class="budget" id="budget">
             <div class="meter"><div id="budgetFill"></div></div>
@@ -57,40 +57,28 @@
           </div>
         </div>
         <div class="timeline-head">
-          <button class="add-clip" id="addClipBtn" title="Add a clip after the selected one">+ Add clip</button>
-          <button class="add-clip" id="templateBtn" title="Add a ready-made sequence at the end">✨ Templates</button>
-          <span class="hint">Drag clips to rearrange them. Click + between two clips to add a transition.</span>
+          <button class="add-block" id="addBlockBtn" title="Add a block after the selected one">+ Add block</button>
+          <span class="hint">Drag blocks to rearrange them. Click + between two blocks to insert one there. Drag across a look lane to add a border, inversion or blinking.</span>
           <div class="zoom" role="group" aria-label="Zoom of the timeline">
             <button id="zoomOut" class="ghost small" title="Zoom out (Ctrl + mouse wheel)" aria-label="Zoom out">−</button>
             <button id="zoomIn" class="ghost small" title="Zoom in (Ctrl + mouse wheel)" aria-label="Zoom in">+</button>
             <button id="zoomFit" class="ghost small" title="Show the whole show at once">Fit</button>
           </div>
         </div>
-        <div class="add-clip-menu" id="addClipMenu" hidden>
-          <span class="muted">Add after the selected clip:</span>
-          <button data-clip="cancel" class="ghost small">Cancel</button>
-        </div>
-        <div class="add-clip-menu" id="templateMenu" hidden>
-          <span class="muted">Add at the end of the show:</span>
-          <button data-template="sand">⏳ Collapse and rise</button>
-          <button data-template="life">✦ Game of Life</button>
-          <button data-template="gun">➹ Glider gun</button>
-          <button data-template="squadron">➹ Glider squadron</button>
-          <button data-template="crossing">➹ Crossing gliders</button>
-          <button data-template="opposing">➹ Opposing gliders</button>
-          <button data-template="cancel" class="ghost small">Cancel</button>
-        </div>
         <div class="track-scroll" id="trackScroll">
           <div class="track" id="track">
             <div id="messageBar" title="How the show is stored on the badge"></div>
-            <div id="clipStrip"></div>
+            <div id="blockStrip"></div>
             <div id="filmstrip" title="All frames as the badge plays them. Click one to stop there, or drag along them."></div>
+            <div id="laneStrip"></div>
+            <div id="gapMark" hidden></div>
+            <div id="laneTip" hidden><span></span></div>
             <div id="playhead" hidden></div>
           </div>
         </div>
       </div>
 
-      <!-- Pixel editor (drawing clips, Life start, scrolling text) -->
+      <!-- Pixel editor (drawings, Life start pictures) -->
       <div class="panel editor-panel" id="editorPanel" hidden>
         <div class="editor-head">
           <h2 id="editorTitle">Draw</h2>
@@ -98,28 +86,28 @@
         </div>
         <div class="toolbar">
           <div class="tool-group" role="group" aria-label="Tools">
-            <button data-tool="pen" title="Pen (B) · right-click erases">✎ Pen</button>
-            <button data-tool="eraser" title="Eraser (E)">⌫ Erase</button>
+            <button data-tool="pen" title="Pen (B) · right-click erases">Pen</button>
+            <button data-tool="eraser" title="Eraser (E)">Erase</button>
             <button data-tool="line" title="Line (L)">╱ Line</button>
-            <button data-tool="rect" title="Rectangle (R) · Shift = filled">▭ Rect</button>
-            <button data-tool="fill" title="Flood fill (F)">◍ Fill</button>
+            <button data-tool="rect" title="Rectangle (R) · Shift = filled">Rect</button>
+            <button data-tool="fill" title="Flood fill (F)">Fill</button>
             <select id="stampSelect" title="Place a pattern or text (Q rotates, Esc cancels)">
               <option value="">⧉ Stamp…</option>
             </select>
           </div>
           <div class="tool-group" role="group" aria-label="Picture operations">
-            <button data-op="shiftLeft" title="Shift left (Shift+←)">←</button>
-            <button data-op="shiftRight" title="Shift right (Shift+→)">→</button>
-            <button data-op="shiftUp" title="Shift up (Shift+↑)">↑</button>
-            <button data-op="shiftDown" title="Shift down (Shift+↓)">↓</button>
-            <button data-op="flipH" title="Mirror horizontally">⇋</button>
-            <button data-op="flipV" title="Mirror vertically">⇵</button>
+            <button data-op="shiftLeft" title="Shift left (Shift+Left)">Left</button>
+            <button data-op="shiftRight" title="Shift right (Shift+Right)">Right</button>
+            <button data-op="shiftUp" title="Shift up (Shift+Up)">Up</button>
+            <button data-op="shiftDown" title="Shift down (Shift+Down)">Down</button>
+            <button data-op="flipH" title="Mirror horizontally">Mirror H</button>
+            <button data-op="flipV" title="Mirror vertically">Mirror V</button>
             <button data-op="invert" title="Invert (I)">Invert</button>
             <button data-op="clear" title="Clear (Del)">Clear</button>
           </div>
           <div class="tool-group" role="group" aria-label="History">
-            <button data-op="undo" title="Undo (Ctrl+Z)">↶</button>
-            <button data-op="redo" title="Redo (Ctrl+Shift+Z)">↷</button>
+            <button data-op="undo" title="Undo (Ctrl+Z)">Undo</button>
+            <button data-op="redo" title="Redo (Ctrl+Shift+Z)">Redo</button>
             <button data-op="copy" title="Copy picture (Ctrl+C)">Copy</button>
             <button data-op="paste" title="Paste picture (Ctrl+V)">Paste</button>
           </div>
@@ -134,10 +122,10 @@
             <div class="tool-group">
               <button data-op="addFrame" title="New empty frame (N)">＋ New</button>
               <button data-op="dupFrame" title="Duplicate frame (D)">⧉ Duplicate</button>
-              <button data-op="delFrame" title="Delete frame (Shift+Del)">🗑 Delete</button>
-              <button data-op="delAllFrames" title="Delete all frames of this clip (undo with Ctrl+Z)">🗑 Delete all</button>
-              <button data-op="moveFrameLeft" title="Move frame earlier">◀</button>
-              <button data-op="moveFrameRight" title="Move frame later">▶</button>
+              <button data-op="delFrame" title="Delete frame (Shift+Del)">Delete</button>
+              <button data-op="delAllFrames" title="Delete all frames of this drawing (undo with Ctrl+Z)">Delete all</button>
+              <button data-op="moveFrameLeft" title="Move frame earlier">Earlier</button>
+              <button data-op="moveFrameRight" title="Move frame later">Later</button>
             </div>
           </div>
           <div id="frames" class="frames"></div>
@@ -157,7 +145,7 @@
         <h2>Whole show</h2>
         <div class="settings">
           <label class="field"><span class="name">Speed</span><span class="control stacked"><input type="range" id="showSpeed" step="1"><span id="speedLabel" class="after"></span></span></label>
-          <div class="field"><label class="name" for="showBrightness">Brightness</label><span class="control"><select id="showBrightness"></select><label class="check"><input type="checkbox" id="showBlink"> Blink</label></span></div>
+          <div class="field"><label class="name" for="showBrightness">Brightness</label><span class="control"><select id="showBrightness"></select></span></div>
           <label class="field"><span class="name">Badge messages</span><span class="control"><select id="showMessages">
               <option value="auto">Automatic breaks</option>
               <option value="manual">I set the breaks</option>
@@ -167,7 +155,8 @@
         <div class="folds">
         <details class="fold" id="explainer">
           <summary>How does this work?</summary>
-          <p>Your <strong>show</strong> is a row of <em>clips</em> (text, drawing, Game of Life, pause, scrolling text, Pong, Snake, effects) joined by <em>transitions</em> (wipe, dissolve, sand…).</p>
+          <p>Your <strong>show</strong> is a row of <em>blocks</em>: texts, drawings, Game of Life, Pong, Snake, effects and pauses, and transitions such as wipe, juggle, or sand that collapses and rises. A transition takes its pictures from the blocks next to it (the marks &lt; and &gt; on it show which), so several transitions can follow each other, as long as there is a picture to go to. The show loops: after the last block comes the first.</p>
+          <p>Borders, inversion and blinking lie on <strong>look lanes</strong> below the frames. Drag across a lane to add a look; each end is attached to the start or end of a block, and the look runs on smoothly across the blocks.</p>
           <p>The badge stores up to <span data-info="maxMessages"></span> <strong>messages</strong> with at most <span data-info="maxAnimationFrames"></span> frames each. On upload the show is split into messages. Press the badge button until it briefly shows <strong>M1-8</strong>: then it plays all messages in a row without a pause, so the split is invisible.</p>
           <p>If you set the breaks yourself (<em>Badge messages</em>), you decide where a new message starts. Without M1-8, the badge button then switches between them.</p>
         </details>
@@ -208,10 +197,10 @@
           <dt>Ctrl+Z / Ctrl+Shift+Z</dt><dd>Undo / redo</dd>
           <dt>Ctrl+C / Ctrl+V</dt><dd>Copy / paste picture</dd>
           <dt>Space</dt><dd>Play / pause preview</dd>
-          <dt>← / →</dt><dd>One frame back / forward</dd>
-          <dt>Ctrl+← / →</dt><dd>Previous / next clip or transition</dd>
+          <dt>Left / Right</dt><dd>One frame back / forward</dd>
+          <dt>Ctrl+Left / Right</dt><dd>Previous / next block</dd>
           <dt>Home / End</dt><dd>First / last frame</dd>
-          <dt>O</dt><dd>Loop the selected clip</dd>
+          <dt>O</dt><dd>Loop the selected block or look</dd>
           <dt>Q / Esc</dt><dd>Rotate / cancel stamp</dd>
         </dl>
           </details>
@@ -222,7 +211,7 @@
     <!-- Inspector -->
     <aside class="inspector panel" id="inspector">
       <section class="insp-section" id="selSection">
-        <h2 id="selTitle">Clip</h2>
+        <h2 id="selTitle">Block</h2>
         <div id="selBody"></div>
       </section>
     </aside>

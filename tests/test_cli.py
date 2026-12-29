@@ -3,7 +3,7 @@ import json
 import pytest
 from badge_magic import cli, uploader
 
-SHOW = {"speed": 5, "timeline": {"clips": [{"type": "text", "text": "HELLO", "hold": 7}]}}
+SHOW = {"speed": 5, "timeline": {"blocks": [{"type": "text", "text": "HELLO", "hold": 7}]}}
 
 
 @pytest.fixture
@@ -24,7 +24,7 @@ def test_shows_every_export_of_the_web_app(data, tmp_path, capsys):
     [
         (["text", "HELLO"], "12 frames"),
         (["text", "HELLO", "-m", "run", "--from", "left", "-H", "6", "-O", "ants", "-B", "chase"], "30 frames"),
-        (["text", "HELLO", "--collapse", "snow", "--rise", "sand_slow"], "62 frames"),  # 12 + 14 + 3 + 16 + 3 + 14
+        (["text", "HELLO", "--collapse", "snow", "--rise", "sand_slow"], "56 frames"),  # 12 + 14 + 16 + 14, no pauses needed
         (["text", "HELLO", "-a", "WORLD", "-B", "dashes", "--border-speed", "0.5", "--border-direction", "counterclockwise"], "12 frames"),
         (["text", "TWO", "-l", "LINES", "-m", "typewriter", "-H", "2", "-I", "blink", "--invert-blink", "4"], "10 frames"),
         (["text", "HELLO", "-m", "wave", "-H", "0", "--wave-height", "2", "--wave-length", "20", "--wave-every", "8"], "24 frames"),
@@ -64,7 +64,15 @@ def test_mistakes_are_explained(tmp_path):
         cli.main(["--pattern", "gun"])
     with pytest.raises(SystemExit, match="400 frames|does not|bytes"):
         cli.main(["life", "--seed", "3", "-F", "200", "-r", "-n"])
-    for content in ("[]", "{", '{"clips": 3}', '{"clips": ["x"]}'):
+    for content in ("[]", "{", '{"blocks": 3}', '{"blocks": ["x"]}'):
         (file := tmp_path / "bad.json").write_text(content)
         with pytest.raises(SystemExit, match="Cannot read|cannot be used"):
             cli.main(["show", str(file), "-n"])
+
+
+def test_a_random_start_can_be_repeated(capsys):
+    cli.main(["life", "--dry-run"])
+    out = capsys.readouterr().out
+    seed = out.split("--seed ")[1].split()[0]
+    cli.main(["life", "--seed", seed, "--dry-run"])
+    assert capsys.readouterr().out == out

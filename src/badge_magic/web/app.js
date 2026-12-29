@@ -1,18 +1,18 @@
 /* Badge Studio: show editor and uploader for 11x44 Badge Magic LED badges.
- * A show is one timeline of clips and transitions. The server compiles it into frames and
- * splits it into badge messages (/api/render, badge_magic/show.py). The show model lives in
- * model.js; everything about the badge, and all names and options, come from the server. */
+ * A show is one timeline of blocks, with look lanes (border, inversion, blink) below it. The server
+ * compiles it into frames and splits it into badge messages (/api/render, badge_magic/show.py). The show
+ * model lives in model.js; everything about the badge, and all names and options, come from the server. */
 import {
-  INFO, W, H, init, blank, clone, gw, toRows, fromRows, gridKey, uid, randSeed, patternFromRows, flipH, flipV,
-  resize, centerInto, viewport, rotateCW, lookOf, showsNext, isTicker, transName, newTransition, newClip,
-  newShow, newProject, clipFromJSON, clipToJSON, showToJSON as showJSON, showFromJSON, serialize as serializeProject,
-  deserialize, History, fpsAt, tickerSeconds, stepFrame, stepSegment,
+  INFO, W, H, init, blank, clone, gw, toRows, fromRows, gridKey, uid, randSeed, isRandom, patternFromRows, flipH, flipV,
+  resize, centerInto, rotateCW, isTransition, blockName, newBlock, newSegment, newProject, blockFromJSON, blockToJSON,
+  showToJSON as showJSON, showFromJSON, serialize as serializeProject, deserialize, History, fpsAt, stepFrame, stepSegment,
+  segmentBounds, endAt, edgeOf, coveredBlocks, removeBlock,
 } from './model.js';
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 
-const STORAGE_KEY = 'badge-studio-project-v1';
+const STORAGE_KEY = 'badge-studio-project-v5'; // projects of the former format (clips and transitions) are not loaded
 const ADDRESS_KEY = 'badge-studio-address'; // the Bluetooth badge that was used last
 const CONNECTION_KEY = 'badge-studio-connection'; // auto | usb | ble
 const FPS_KEY = 'badge-studio-fps'; // frames per second that the user timed on the badge, by speed
@@ -20,21 +20,22 @@ const ZOOM_KEY = 'badge-studio-zoom'; // of the timeline: width of a frame, or "
 const esc = s => String(s).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
 
 // Names and options of the editor, from the server (catalogue.py).
-let CLIP_INFO, TRANS_INFO, TRANS_GROUPS, TRANS_OPTIONS, RISE_OPTIONS, MOTIONS, MOVES, FONTS, OUTLINES;
+let BLOCK_INFO, TRANS_GROUPS, TRANS_OPTIONS, RISE_OPTIONS, MOTIONS, MOVES, FONTS, OUTLINES, LANES;
 let TEXT_OPTIONS, BORDERS, BORDER_PRESETS, BORDER_DIRECTIONS, INVERSIONS, SECOND_TEXTS, LIFE_STARTS, PAUSE_SHOWS, SCENE_FRAMES, STAMPS, RANGES;
 function applyInfo(info) {
   init(info);
-  ({clipInfo: CLIP_INFO, transitionInfo: TRANS_INFO, transitionGroups: TRANS_GROUPS, transitionOptionLabels: TRANS_OPTIONS,
+  ({blockInfo: BLOCK_INFO, transitionGroups: TRANS_GROUPS, transitionOptionLabels: TRANS_OPTIONS,
     riseOptionLabels: RISE_OPTIONS, motions: MOTIONS, textOptionLabels: TEXT_OPTIONS, moves: MOVES, fonts: FONTS, outlines: OUTLINES, borders: BORDERS,
-    borderPresets: BORDER_PRESETS, borderDirections: BORDER_DIRECTIONS, secondTexts: SECOND_TEXTS,
+    borderPresets: BORDER_PRESETS, borderDirections: BORDER_DIRECTIONS, secondTexts: SECOND_TEXTS, lanes: LANES,
     inversions: INVERSIONS, lifeStarts: LIFE_STARTS, pauseShows: PAUSE_SHOWS, sceneFrames: SCENE_FRAMES, stamps: STAMPS,
     ranges: RANGES} = info);
 }
 
 /* ================================================================ model */
 const state = {
-  project: null,               // {version: 4, ledColor, show}
-  sel: {kind: 'clip', index: 0}, // clip | transition | loop
+  project: null,                // {version: 5, ledColor, show}
+  sel: {kind: 'block', index: 0}, // or {kind: 'look', lane, id}
+  picker: null,                 // {at}: the block picker in the right panel inserts a block at that place
   drawFrame: 0,
   tool: 'pen', stamp: null, stampLabel: '',
   onion: true, playing: true, pausedFrame: null, rehearse: false, // rehearse: play only the selected part
@@ -45,8 +46,11 @@ let plan = null; // last /api/render result
 const pending = {timer: null, seq: 0, promise: Promise.resolve(), waiting: []};
 
 const show = () => state.project.show;
-const clips = () => show().timeline.clips;
-const selClip = () => (state.sel.kind === 'clip' ? clips()[state.sel.index] : null);
+const blocks = () => show().timeline.blocks;
+const looks = () => show().timeline.looks;
+const selBlock = () => (state.sel.kind === 'block' ? blocks()[state.sel.index] : null);
+const findSegment = id => Object.values(looks()).flat().find(seg => seg.id === id) || null;
+const selSegment = () => (state.sel.kind === 'look' ? findSegment(state.sel.id) : null);
 /** Frames per second at the show's speed: timed on the user's badge, or else the published (rough) value. */
 const fps = (speed = show().speed) => fpsAt(speed, timing.fps);
 const fpsText = (value = fps()) => String(Math.round(value * 10) / 10);
@@ -62,19 +66,18 @@ function scheduleSave() {
   }, 300);
 }
 
-/* ---------- undo / redo */
-function snapshot() { return JSON.stringify({show: showToJSON(), sel: state.sel, drawFrame: state.drawFrame}); }
+/* ---------- undo / redo. Snapshots keep the ids, so look segments stay attached to their blocks. */
+function snapshot() { return JSON.stringify({show: show(), sel: state.sel, drawFrame: state.drawFrame}); }
 function restore(snap) {
   const d = JSON.parse(snap);
-  state.project.show = showFromJSON(d.show);
+  state.project.show = d.show;
   state.sel = d.sel;
   state.drawFrame = d.drawFrame;
-  refreshTickers();
   fixSelection();
 }
 function pushUndo() { state.history.push(snapshot()); }
 function undo() {
-  const now = JSON.stringify(showToJSON());
+  const now = JSON.stringify(show());
   const snap = state.history.back(snapshot(), s => JSON.stringify(JSON.parse(s).show) === now); // a field was only selected
   if (snap === null) return;
   restore(snap);
@@ -103,28 +106,13 @@ function scheduleCompile(delay = 120) {
       }
       rebuildPlaylist();
       renderTimeline(); updateMemory(); updatePreviewInfo();
+      if (state.sel.kind === 'block' && blockSeg(state.sel.index)?.issue !== undefined) renderInspector(); // show the problem
       pv.lastKey = '';
       pending.waiting.splice(0).forEach(done => done());
     }, delay);
   });
   return pending.promise;
 }
-
-const textTimers = new WeakMap();
-/** Render a ticker clip's text into its picture (unless it was edited by hand). */
-function scheduleTextImage(c) {
-  if (!isTicker(c) || c.custom) return;
-  clearTimeout(textTimers.get(c));
-  textTimers.set(c, setTimeout(async () => {
-    const res = await fetch('/api/text-image', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({text: c.text || ' ', font: c.font, gap: c.gap, raise: c.raise})});
-    if (c.custom) return;
-    c.image = fromRows((await res.json()).rows);
-    if (c === selClip()) renderEditor();
-    rebuildPlaylist(); renderTimeline(); updatePreviewInfo();
-    pv.lastKey = '';
-  }, 100));
-}
-function refreshTickers() { clips().forEach(scheduleTextImage); }
 
 /* ================================================================ memory & budget */
 function problems() {
@@ -186,50 +174,41 @@ const pv = {t0: performance.now(), lastKey: '', idx: 0, at: null}; // at: the pl
 let playlist = {items: [], total: 0}; // badge messages in playback order, with durations
 
 function rebuildPlaylist() {
-  const items = [];
   let t = 0;
-  for (const p of plan?.parts || []) {
-    if (p.kind === 'animation') {
-      const dur = p.length / fps();
-      items.push({...p, dur, t0: t});
-      t += dur;
-    } else {
-      const c = clips()[p.index];
-      if (!isTicker(c)) continue;
-      const dur = tickerSeconds(c);
-      items.push({kind: 'ticker', index: p.index, clip: c, dur, t0: t});
-      t += dur;
-    }
-  }
+  const items = (plan?.parts || []).map(p => {
+    const it = {...p, dur: p.length / fps(), t0: t};
+    t += it.dur;
+    return it;
+  });
   playlist = {items, total: t};
 }
-/** The selected clip or transition as an item of a playlist, or null if it has no frames. */
+/** The frames of the selection: a block, or where a look segment lies; null if there are none. */
+function selectedRange() {
+  if (state.sel.kind === 'look') return lookFrames(selSegment());
+  const seg = blockSeg(state.sel.index);
+  return seg ? {start: seg.start, length: seg.length} : null;
+}
 function selectedItem() {
-  const {kind, index} = state.sel;
-  if (kind === 'clip' && isTicker(clips()[index])) {
-    const it = playlist.items.find(x => x.kind === 'ticker' && x.index === index);
-    return it ? {...it, t0: 0} : null;
-  }
-  const seg = segmentFor(kind, index)[0];
-  return seg?.length ? {kind: 'animation', start: seg.start, length: seg.length, dur: seg.length / fps(), t0: 0} : null;
+  const r = selectedRange();
+  return r?.length ? {...r, dur: r.length / fps(), t0: 0} : null;
 }
 /** What the preview plays: the show, or only the selected part. */
 function nowPlaying() {
   const it = state.rehearse && selectedItem();
   return it ? {items: [it], total: it.dur} : playlist;
 }
-/** Continue the preview at a frame (or at a scrolling text). */
-function seek(frame, ticker = -1) {
-  const it = nowPlaying().items.find(x => (x.kind === 'ticker' ? x.index === ticker : frame >= x.start && frame < x.start + x.length));
-  const at = !it ? 0 : it.t0 + (it.kind === 'ticker' ? 0 : (frame - it.start) / fps() + 0.001);
+/** Continue the preview at a frame. */
+function seek(frame) {
+  const it = nowPlaying().items.find(x => frame >= x.start && frame < x.start + x.length);
+  const at = !it ? 0 : it.t0 + (frame - it.start) / fps() + 0.001;
   pv.t0 = performance.now() - at * 1000;
   if (!state.playing && frame >= 0) state.pausedFrame = frame;
   view.jumped = true;
   pv.lastKey = '';
 }
 function seekSelection() {
-  const it = selectedItem();
-  if (it) seek(it.kind === 'ticker' ? -1 : it.start, it.kind === 'ticker' ? it.index : -1);
+  const r = selectedRange();
+  if (r?.length) seek(r.start);
 }
 function toggleRehearse() {
   state.rehearse = !state.rehearse;
@@ -237,62 +216,43 @@ function toggleRehearse() {
   seekSelection();
   updatePreviewInfo();
 }
-/** The badge's own scroll effect, approximated. */
-function tickerFrame(c, t) {
-  const img = c.image, iw = gw(img), step = Math.floor(t * INFO.scrollPps[c.speed - 1]);
-  return viewport(img, c.direction === 'right' ? iw - step : step - W);
-}
-function applyMarquee(g, t) {
-  const out = clone(g), per = [];
-  for (let x = 0; x < W; x++) per.push([x, 0]);
-  for (let y = 1; y < H; y++) per.push([W - 1, y]);
-  for (let x = W - 2; x >= 0; x--) per.push([x, H - 1]);
-  for (let y = H - 2; y > 0; y--) per.push([0, y]);
-  const step = Math.floor(t * 10); // also timed by ledbadge
-  per.forEach(([x, y], i) => { if ((i + step) % 4 < 2) out[y][x] = 1; });
-  return out;
-}
 function previewTick(now) {
-  const s = show(), t = Math.max(0, now - pv.t0) / 1000, frames = plan?.frames || [], list = nowPlaying();
-  let g = blank(), idx = -1, tickerIdx = -1, share = 0.5; // share of the frame or scrolling text that is over
+  const t = Math.max(0, now - pv.t0) / 1000, frames = plan?.frames || [], list = nowPlaying();
+  let g = blank(), idx = -1, share = 0.5; // share of the frame that is over
   if (!state.playing) {
     idx = Math.min(state.pausedFrame ?? 0, frames.length - 1);
     if (idx >= 0) g = frames[idx];
   } else if (list.total > 0) {
     const tt = t % list.total;
     const it = list.items.find(x => tt < x.t0 + x.dur) || list.items[list.items.length - 1];
-    if (it.kind === 'ticker') { g = tickerFrame(it.clip, tt - it.t0); tickerIdx = it.index; share = (tt - it.t0) / it.dur; }
-    else {
-      const over = (tt - it.t0) * fps();
-      idx = it.start + Math.min(it.length - 1, Math.floor(over));
-      share = Math.min(1, over - (idx - it.start));
-      g = frames[idx] || blank();
-    }
+    const over = (tt - it.t0) * fps();
+    idx = it.start + Math.min(it.length - 1, Math.floor(over));
+    share = Math.min(1, over - (idx - it.start));
+    g = frames[idx] || blank();
   }
   if (idx >= 0) pv.idx = idx;
-  if (state.playing && s.blink && Math.floor(t * 2) % 2) g = blank();
-  if (tickerIdx >= 0 && lookOf(clips()[tickerIdx]).border !== 'none') g = applyMarquee(g, t); // other frames already contain the border
-  const key = `${state.project.ledColor}|${$('#previewCanvas').clientWidth}|${gridKey(g)}|${idx}|${tickerIdx}`;
+  const key = `${state.project.ledColor}|${$('#previewCanvas').clientWidth}|${gridKey(g)}|${idx}`;
   if (key !== pv.lastKey) {
     drawLeds($('#previewCanvas'), g);
     pv.lastKey = key;
     $$('#track .playing').forEach(e => e.classList.remove('playing'));
-    (idx >= 0 ? $(`.film[data-i="${idx}"]`) : tickerIdx >= 0 ? $(`.film[data-ticker="${tickerIdx}"]`) : null)?.classList.add('playing');
-    const seg = tickerIdx >= 0 ? {kind: 'clip', index: tickerIdx} : (plan?.segments || []).find(x => idx >= x.start && idx < x.start + x.length);
-    if (seg) $({clip: `#track [data-clip="${seg.index}"]`, transition: `#track [data-trans="${seg.index}"]`, loop: '#track [data-loop]'}[seg.kind])?.classList.add('playing');
+    if (idx >= 0) {
+      $(`.film[data-i="${idx}"]`)?.classList.add('playing');
+      const seg = (plan?.segments || []).find(x => idx >= x.start && idx < x.start + x.length);
+      if (seg) $(`#track [data-block="${seg.index}"]`)?.classList.add('playing');
+    }
   }
-  movePlayhead(idx >= 0 || tickerIdx >= 0 ? {frame: idx, ticker: tickerIdx, share} : null);
+  movePlayhead(idx >= 0 ? {frame: idx, share} : null);
   requestAnimationFrame(previewTick);
 }
 function updatePreviewInfo() {
   renderTiming(); // depends on the number of frames, too
-  const scrolls = playlist.items.some(x => x.kind === 'ticker'); // their speed is approximated
-  let txt = `${fpsText()} frames/s · loop ${scrolls ? '≈ ' : ''}${playlist.total.toFixed(1)} s`;
+  let txt = `${fpsText()} frames/s · loop ${playlist.total.toFixed(1)} s`;
   const part = state.rehearse && selectedItem();
   if (!state.playing) txt = `Paused at frame ${Math.max(1, Math.min((state.pausedFrame ?? 0) + 1, plan?.frames.length || 1))} · ${txt}`;
-  else if (part) txt = `Looping ${part.kind === 'ticker' ? 'the scrolling text' : `frames ${part.start + 1}–${part.start + part.length}`} (${part.dur.toFixed(1)} s) · ${txt}`;
+  else if (part) txt = `Looping frames ${part.start + 1}–${part.start + part.length} (${part.dur.toFixed(1)} s) · ${txt}`;
   $('#previewInfo').textContent = txt;
-  $('#playBtn').textContent = state.playing ? '❚❚ Pause' : '▶ Play';
+  $('#playBtn').textContent = state.playing ? 'Pause' : 'Play';
   $('#rehearseBtn').classList.toggle('active', state.rehearse);
   $('#rehearseBtn').setAttribute('aria-pressed', state.rehearse);
 }
@@ -308,22 +268,49 @@ function togglePlay(forceFrame) {
 }
 
 /* ================================================================ timeline UI */
-function segmentFor(kind, index) {
-  return (plan?.segments || []).filter(s => s.kind === kind && s.index === index);
+/** The compiled frames of block i; null while the last result does not match the blocks. */
+function blockSeg(i) {
+  const segs = plan?.segments;
+  return segs && segs.length === blocks().length && segs[i]?.type === blocks()[i]?.type ? segs[i] : null;
 }
-const segFrames = (kind, i) => segmentFor(kind, i).reduce((a, s) => a + s.length, 0);
-/** Transitions next to a scrolling text are always cuts (it is its own badge message). */
-function fixedCut(i) { return isTicker(clips()[i]) || isTicker(clips()[i - 1]); }
-function loopFixed() { return isTicker(clips()[0]) || isTicker(clips()[clips().length - 1]); }
+/** The frames of a look segment, as the server places it (see _anchor in timeline.py); null while unknown. */
+function lookFrames(seg) {
+  const segs = plan?.segments, n = plan?.frames.length || 0, list = blocks();
+  if (!seg || !segs || segs.length !== list.length) return null;
+  const at = (end, side) => {
+    if (!end) return side === 'from' ? 0 : n;
+    const i = list.findIndex(b => b.id === end.id);
+    if (i < 0) return NaN;
+    return (edgeOf(end, side) === 'start' ? segs[i].start : segs[i].start + segs[i].length) + (end.offset || 0);
+  };
+  const a = at(seg.from, 'from'), b = at(seg.to, 'to');
+  if (!Number.isFinite(a + b)) return null;
+  const start = Math.max(0, Math.min(n, a)), end = Math.max(0, Math.min(n, b));
+  return {start, length: Math.max(0, end - start)};
+}
+/** In words: where an end of a look is attached. */
+function endText(end, side) {
+  if (!end) return side === 'from' ? 'start of the show' : 'end of the show';
+  const i = blocks().findIndex(b => b.id === end.id), shift = end.offset ? ` ${end.offset > 0 ? '+' : '−'}${Math.abs(end.offset)} frames` : '';
+  return `${edgeOf(end, side)} of block ${i + 1} (${blockName(blocks()[i].type)})${shift}`;
+}
 
-function clipLabel(c) {
-  if (c.type === 'text' && c.second !== 'none') return `${CLIP_INFO.text.icon} “${c.text || ' '}” ${c.second === 'line' ? '/' : '⇄'} “${c.text2 || ' '}”`;
-  if (c.type === 'text' || c.type === 'ticker') return `${CLIP_INFO[c.type].icon} “${c.text || (c.custom ? 'picture' : ' ')}”`;
-  if (showsNext(c)) return '⏸ Pause (shows next)';
-  if (c.type === 'life') return SCENE_FRAMES[c.start] ? `✦ ${LIFE_STARTS[c.start]}` : `✦ Life${c.start === 'previous' ? ' (from previous)' : ''}`;
-  if (c.type === 'generator') return `${INFO.generators[c.effect][0]} ${INFO.generators[c.effect][1]}`;
-  return `${CLIP_INFO[c.type].icon} ${CLIP_INFO[c.type].name}`;
+function blockLabel(b) {
+  if (b.type === 'text' && b.second !== 'none') return `“${b.text || ' '}” ${b.second === 'line' ? '/' : 'and'} “${b.text2 || ' '}”`;
+  if (b.type === 'text') return `“${b.text || ' '}”`;
+  if (b.type === 'hold') return `Pause (${b.show === 'next' ? 'next start' : 'previous end'})`;
+  if (b.type === 'life') return SCENE_FRAMES[b.start] ? LIFE_STARTS[b.start] : `Life${b.start === 'previous' ? ' (goes on)' : ''}`;
+  if (b.type === 'generator') return INFO.generators[b.effect][0];
+  return blockName(b.type);
 }
+function lookLabel(lane, seg) {
+  if (lane === 'border') return `${BORDERS[seg.style] || seg.style} border`;
+  if (lane === 'invert') return `Inverted: ${INVERSIONS[seg.style] || seg.style}`;
+  return `Blinks every ${seg.blink_every} frames`;
+}
+const NEEDS_TEXT = {previous: 'the end of the block before', next: 'the start of the block after'};
+const issueText = seg => `It cannot get ${NEEDS_TEXT[seg.issue]}: the blocks wait for each other in a circle. Put a block with a picture of its own between them, or change what one of them shows.`;
+
 /** Redraws wait while the mouse button is down: replacing the element under it would end the click or drag.
  * That happens when a text field loses the focus, and when the server answers during a drag. */
 const redraw = {pressed: false, waiting: new Set()};
@@ -338,33 +325,26 @@ function releaseRedraw() {
   waiting.forEach(render => render());
 }
 
-/* One track holds the badge messages, the clips and transitions, and the frames. All of them get their
- * places from the same layout, so every clip encloses its own frames, and everything scrolls together. */
+/* One track holds the badge messages, the blocks, the frames and the look lanes. All of them get their
+ * places from the same layout, so every block encloses its own frames, and everything scrolls together. */
 const ZOOMS = [14, 26, 48, 70, 92], NORMAL_ZOOM = 48; // width of a frame; its picture is 4 pixels narrower
-const TICKER_W = 130, WAITING_W = 110, MESSAGE_GAP = 10; // WAITING_W: a clip whose frames are not computed yet
+const WAITING_W = 110, MESSAGE_GAP = 10; // WAITING_W: a block whose frames are not computed yet
+const GUTTER = 96; // room on the left for the names of the look lanes
 const view = {zoom: NORMAL_ZOOM, layout: null, playhead: 0, holdUntil: 0, offset: 0, scrolled: 0, jumped: false, reveal: false};
 
 function layoutTimeline(fw) {
-  const starts = new Set((plan?.parts || []).filter(p => p.kind === 'animation').map(p => p.start));
-  const at = {fw, frames: [], clips: [], transitions: [], loop: null, end: 0};
-  const place = seg => {
-    if (!seg?.length) return null;
-    for (let i = seg.start; i < seg.start + seg.length; i++) {
-      if (at.end && starts.has(i)) at.end += MESSAGE_GAP;
-      at.frames[i] = at.end;
+  const starts = new Set((plan?.parts || []).map(p => p.start));
+  const at = {fw, frames: [], blocks: [], end: GUTTER};
+  blocks().forEach((b, i) => {
+    const seg = blockSeg(i), left = at.end;
+    if (!seg?.length) { at.end += WAITING_W; at.blocks[i] = {left, right: at.end}; return; }
+    for (let f = seg.start; f < seg.start + seg.length; f++) {
+      if (at.end > GUTTER && starts.has(f)) at.end += MESSAGE_GAP;
+      at.frames[f] = at.end;
       at.end += fw;
     }
-    return {left: at.frames[seg.start], right: at.end};
-  };
-  const block = width => { const left = at.end; at.end += width; return {left, right: at.end}; };
-  clips().forEach((c, i) => {
-    at.transitions[i] = i ? place(segmentFor('transition', i)[0]) : null;
-    if (isTicker(c)) {
-      if (at.end) at.end += MESSAGE_GAP;
-      at.clips[i] = block(TICKER_W);
-    } else at.clips[i] = place(segmentFor('clip', i)[0]) || block(WAITING_W);
+    at.blocks[i] = {left: at.frames[seg.start], right: at.end};
   });
-  at.loop = place(segmentFor('loop', -1)[0]);
   return at;
 }
 /** Width of a frame at the chosen zoom; "fit" shows the whole show at once if possible. */
@@ -388,85 +368,109 @@ function zoomBy(step) {
   if (next) setZoom(next);
 }
 
-const place = ({left, right}) => `style="left:${left + 1}px;width:${right - left - 2}px"`;
+const placeCss = ({left, right}) => `left:${left + 1}px;width:${Math.max(2, right - left - 2)}px`;
+const place = box => `style="${placeCss(box)}"`;
 const sizeClass = ({left, right}) => (right - left < 34 ? 'tiny' : right - left < 84 ? 'narrow' : '');
 
-function transitionBlock(t, i, box, at, loop = false) {
-  const attrs = loop ? 'data-loop="1"' : `data-trans="${i}"`;
-  const selected = state.sel.kind === (loop ? 'loop' : 'transition') && (loop || state.sel.index === i) ? 'selected' : '';
-  const type = t?.type || 'cut', where = loop ? 'from the last clip back to the first' : 'between these clips';
-  if (box) {
-    const n = segFrames(loop ? 'loop' : 'transition', loop ? -1 : i);
-    return `<button class="trans block ${selected} ${sizeClass(box)}" ${attrs} ${place(box)} title="${transName(type)}, ${n} frames: transition ${where}. Click to change.">
-      <span class="block-label"><b>${loop ? '↺ ' : ''}${TRANS_INFO[type][0]}</b> <span class="block-name">${transName(type)}</span><span class="block-meta">${n} frames</span></span></button>`;
-  }
-  // No frames: a cut, or not computed yet. A button sits on the joint.
-  const left = loop ? at.end + 26 : (at.clips[i].left + at.clips[i - 1].right) / 2;
-  if (loop ? loopFixed() : fixedCut(i)) {
-    return loop ? '' : `<span class="trans joint fixed" style="left:${left}px" title="Scrolling texts are their own badge message, so they always join with a cut.">✂</span>`;
-  }
-  return `<button class="trans joint ${selected} ${loop ? 'loop' : ''}" ${attrs} style="left:${left}px" title="Cut ${where}. Click to add a transition." aria-label="Add a transition">${loop ? '↺ ' : ''}+</button>`;
+/** The place of boundary k on the track: the start of block k, or the end of the last block. */
+function boundaryX(at, k) {
+  const n = at.blocks.length;
+  return k < n ? at.blocks[k].left : at.blocks[n - 1].right;
+}
+/** Where a look segment lies on the track: on its frames, or at its block edges while they are computed. */
+function lookBox(seg, at) {
+  const r = lookFrames(seg);
+  if (r?.length && at.frames[r.start] !== undefined) return {left: at.frames[r.start], right: at.frames[r.start + r.length - 1] + at.fw};
+  const {from, to} = segmentBounds(seg, blocks());
+  if (from < 0 || to < 0) return null;
+  const left = boundaryX(at, from);
+  return {left, right: Math.max(left + 10, boundaryX(at, to))};
+}
+
+function blockElement(b, i, box) {
+  const list = blocks(), seg = blockSeg(i), n = seg?.length || 0, selected = state.sel.kind === 'block' && state.sel.index === i;
+  const meta = n ? `${n} frame${n === 1 ? '' : 's'} · ${(n / fps()).toFixed(1)} s` : '…';
+  const needs = seg?.needs || [];
+  const pins = (needs.includes('previous') ? '<span class="pin prev" aria-hidden="true">&lt;</span>' : '')
+    + (needs.includes('next') ? '<span class="pin next" aria-hidden="true">&gt;</span>' : '');
+  const takes = needs.length ? ` It takes ${needs.map(x => NEEDS_TEXT[x]).join(' and ')}.` : '';
+  const issue = seg?.issue ? ` Problem: ${issueText(seg)}` : '';
+  const del = list.length > 1 ? `<button class="block-del" data-del="${i}" title="Delete this block (Ctrl+Z undoes)" aria-label="Delete this block">×</button>` : '';
+  const look = state.sel.kind === 'look' && selSegment() && coveredBlocks(selSegment(), list), covered = look && i >= look.first && i <= look.last;
+  const classes = ['block', isTransition(b) && 'trans', selected && 'selected', covered && 'covered', seg?.issue && 'issue', sizeClass(box)].filter(Boolean).join(' ');
+  return `<div class="${classes}" data-block="${i}" data-type="${b.type}" draggable="true" style="${placeCss(box)};--block-color:${BLOCK_INFO[b.type].color}"
+      title="${esc(blockLabel(b))}, ${meta}.${takes}${issue} Drag to rearrange.">${pins}
+    <span class="block-label"><span class="block-name">${seg?.issue ? '! ' : ''}${esc(blockLabel(b))}</span><span class="block-meta">${meta}</span></span>${del}</div>`;
+}
+/** A button between two blocks, or after the last one, that inserts a block there. */
+function joint(i, at) {
+  const n = blocks().length, left = i < n ? at.blocks[i].left : at.blocks[n - 1].right + 16;
+  const active = state.picker?.at === i ? 'active' : '';
+  return `<button class="joint ${i === n ? 'end' : ''} ${active}" data-insert="${i}" style="left:${left}px" title="Insert a block here" aria-label="Insert a block here">+</button>`;
+}
+const LANE_HINTS = {border: 'Drag across blocks to add a border', invert: 'Drag across blocks to invert the display', blink: 'Drag across blocks to let the display blink'};
+function lookElement(lane, seg, at) {
+  const box = lookBox(seg, at);
+  if (!box || !Number.isFinite(box.left + box.right)) return '';
+  const selected = state.sel.kind === 'look' && state.sel.id === seg.id, label = lookLabel(lane, seg);
+  const shift = (end, cls) => (end?.offset ? `<span class="shift ${cls}">${end.offset > 0 ? '+' : '−'}${Math.abs(end.offset)}</span>` : '');
+  const del = selected && box.right - box.left > 60 ? '<button class="look-del" data-look-del title="Delete this look (Delete)" aria-label="Delete this look">×</button>' : '';
+  return `<div class="look ${selected ? 'selected' : ''}" data-lane="${lane}" data-style="${esc(seg.style || '')}" data-seg="${seg.id}" ${place(box)}
+      title="${esc(label)}: from the ${esc(endText(seg.from, 'from'))} to the ${esc(endText(seg.to, 'to'))}. Drag it to move it, or its ends to other blocks.">
+    <span class="handle start" data-side="from"></span>${shift(seg.from, 'start')}<span class="look-name">${esc(label)}</span>${shift(seg.to, 'end')}${del}<span class="handle end" data-side="to"></span></div>`;
 }
 
 function renderTimeline() {
   if (postponed(renderTimeline)) return;
-  const s = show(), list = clips(), frames = plan?.frames || [], parts = plan?.parts || [], segs = plan?.segments || [];
+  const list = blocks(), frames = plan?.frames || [], parts = plan?.parts || [], segs = plan?.segments || [];
   const at = view.layout = layoutTimeline(frameWidth()), track = $('#track');
-  track.style.width = `${at.end + (loopFixed() ? 8 : 60)}px`;
+  track.style.width = `${at.end + 60}px`;
   track.style.setProperty('--fw', `${at.fw}px`);
   track.style.setProperty('--fh', `${Math.max(9, Math.round((at.fw - 4) / 4))}px`);
 
-  $('#clipStrip').innerHTML = list.map((clip, i) => {
-    const box = at.clips[i], selected = state.sel.kind === 'clip' && state.sel.index === i, n = segFrames('clip', i);
-    const meta = isTicker(clip) ? `scrolls ≈ ${tickerSeconds(clip).toFixed(0)} s` : n ? `${n} frame${n === 1 ? '' : 's'} · ${(n / fps()).toFixed(1)} s` : '…';
-    const del = list.length > 1 ? `<button class="clip-del" data-del-clip="${i}" title="Delete this clip (Ctrl+Z undoes)" aria-label="Delete this clip">✕</button>` : '';
-    return `${i ? transitionBlock(clip.transition, i, at.transitions[i], at) : ''}
-      <div class="clip block ${selected ? 'selected' : ''} ${sizeClass(box)} ${i && !at.transitions[i] && !fixedCut(i) ? 'after-joint' : ''}" data-clip="${i}" data-type="${clip.type}" draggable="true" ${place(box)} title="${esc(clipLabel(clip))}, ${meta}. Drag to rearrange.">
-        <span class="block-label"><span class="block-name">${esc(clipLabel(clip))}</span><span class="block-meta">${meta}</span></span>${del}</div>`;
-  }).join('') + transitionBlock(s.timeline.loop, -1, at.loop, at, true);
+  $('#blockStrip').innerHTML = list.map((b, i) => blockElement(b, i, at.blocks[i])).join('')
+    + list.map((_, i) => (i ? joint(i, at) : '')).join('') + joint(list.length, at);
+
+  $('#laneStrip').innerHTML = Object.entries(LANES).map(([lane, name]) => {
+    const segments = looks()[lane];
+    return `<div class="lane" data-lane="${lane}"><div class="lane-head"><span>${name}</span>
+        <button class="lane-add ghost small" data-lane-add="${lane}" title="Add a ${name.toLowerCase()} look over the selected block" aria-label="Add a ${name.toLowerCase()} look">+</button></div>
+      ${segments.length ? '' : `<span class="lane-hint" style="left:${GUTTER + 8}px">${LANE_HINTS[lane]}</span>`}${segments.map(seg => lookElement(lane, seg, at)).join('')}</div>`;
+  }).join('');
+  const gap = state.picker ? boundaryX(at, state.picker.at) : null;
+  $('#gapMark').hidden = gap === null;
+  if (gap !== null) $('#gapMark').style.left = `${gap - 2}px`;
 
   // budget: frames of the whole show and badge messages
   const n = frames.length, max = plan?.maxFrames || INFO.maxAnimationFrames, probs = problems();
   $('#budgetFill').style.width = `${Math.min(100, (n / max) * 100)}%`;
-  $('#budgetText').textContent = !plan ? 'Computing frames…' : plan.error ? `⚠ ${plan.error}`
-    : `${n} / ${max} frames · ${parts.length} / ${INFO.maxMessages} messages`;
+  $('#budgetText').textContent = !plan ? 'Computing frames…' : plan.error ? `Problem: ${plan.error}`
+    : probs.length ? `Problem: ${probs[0]}` : `${n} / ${max} frames · ${parts.length} / ${INFO.maxMessages} messages`;
   $('#budget').classList.toggle('over', probs.length > 0);
   $('#budget').title = probs.length ? probs.join('\n') : `Frames of the whole show. The badge memory holds about ${INFO.maxShowFrames} frames in up to ${INFO.maxMessages} messages.`;
 
   // badge messages, each exactly above its frames
   $('#messageBar').innerHTML = parts.map((p, k) => {
-    const ticker = p.kind === 'ticker', box = ticker ? at.clips[p.index] : {left: at.frames[p.start], right: at.frames[p.start + p.length - 1] + at.fw};
-    if (!box || !Number.isFinite(box.left + box.right)) return ''; // the clips have changed meanwhile
-    const over = !ticker && p.length > INFO.maxAnimationFrames;
-    const title = ticker ? `scrolling text, ${p.width} px` : `frames ${p.start + 1}–${p.start + p.length}${over ? ` (too many, at most ${INFO.maxAnimationFrames})` : ''}`;
-    return `<span class="msg ${ticker ? 'ticker' : ''} ${over ? 'over' : ''}" ${place(box)} title="Badge message ${k + 1}: ${title}"><span>M${k + 1}${ticker ? '' : ` · ${p.length}`}</span></span>`;
+    const box = {left: at.frames[p.start], right: at.frames[p.start + p.length - 1] + at.fw};
+    if (!Number.isFinite(box.left + box.right)) return ''; // the blocks have changed meanwhile
+    const over = p.length > INFO.maxAnimationFrames;
+    const title = `frames ${p.start + 1}–${p.start + p.length}${over ? ` (too many, at most ${INFO.maxAnimationFrames})` : ''}`;
+    return `<span class="msg ${over ? 'over' : ''}" ${place(box)} title="Badge message ${k + 1}: ${title}"><span>M${k + 1} · ${p.length}</span></span>`;
   }).join('');
 
-  // every frame as the badge plays it, and one picture per scrolling text
-  const film = $('#filmstrip'), tiles = [], every = at.fw >= 26 ? 1 : 5;
-  const tile = (left, picture, label, seg) => {
-    const el = document.createElement('div'), canvas = document.createElement('canvas'), chosen = seg && seg.kind === state.sel.kind && seg.index === state.sel.index;
-    el.className = `film${chosen ? ' selected' : ''}`;
-    el.style.left = `${left}px`;
-    drawThumb(canvas, picture, at.fw > 60 ? 2 : 1);
-    el.append(canvas, label);
-    tiles.push(el);
-    return el;
-  };
+  // every frame as the badge plays it
+  const film = $('#filmstrip'), tiles = [], every = at.fw >= 26 ? 1 : 5, chosen = selectedRange();
   for (const p of parts) {
-    if (p.kind === 'ticker') {
-      const c = list[p.index];
-      if (!isTicker(c)) continue;
-      const el = tile(at.clips[p.index].left, gw(c.image) > W ? viewport(c.image, 0) : centerInto(c.image), '⇠ scrolls', {kind: 'clip', index: p.index});
-      el.classList.add('ticker-film');
-      el.dataset.ticker = p.index;
-      continue;
-    }
     for (let i = p.start; i < p.start + p.length; i++) {
       if (at.frames[i] === undefined || !frames[i]) continue;
-      const el = tile(at.frames[i], frames[i], every === 1 || (i + 1) % every === 0 ? String(i + 1) : '', segs.find(x => i >= x.start && i < x.start + x.length));
+      const el = document.createElement('div'), canvas = document.createElement('canvas');
+      el.className = `film${chosen && i >= chosen.start && i < chosen.start + chosen.length ? ' selected' : ''}`;
+      el.style.left = `${at.frames[i]}px`;
+      drawThumb(canvas, frames[i], at.fw > 60 ? 2 : 1);
+      el.append(canvas, every === 1 || (i + 1) % every === 0 ? String(i + 1) : '');
       el.dataset.i = i;
       el.classList.toggle('over', i - p.start >= INFO.maxAnimationFrames);
+      tiles.push(el);
     }
   }
   film.replaceChildren(...tiles);
@@ -480,10 +484,10 @@ function renderTimeline() {
 function movePlayhead(now = pv.at) {
   const at = view.layout, head = $('#playhead'), scroller = $('#trackScroll');
   pv.at = now;
-  const start = !now || !at ? undefined : now.ticker >= 0 ? at.clips[now.ticker]?.left : at.frames[now.frame];
+  const start = !now || !at ? undefined : at.frames[now.frame];
   head.hidden = start === undefined;
   if (head.hidden) return;
-  const x = view.playhead = start + now.share * (now.ticker >= 0 ? TICKER_W : at.fw), width = scroller.clientWidth;
+  const x = view.playhead = start + now.share * at.fw, width = scroller.clientWidth;
   head.style.transform = `translateX(${x}px)`;
 
   const left = scroller.scrollLeft, target = Math.max(0, Math.min(scroller.scrollWidth - width, x - width / 2));
@@ -503,43 +507,194 @@ function movePlayhead(now = pv.at) {
 function selectFrame(i) {
   const seg = (plan?.segments || []).find(x => i >= x.start && i < x.start + x.length);
   if (!seg) return;
-  if (seg.kind === 'clip' && clips()[seg.index]?.type === 'drawing') state.drawFrame = Math.min(i - seg.start, clips()[seg.index].frames.length - 1);
-  select(seg.kind === 'loop' ? {kind: 'loop', index: -1} : {kind: seg.kind, index: seg.index}, true);
+  if (blocks()[seg.index]?.type === 'drawing') state.drawFrame = Math.min(i - seg.start, blocks()[seg.index].frames.length - 1);
+  select({kind: 'block', index: seg.index}, true);
 }
 
-/** Stop at a frame, select what it belongs to, and bring it into view (for the arrow keys). */
+/** Stop at a frame, select the block it belongs to, and bring it into view (for the arrow keys). */
 function goToFrame(i) {
   const seg = (plan?.segments || []).find(x => i >= x.start && i < x.start + x.length);
   if (!seg) return;
   togglePlay(i);
   view.jumped = true;
   view.holdUntil = 0; // even if the mouse rests on the timeline
-  if (seg.kind !== state.sel.kind || (seg.kind !== 'loop' && seg.index !== state.sel.index)) selectFrame(i);
-  else if (selClip()?.type === 'drawing') selectDrawFrame(i - seg.start);
+  if (state.sel.kind !== 'block' || seg.index !== state.sel.index) selectFrame(i);
+  else if (selBlock()?.type === 'drawing') selectDrawFrame(i - seg.start);
+}
+
+/** The boundaries that a look may reach without running into another look of its lane. */
+function laneRoom(lane, seg) {
+  const list = blocks(), self = seg ? segmentBounds(seg, list) : null;
+  let lo = 0, hi = list.length;
+  for (const other of looks()[lane]) {
+    if (other === seg) continue;
+    const o = segmentBounds(other, list);
+    if (self ? o.to <= self.from : false) lo = Math.max(lo, o.to);
+    if (self ? o.from >= self.to : false) hi = Math.min(hi, o.from);
+  }
+  return [lo, hi];
+}
+/** Around block k: the blocks that no look of the lane covers. Null if one covers k. */
+function freeAround(lane, k) {
+  const list = blocks();
+  let lo = 0, hi = list.length;
+  for (const other of looks()[lane]) {
+    const o = segmentBounds(other, list);
+    if (o.from <= k && k < o.to) return null;
+    if (o.to <= k) lo = Math.max(lo, o.to);
+    if (o.from > k) hi = Math.min(hi, o.from);
+  }
+  return [lo, hi - 1];
+}
+/** The block above a place on the track, and the boundary nearest to it. */
+function blockAt(x) {
+  const at = view.layout;
+  return at ? at.blocks.findIndex(box => x >= box.left && x < box.right) : -1;
+}
+function boundaryAt(x, lo = 0, hi = blocks().length) {
+  let best = lo;
+  for (let k = lo; k <= hi; k++) if (Math.abs(boundaryX(view.layout, k) - x) < Math.abs(boundaryX(view.layout, best) - x)) best = k;
+  return best;
+}
+/** A new look over blocks first to last, or the one that covers the first already. */
+function addSegment(lane, first, last = first) {
+  const list = blocks(), covering = looks()[lane].find(seg => { const {from, to} = segmentBounds(seg, list); return from <= first && first < to; });
+  if (covering) return select({kind: 'look', lane, id: covering.id});
+  const seg = newSegment(lane, list[first].id, list[last].id);
+  edit(() => { looks()[lane].push(seg); state.sel = {kind: 'look', lane, id: seg.id}; state.picker = null; });
+  seekSelection();
+}
+/** Light up blocks first to last while a look is dragged over them. */
+function markCovered(first = -1, last = -2) {
+  $$('#blockStrip .block').forEach((el, i) => el.classList.toggle('covered', i >= first && i <= last));
+}
+/** A line at a boundary and a note on what happens there, while something is dragged. */
+function showTip(x, text) {
+  const tip = $('#laneTip');
+  tip.hidden = x === null;
+  if (x === null) return;
+  tip.style.left = `${x}px`;
+  $('span', tip).textContent = text;
 }
 
 function setupTimeline() {
   const track = $('#track'), scroller = $('#trackScroll'), film = $('#filmstrip');
-  let dragFrom = null, edge = 0; // edge: -1 or 1 while a clip is held at the left or right end of the track
+  let dragFrom = null, edge = 0; // edge: -1 or 1 while a block is held at the left or right end of the track
   const scrollAtEdge = () => {
     if (dragFrom === null) return;
     scroller.scrollLeft += edge * 12;
     requestAnimationFrame(scrollAtEdge);
   };
-  document.addEventListener('pointerdown', e => { redraw.pressed = !!e.target.closest('button, select, .clip, .film'); }, true);
+  document.addEventListener('pointerdown', e => { redraw.pressed = !!e.target.closest('button, select, .block, .film, .lane'); }, true);
   window.addEventListener('pointerup', () => setTimeout(releaseRedraw)); // after the click
   window.addEventListener('pointercancel', () => { if (dragFrom === null) releaseRedraw(); }); // also comes when a drag starts
   document.addEventListener('change', e => { // the list of a select may swallow the pointerup
     if (e.target.matches('select')) { redraw.pressed = false; setTimeout(releaseRedraw); }
   }, true);
   track.addEventListener('click', e => {
-    const d = e.target.closest('[data-del-clip]');
-    if (d) { e.stopPropagation(); return deleteClip(Number(d.dataset.delClip)); }
-    const c = e.target.closest('[data-clip]'), t = e.target.closest('[data-trans]'), l = e.target.closest('[data-loop]');
-    if (c) select({kind: 'clip', index: Number(c.dataset.clip)});
-    else if (t) select({kind: 'transition', index: Number(t.dataset.trans)});
-    else if (l) select({kind: 'loop', index: -1});
+    if (lookDrag.done) { lookDrag.done = false; return; } // the end of dragging a look
+    const d = e.target.closest('[data-del]');
+    if (d) { e.stopPropagation(); return deleteBlock(Number(d.dataset.del)); }
+    const ins = e.target.closest('[data-insert]');
+    if (ins) return openPicker(Number(ins.dataset.insert));
+    const add = e.target.closest('[data-lane-add]');
+    if (add) {
+      return addSegment(add.dataset.laneAdd, state.sel.kind === 'block' ? state.sel.index : 0);
+    }
+    if (e.target.closest('[data-look-del]')) return deleteSegment(state.sel.id);
+    const b = e.target.closest('[data-block]');
+    if (b) select({kind: 'block', index: Number(b.dataset.block)});
   });
+
+  /* Looks are made and changed by dragging in their lanes:
+   * - on an empty spot: paint a new look over the blocks the pointer passes (a click covers one block);
+   * - at an end of a look: move that end to another block boundary;
+   * - on a look: move it by whole blocks (a click selects it).
+   * While dragging, the blocks under it light up and a note says where it would be attached. */
+  const lookDrag = {kind: '', done: false};
+  const trackX = e => e.clientX - track.getBoundingClientRect().left;
+  track.addEventListener('pointerdown', e => {
+    const lane = e.target.closest('.lane');
+    if (!lane || e.button !== 0 || e.target.closest('.lane-head, button')) return;
+    const at = view.layout, list = blocks(), x = trackX(e), name = lane.dataset.lane;
+    const el = e.target.closest('.look'), seg = el && findSegment(el.dataset.seg), handle = e.target.closest('.handle');
+    if (seg) {
+      const bounds = segmentBounds(seg, list);
+      if (bounds.from < 0 || bounds.to < 0) return;
+      Object.assign(lookDrag, {kind: handle ? 'end' : 'move', side: handle?.dataset.side, lane: name, seg, el, bounds, room: laneRoom(name, seg),
+        start: boundaryAt(x), x0: x, moved: false, now: {...bounds}});
+    } else {
+      const k = blockAt(x), free = k >= 0 && freeAround(name, k);
+      if (!free) return;
+      const ghost = document.createElement('div');
+      ghost.className = 'look ghost';
+      lane.append(ghost);
+      Object.assign(lookDrag, {kind: 'paint', lane: name, first: k, last: k, k0: k, free, el: ghost, moved: false});
+      ghost.setAttribute('style', placeCss({left: at.blocks[k].left, right: at.blocks[k].right}));
+      markCovered(k, k);
+    }
+    e.preventDefault();
+    track.setPointerCapture(e.pointerId);
+  });
+  track.addEventListener('pointermove', e => {
+    const g = lookDrag;
+    if (!g.kind) return;
+    const at = view.layout, list = blocks(), x = trackX(e);
+    if (g.kind === 'paint') {
+      const k = Math.max(g.free[0], Math.min(g.free[1], blockAt(x) < 0 ? (x < at.blocks[0].left ? 0 : list.length - 1) : blockAt(x)));
+      [g.first, g.last] = [Math.min(g.k0, k), Math.max(g.k0, k)];
+      g.moved ||= k !== g.k0;
+      g.el.setAttribute('style', placeCss({left: at.blocks[g.first].left, right: at.blocks[g.last].right}));
+      markCovered(g.first, g.last);
+      return showTip(at.blocks[g.first].left, g.first === g.last ? `Block ${g.first + 1}` : `Blocks ${g.first + 1} to ${g.last + 1}`);
+    }
+    if (!g.moved && Math.abs(x - g.x0) < 4) return; // still a click
+    g.moved = true;
+    const [lo, hi] = g.room, now = {...g.bounds};
+    if (g.kind === 'end' && g.side === 'from') now.from = boundaryAt(x, lo, g.bounds.to - 1);
+    else if (g.kind === 'end') now.to = boundaryAt(x, g.bounds.from + 1, hi);
+    else {
+      const d = Math.max(lo - g.bounds.from, Math.min(hi - g.bounds.to, boundaryAt(x) - g.start));
+      Object.assign(now, {from: g.bounds.from + d, to: g.bounds.to + d});
+    }
+    g.now = now;
+    g.el.setAttribute('style', placeCss({left: boundaryX(at, now.from), right: boundaryX(at, now.to)}));
+    markCovered(now.from, now.to - 1);
+    const end = side => endText(endAt(list, now[side], side, g.seg[side]?.offset || 0), side);
+    if (g.kind === 'end') showTip(boundaryX(at, now[g.side]), `${g.side === 'from' ? 'From' : 'To'}: ${end(g.side)}`);
+    else showTip(boundaryX(at, now.from), `From the ${end('from')} to the ${end('to')}`);
+  });
+  const endLookDrag = cancelled => {
+    const g = lookDrag;
+    if (!g.kind) return;
+    const kind = g.kind;
+    g.kind = '';
+    showTip(null);
+    markCovered();
+    if (kind === 'paint') {
+      g.el.remove();
+      lookDrag.done = true;
+      if (!cancelled) addSegment(g.lane, g.first, g.last);
+    } else if (!g.moved) {
+      lookDrag.done = true;
+      select({kind: 'look', lane: g.lane, id: g.seg.id});
+    } else {
+      lookDrag.done = true;
+      const list = blocks(), {seg, now} = g;
+      if (cancelled || now.from === g.bounds.from && now.to === g.bounds.to) return renderTimeline();
+      edit(() => {
+        for (const side of ['from', 'to']) {
+          if (now[side] === g.bounds[side]) continue;
+          seg[side] = (side === 'from' ? now.from === 0 && !seg.from : now.to === list.length && !seg.to) ? null
+            : endAt(list, now[side], side, seg[side]?.offset || 0);
+        }
+        state.sel = {kind: 'look', lane: g.lane, id: seg.id};
+      });
+    }
+    setTimeout(() => { lookDrag.done = false; }); // only the click right after the drag is swallowed
+  };
+  track.addEventListener('pointerup', () => endLookDrag(false));
+  track.addEventListener('pointercancel', () => endLookDrag(true));
 
   // The track stops flying while the user points at it or scrolls it.
   const hold = ms => { view.holdUntil = Math.max(view.holdUntil, performance.now() + ms); };
@@ -556,25 +711,25 @@ function setupTimeline() {
   const saved = localStorage.getItem(ZOOM_KEY);
   view.zoom = saved === 'fit' ? saved : ZOOMS.includes(Number(saved)) ? Number(saved) : NORMAL_ZOOM;
 
-  /** New position of the dragged clip: that of the clip under the mouse, or the gap between two clips. */
+  /** New position of the dragged block: that of the block under the mouse, or the gap between two blocks. */
   const landing = e => {
     const el = e.target.closest ? e.target : e.target.parentElement; // Firefox may report a text node
-    const over = el.closest('[data-clip]');
-    if (over) return Number(over.dataset.clip);
+    const over = el.closest('[data-block]');
+    if (over) return Number(over.dataset.block);
     const middle = c => { const r = c.getBoundingClientRect(); return r.left + r.width / 2; };
-    const before = $$('.clip', track).filter(c => middle(c) < e.clientX).length;
+    const before = $$('.block', track).filter(c => middle(c) < e.clientX).length;
     return before > dragFrom ? before - 1 : before;
   };
-  const mark = to => $$('.clip', track).forEach((c, i) => {
+  const mark = to => $$('.block', track).forEach((c, i) => {
     c.classList.toggle('drop-before', i === to && to < dragFrom);
     c.classList.toggle('drop-after', i === to && to > dragFrom);
   });
   track.addEventListener('dragstart', e => {
-    const c = e.target.closest('[data-clip]');
+    const c = e.target.closest('[data-block]');
     if (!c) return;
-    dragFrom = Number(c.dataset.clip);
+    dragFrom = Number(c.dataset.block);
     e.dataTransfer.effectAllowed = 'move';
-    e.dataTransfer.setData('text/plain', clipLabel(clips()[dragFrom])); // some browsers do not drag without data
+    e.dataTransfer.setData('text/plain', blockLabel(blocks()[dragFrom])); // some browsers do not drag without data
     edge = 0;
     requestAnimationFrame(scrollAtEdge);
   });
@@ -593,28 +748,11 @@ function setupTimeline() {
     mark(-1);
     dragFrom = null;
     releaseRedraw();
-    if (to !== from) edit(() => moveClip(from, to));
+    if (to !== from) edit(() => moveBlock(from, to));
   });
   track.addEventListener('dragend', () => { mark(-1); dragFrom = null; releaseRedraw(); });
 
-  $('#addClipMenu [data-clip="cancel"]').insertAdjacentHTML('beforebegin', INFO.clipGroups.map(([heading, types]) =>
-    `<div class="clip-group" role="group" aria-label="${heading || 'Clips'}">${heading ? `<span class="muted">${heading}:</span>` : ''}${types.map(t =>
-      `<button data-clip="${t}">${CLIP_INFO[t].icon} ${CLIP_INFO[t].name}</button>`).join('')}</div>`).join(''));
-  const toggle = (menu, other) => { $(other).hidden = true; $(menu).hidden = !$(menu).hidden; };
-  $('#addClipBtn').addEventListener('click', () => toggle('#addClipMenu', '#templateMenu'));
-  $('#templateBtn').addEventListener('click', () => toggle('#templateMenu', '#addClipMenu'));
-  $('#addClipMenu').addEventListener('click', e => {
-    const b = e.target.closest('[data-clip]');
-    if (!b) return;
-    $('#addClipMenu').hidden = true;
-    if (b.dataset.clip !== 'cancel') addClip(b.dataset.clip);
-  });
-  $('#templateMenu').addEventListener('click', e => {
-    const b = e.target.closest('[data-template]');
-    if (!b) return;
-    $('#templateMenu').hidden = true;
-    if (b.dataset.template !== 'cancel') addTemplate(b.dataset.template);
-  });
+  $('#addBlockBtn').addEventListener('click', () => (state.picker ? closePicker() : openPicker(null)));
 
   // Click a frame to stop there, or drag along the frames to scrub.
   let scrubbed = -1;
@@ -629,86 +767,74 @@ function setupTimeline() {
   film.addEventListener('click', e => {
     const f = e.target.closest('.film');
     if (!f) return;
-    if (f.dataset.ticker !== undefined) return select({kind: 'clip', index: Number(f.dataset.ticker)});
     togglePlay(Number(f.dataset.i));
     selectFrame(Number(f.dataset.i));
   });
 }
 
-function moveClip(from, to) {
-  const list = clips(), [c] = list.splice(from, 1);
-  list.splice(to, 0, c);
-  state.sel = {kind: 'clip', index: to};
+/** Open the block picker in the right panel, to insert a block at index `at` (null: after the selected block). */
+function openPicker(at) {
+  state.picker = {at: at ?? insertionIndex()};
+  renderTimeline(); renderInspector();
 }
-function addClip(type) {
-  if (clips().length >= INFO.maxClips) return showStatus(`A show can have at most ${INFO.maxClips} clips.`, 'error', 4000);
-  const at = state.sel.kind === 'loop' ? clips().length : state.sel.index + 1;
-  const c = newClip(type);
+function closePicker() {
+  state.picker = null;
+  renderTimeline(); renderInspector();
+}
+/** After the selected block, or after the last block of the selected look. */
+function insertionIndex() {
+  if (state.sel.kind === 'look') { const seg = selSegment(); return seg ? Math.max(0, segmentBounds(seg, blocks()).to) : blocks().length; }
+  return state.sel.index + 1;
+}
+function moveBlock(from, to) {
+  const list = blocks(), [b] = list.splice(from, 1);
+  list.splice(to, 0, b);
+  state.sel = {kind: 'block', index: to};
+}
+function addBlock(type, at = null) {
+  if (blocks().length >= INFO.maxBlocks) return showStatus(`A show can have at most ${INFO.maxBlocks} blocks.`, 'error', 4000);
+  const where = at ?? insertionIndex(), b = newBlock(type);
   edit(() => {
     if (type === 'drawing') {
-      const seg = segmentFor('clip', at - 1).at(-1);
-      if (seg?.last) c.frames = [fromRows(seg.last)]; // continue from the previous picture
+      const seg = blockSeg(where - 1);
+      if (seg?.last) b.frames = [fromRows(seg.last)]; // continue from the previous picture
     }
-    let before = at - 1;
-    while (clips()[before]?.follow_border && !showsNext(clips()[before]) && before > 0) before--; // to the clip with this look
-    while (clips()[before]?.follow_border && before + 1 < clips().length) before++;
-    Object.assign(c, lookOf(clips()[before]));
-    clips().splice(at, 0, c);
-    state.sel = {kind: 'clip', index: at};
+    blocks().splice(where, 0, b);
+    state.sel = {kind: 'block', index: where};
+    state.picker = null;
     state.drawFrame = 0;
   });
-  scheduleTextImage(c);
 }
-function isUntouched() {
-  const s = show(), c = s.timeline.clips;
-  return c.length === 1 && c[0].type === 'text' && c[0].text === 'Hello' && c[0].motion === 'still' && c[0].second === 'none' && !s.timeline.loop;
-}
-/** Ready-made sequences from the server (catalogue.py); added at the end of the show. */
-async function addTemplate(type) {
-  let t;
+/** A random start picture from the server: always the same for a seed, or without one a lively one with a new seed. */
+async function randomizeLife(b, seed = '') {
   try {
-    const res = await fetch(`/api/template/${encodeURIComponent(type)}`);
+    const res = await fetch('/api/random-picture', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({density: b.density, seed})});
     if (!res.ok) throw new Error((await res.json()).detail);
-    t = await res.json();
-  } catch (err) { return showStatus(`Could not load the template: ${err.message}`, 'error', 4000); }
-  t.clips = t.clips.map(clipFromJSON);
-  if (clips().length + t.clips.length > INFO.maxClips) return showStatus(`A show can have at most ${INFO.maxClips} clips.`, 'error', 4000);
-  edit(() => {
-    const s = show();
-    if (isUntouched()) {
-      Object.assign(s, {speed: t.speed});
-      s.timeline = {clips: t.clips, loop: t.loop};
-      state.sel = {kind: 'clip', index: 0};
-    } else {
-      s.timeline.clips.push(...t.clips);
-      state.sel = {kind: 'clip', index: s.timeline.clips.length - t.clips.length};
-    }
-  });
-}
-/** A random start picture from the server: always the same for a typed seed, else a lively one. */
-async function randomizeLife(c) {
-  try {
-    const res = await fetch('/api/random-picture', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({density: c.density, seed: String(c.seed)})});
-    if (!res.ok) throw new Error((await res.json()).detail);
-    const {rows} = await res.json();
-    const clip = clips().find(x => x.id === c.id); // the clip object may have been replaced meanwhile
-    if (clip) edit(() => { clip.grid = fromRows(rows); });
+    const data = await res.json();
+    const block = blocks().find(x => x.id === b.id); // the block object may have been replaced meanwhile
+    if (block) edit(() => { block.grid = fromRows(data.rows); block.seed = data.seed; });
   } catch (err) { showStatus(`Could not make a random picture: ${err.message}`, 'error', 4000); }
 }
-function deleteClip(i) {
-  if (clips().length === 1) return;
-  edit(() => { clips().splice(i, 1); state.sel = {kind: 'clip', index: Math.min(i, clips().length - 1)}; });
+function deleteBlock(i) {
+  if (blocks().length === 1) return;
+  edit(() => { removeBlock(show(), i); state.sel = {kind: 'block', index: Math.min(i, blocks().length - 1)}; });
+}
+function deleteSegment(id) {
+  edit(() => {
+    for (const lane of Object.keys(looks())) looks()[lane] = looks()[lane].filter(seg => seg.id !== id);
+    state.sel = {kind: 'block', index: 0};
+  });
 }
 function fixSelection() {
-  const n = clips().length;
-  if (state.sel.kind === 'transition' && (state.sel.index < 1 || state.sel.index >= n || fixedCut(state.sel.index))) state.sel = {kind: 'clip', index: Math.max(0, Math.min(state.sel.index, n - 1))};
-  if (state.sel.kind === 'loop' && loopFixed()) state.sel = {kind: 'clip', index: n - 1};
-  if (state.sel.kind === 'clip' && state.sel.index >= n) state.sel = {kind: 'clip', index: n - 1};
-  const c = selClip();
-  if (c?.type === 'drawing') state.drawFrame = Math.max(0, Math.min(state.drawFrame, c.frames.length - 1));
+  const n = blocks().length;
+  if (state.sel.kind === 'look' && !selSegment()) state.sel = {kind: 'block', index: 0};
+  if (state.sel.kind === 'block') state.sel.index = Math.max(0, Math.min(state.sel.index, n - 1));
+  const b = selBlock();
+  if (b?.type === 'drawing') state.drawFrame = Math.max(0, Math.min(state.drawFrame, b.frames.length - 1));
 }
 function select(sel, keepPreview = false) {
   state.sel = sel;
+  state.picker = null;
   if (!keepPreview) state.drawFrame = 0;
   fixSelection();
   if (!keepPreview) seekSelection();
@@ -718,8 +844,7 @@ function select(sel, keepPreview = false) {
 /* ================================================================ editor */
 /** The picture the pixel editor works on, or null. */
 function editorTarget() {
-  const c = selClip();
-  if (isTicker(c)) return {get: () => c.image, set: g => { c.image = g; c.custom = true; }, wide: true};
+  const c = selBlock();
   if (c?.type === 'drawing') return {get: () => c.frames[state.drawFrame], set: g => { c.frames[state.drawFrame] = g; }};
   if (c?.type === 'life' && c.start === 'own') return {get: () => c.grid, set: g => { c.grid = g; }};
   return null;
@@ -730,18 +855,15 @@ function setCurGrid(g) { editorTarget()?.set(g); }
 const ed = {cs: 16, drawing: false, value: 1, start: null, hover: null, lastCell: null, shift: false};
 
 function renderEditorPanel() {
-  const target = editorTarget(), c = selClip();
+  const target = editorTarget(), c = selBlock();
   $('#editorPanel').hidden = !target;
   if (!target) return;
   const drawing = c?.type === 'drawing';
   $('#drawingFrames').hidden = !drawing;
   $('#onionWrap').hidden = !drawing;
-  if (isTicker(c)) {
-    $('#editorTitle').textContent = 'Scrolling text picture';
-    $('#editorHint').textContent = c.custom ? 'Edited by hand. "Reset to text" in the clip settings undoes that.' : 'Generated from the text. Drawing here turns it into a custom picture.';
-  } else if (drawing) {
-    $('#editorTitle').textContent = 'Draw this clip';
-    $('#editorHint').textContent = 'Each frame is one picture of the drawing clip.';
+  if (drawing) {
+    $('#editorTitle').textContent = 'Draw this block';
+    $('#editorHint').textContent = 'Each frame is one picture of the drawing.';
   } else {
     $('#editorTitle').textContent = 'Start picture for Game of Life';
     $('#editorHint').textContent = 'Draw cells or place patterns from "Stamp…". The simulation starts from this picture.';
@@ -760,7 +882,7 @@ function renderEditor() {
   const ctx = cv.getContext('2d');
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.fillStyle = '#08090b'; ctx.fillRect(0, 0, w * cs, H * cs);
-  const color = state.project.ledColor, c = selClip();
+  const color = state.project.ledColor, c = selBlock();
   const onion = state.onion && c?.type === 'drawing' && state.drawFrame > 0 ? c.frames[state.drawFrame - 1] : null;
   const pad = Math.max(1, Math.round(cs * 0.08));
   for (let y = 0; y < H; y++) for (let x = 0; x < w; x++) {
@@ -786,7 +908,7 @@ function renderEditor() {
 }
 
 function renderDrawingFrames() {
-  const c = selClip(), box = $('#frames');
+  const c = selBlock(), box = $('#frames');
   box.textContent = '';
   c.frames.forEach((g, i) => {
     const el = document.createElement('div');
@@ -800,7 +922,7 @@ function renderDrawingFrames() {
   $('#frameCounter').textContent = `Frame ${state.drawFrame + 1} / ${c.frames.length}`;
 }
 function selectDrawFrame(i) {
-  const c = selClip();
+  const c = selBlock();
   if (c?.type !== 'drawing') return;
   state.drawFrame = Math.max(0, Math.min(c.frames.length - 1, i));
   renderEditor(); renderDrawingFrames();
@@ -852,9 +974,8 @@ function floodFill(g, x, y, val) {
 }
 function setCells(pts, v) { const g = curGrid(); for (const [x, y] of pts) if (inGrid([x, y])) g[y][x] = v; }
 function pictureChanged() {
-  if (isTicker(selClip())) selClip().custom = true;
   renderEditor();
-  if (selClip()?.type === 'drawing') {
+  if (selBlock()?.type === 'drawing') {
     const el = $(`.frame-thumb[data-i="${state.drawFrame}"] canvas`);
     if (el) drawThumb(el, curGrid());
   }
@@ -914,7 +1035,7 @@ function pictureOp(fn) {
   pushUndo(); setCurGrid(fn(curGrid())); pictureChanged();
 }
 function framesOp(fn) {
-  const c = selClip();
+  const c = selBlock();
   if (c?.type !== 'drawing') return;
   edit(() => fn(c));
 }
@@ -931,8 +1052,7 @@ const OPS = {
   copy: () => { if (curGrid()) { state.clipboard = clone(curGrid()); showStatus('Picture copied.', 'ok', 1200); } },
   paste: () => {
     if (!state.clipboard || !curGrid()) return;
-    const wide = editorTarget().wide;
-    pictureOp(g => (wide ? resize(clone(state.clipboard), Math.max(gw(g), gw(state.clipboard))) : gw(state.clipboard) === W ? clone(state.clipboard) : centerInto(state.clipboard)));
+    pictureOp(() => (gw(state.clipboard) === W ? clone(state.clipboard) : centerInto(state.clipboard)));
   },
   addFrame: () => framesOp(c => { c.frames.splice(state.drawFrame + 1, 0, blank()); state.drawFrame++; }),
   dupFrame: () => framesOp(c => { c.frames.splice(state.drawFrame + 1, 0, clone(c.frames[state.drawFrame])); state.drawFrame++; }),
@@ -941,7 +1061,7 @@ const OPS = {
     else { c.frames.splice(state.drawFrame, 1); state.drawFrame = Math.min(state.drawFrame, c.frames.length - 1); }
   }),
   delAllFrames: () => {
-    const c = selClip();
+    const c = selBlock();
     if (c?.type !== 'drawing') return;
     const n = c.frames.length;
     framesOp(cl => { cl.frames = [blank()]; state.drawFrame = 0; });
@@ -949,7 +1069,7 @@ const OPS = {
   },
   moveFrameLeft: () => { if (state.drawFrame > 0) framesOp(c => { const f = c.frames, i = state.drawFrame; [f[i - 1], f[i]] = [f[i], f[i - 1]]; state.drawFrame--; }); },
   moveFrameRight: () => {
-    const c = selClip();
+    const c = selBlock();
     if (c?.type === 'drawing' && state.drawFrame < c.frames.length - 1) framesOp(cl => { const f = cl.frames, i = state.drawFrame; [f[i + 1], f[i]] = [f[i], f[i + 1]]; state.drawFrame++; });
   },
 };
@@ -968,7 +1088,8 @@ function setupEditor() {
       const t = prompt('Text to place:', 'Hi');
       if (!t) { sel.value = ''; return; }
       fetch('/api/text-image', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({text: t})})
-        .then(r => r.json()).then(d => setStamp(fromRows(d.rows), `“${t}”`));
+        .then(r => r.json()).then(d => setStamp(fromRows(d.rows), `“${t}”`))
+        .catch(err => showStatus(`Could not make the text: ${err.message}`, 'error', 4000));
       return;
     }
     const p = STAMPS[Number(v)];
@@ -988,9 +1109,9 @@ function setupEditor() {
 const num = (v, lo, hi, d) => Math.max(lo, Math.min(hi, Number.isFinite(Number(v)) && v !== '' ? Number(v) : d));
 const secs = n => `≈ ${(n / fps()).toFixed(1)} s`;
 const duration = n => `<span class="time">${secs(n)}</span>`;
-const NUMERIC_KEYS = ['every', 'raise', 'step', 'hold', 'move', 'generations', 'skip', 'frames', 'speed', 'swap', 'outline_blink',
-  'border_dash', 'border_gap', 'border_speed', 'border_blink', 'invert_blink', 'invert_sweep',
-  'length', 'paddle', 'start_length', 'wave_length', 'wave_every', 'glitch_every'];
+const NUMERIC_KEYS = ['every', 'raise', 'step', 'hold', 'move', 'generations', 'skip', 'frames', 'swap', 'outline_blink',
+  'border_dash', 'border_gap', 'border_speed', 'border_blink', 'invert_blink', 'invert_sweep', 'blink_every',
+  'length', 'paddle', 'start_length', 'margin', 'wave_length', 'wave_every', 'glitch_every'];
 const AUTO_KEYS = ['gap', 'wave_height']; // numbers that are chosen automatically if the field is empty
 
 const options = (names, value) => Object.entries(names).map(([k, v]) => `<option value="${k}" ${String(value) === k ? 'selected' : ''}>${v}</option>`).join('');
@@ -998,29 +1119,31 @@ const options = (names, value) => Object.entries(names).map(([k, v]) => `<option
 const field = (label, control, after = '') => `<label class="field"><span class="name">${label}</span><span class="control">${control}${after && `<span class="after">${after}</span>`}</span></label>`;
 const selectField = (label, k, names, value, after) => field(label, `<select data-k="${k}">${options(names, value)}</select>`, after);
 /** A number setting, with the range that the server allows for it. */
-const numberField = (label, k, value, unit = '', extra = '', lo = RANGES[k][0]) => {
-  const hi = RANGES[k][1];
-  return field(label, `<input type="number" data-k="${k}" min="${lo}" max="${hi}" value="${value}" ${extra}>`, unit);
-};
-const framesField = (label, k, value, lo) => numberField(label, k, value, `frames ${duration(value)}`, '', lo);
+const numberField = (label, k, value, unit = '', extra = '', lo = RANGES[k][0], hi = RANGES[k][1]) =>
+  field(label, `<input type="number" data-k="${k}" min="${lo}" max="${hi}" value="${value}" ${extra}>`, unit);
+const framesField = (label, k, value, lo, hi) => numberField(label, k, value, `frames ${duration(value)}`, '', lo, hi);
 const textField = (c, max, label = 'Text', k = 'text') => field(label, `<input type="text" data-k="${k}" value="${esc(c[k])}" maxlength="${max}">`);
 const checkField = (k, on, label) => `<label class="check"><input type="checkbox" data-k="${k}" ${on ? 'checked' : ''}> ${label}</label>`;
 const group = (title, ...fields) => `<div class="group"><h3>${title}</h3>${fields.join('')}</div>`;
+const marginField = b => numberField('Playing field', 'margin', b.margin ?? 0, 'pixels in from the edge');
 
+const SEED_HINT = 'The seed decides everything random: the same seed always gives the same animation. It can be a number or any text.';
+const seedInput = (b, button) => field('Seed', `<input type="text" data-k="seed" value="${esc(b.seed)}" maxlength="40" placeholder="none" title="${SEED_HINT}">`, button);
+/** The seed of a block, if anything about it is random. */
+const seedField = b => (isRandom(b) ? seedInput(b, `<button class="ghost small" data-act="reseed" title="Take a new random seed. ${SEED_HINT}">Shuffle</button>`) : '');
+/** Settings that only some motions of a text have. */
+function motionFields(b) {
+  if (b.motion === 'wave') return selectField('Runs to the', 'from', {right: 'Left', left: 'Right'}, b.from) + numberField('Wave height', 'wave_height', b.wave_height, 'pixels', 'placeholder="auto"')
+    + numberField('Wave length', 'wave_length', b.wave_length, 'pixels') + framesField('A wave every', 'wave_every', b.wave_every);
+  if (b.motion === 'glitch') return framesField('Glitch every', 'glitch_every', b.glitch_every)
+    + selectField(TEXT_OPTIONS.glitch_strength[0], 'glitch_strength', TEXT_OPTIONS.glitch_strength[1], b.glitch_strength);
+  return '';
+}
 function fontFields(c) {
   const onGround = c.motion === 'jump' || c.motion === 'pixels';
   if (c.second === 'line') return numberField('Letter gap', 'gap', c.gap, 'pixels', 'placeholder="auto"');
   return [selectField('Font', 'font', FONTS, c.font), numberField('Letter gap', 'gap', c.gap, 'pixels', 'placeholder="auto"'),
     onGround ? '' : numberField('Raise by', 'raise', c.raise, 'pixels')].join('');
-}
-/** Settings that only some motions of a text have. */
-function motionFields(c) {
-  const pick = k => selectField(TEXT_OPTIONS[k][0], k, TEXT_OPTIONS[k][1], c[k]);
-  const shuffle = '<button class="ghost" data-act="shuffle">🎲 Shuffle randomness</button>';
-  if (c.motion === 'wave') return selectField('Runs to the', 'from', {right: 'Left', left: 'Right'}, c.from) + numberField('Wave height', 'wave_height', c.wave_height, 'pixels', 'placeholder="auto"')
-    + numberField('Wave length', 'wave_length', c.wave_length, 'pixels') + framesField('A wave every', 'wave_every', c.wave_every);
-  if (c.motion === 'glitch') return framesField('Glitch every', 'glitch_every', c.glitch_every) + pick('glitch_strength') + shuffle;
-  return c.motion === 'pixels' ? shuffle : '';
 }
 const TURNS_HINT = 'The texts take turns while they stand still, so let them stand for longer than one swap.';
 function secondTextFields(c) {
@@ -1029,140 +1152,150 @@ function secondTextFields(c) {
   if (c.second === 'line') return `${pick}<p class="hint">Two lines fill the display from top to bottom, so there is no outline, and a border covers their edges.</p>`;
   return pick + framesField('Swap every', 'swap', c.swap) + (['scroll_in', 'typewriter', 'run'].includes(c.motion) ? `<p class="hint">${TURNS_HINT}</p>` : '');
 }
-/** Something that repeats faster than twice per dash seems to flicker or to move backwards. */
-const dashHint = c => (c.border_speed * 2 >= Number(c.border_dash) + Number(c.border_gap) ? 'At this speed, dashes this short seem to flicker or to move backwards. Make them longer or slower.'
-  : 'The dashes are fitted to the display, so their lengths are approximate.');
-function borderFields(c) {
-  if (c.border === 'blink') return framesField('Blink every', 'border_blink', c.border_blink);
-  if (c.border !== 'dashes') return '';
-  return `<div class="field"><span class="name">Presets</span><span class="control">${Object.entries(BORDER_PRESETS).map(([k, p]) => `<button class="ghost small" data-preset="${k}">${p.name}</button>`).join('')}</span></div>${
-    numberField('Dash', 'border_dash', c.border_dash, 'pixels')}${numberField('Gap', 'border_gap', c.border_gap, 'pixels')}${
-    selectField('Direction', 'border_direction', BORDER_DIRECTIONS, c.border_direction)}${
-    numberField('Speed', 'border_speed', c.border_speed, 'pixels per frame', 'step="0.25"')}<p class="hint" id="dashHint">${dashHint(c)}</p>`;
-}
-const invertFields = c => (c.invert === 'blink' ? framesField('Blink every', 'invert_blink', c.invert_blink)
-  : c.invert === 'wipe' ? framesField('Sweep every', 'invert_sweep', c.invert_sweep) : '');
-function lookFields(c) {
-  const n = clips().length;
-  const forAll = (act, what) => (n > 1 ? `<button class="ghost small" data-act="${act}" title="Use this ${what} for all clips">For all</button>` : '');
-  if (c.type === 'hold') {
-    const like = `Like the ${showsNext(c) ? 'next' : 'previous'} clip`;
-    const pick = (label, k, names, what, settings) => (c[`follow_${k}`] ? selectField(label, k, {like, ...names}, 'like')
-      : selectField(label, k, {like, ...names}, c[k], forAll(`${k}ForAll`, what)) + settings(c));
-    return group('Look', pick('Border', 'border', BORDERS, 'border', borderFields), pick('Invert', 'invert', INVERSIONS, 'inversion', invertFields));
-  }
-  return group('Look', isTicker(c)
-    ? selectField('Border', 'border', {none: 'None', dashes: 'Marching ants'}, lookOf(c).border === 'none' ? 'none' : 'dashes', forAll('borderForAll', 'border'))
-    : selectField('Border', 'border', BORDERS, c.border, forAll('borderForAll', 'border')) + borderFields(c) + selectField('Invert', 'invert', INVERSIONS, c.invert, forAll('invertForAll', 'inversion')) + invertFields(c));
-}
 
-function inspectorForClip(c, i) {
-  const n = clips().length;
-  let body = '';
-  if (c.type === 'text') {
-    const scrolls = c.motion.startsWith('scroll');
-    body = group('Text', textField(c, INFO.maxText, c.second === 'line' ? 'Line 1' : 'Text'), secondTextFields(c), fontFields(c),
-      c.second === 'line' ? '' : selectField('Outline', 'outline', OUTLINES, c.outline) + (c.outline === 'blink' ? framesField('Blink every', 'outline_blink', c.outline_blink) : ''))
-      + group('Motion', selectField('Motion', 'motion', MOTIONS, c.motion),
-        scrolls || c.motion === 'run' ? selectField('Enter from', 'from', {right: 'Right', left: 'Left'}, c.from) : '',
-        scrolls ? numberField('Scroll by', 'step', c.step, 'pixels per frame') : '',
-        MOVES.includes(c.motion) ? framesField('Move for', 'move', c.move) : '',
-        c.motion !== 'scroll_through' ? framesField({still: 'Show for', glitch: 'Show for', run: 'Stay for', jump: 'First stand for', pixels: 'First stand for', wave: 'First stand for'}[c.motion] || 'Then hold for', 'hold', c.hold, ['still', 'glitch'].includes(c.motion) ? 1 : undefined) : '',
-        motionFields(c),
-        scrolls ? '<p class="hint">Long texts need many frames here. A <em>Scrolling text</em> clip has no frame limit.</p>' : '');
-  } else if (c.type === 'ticker') {
-    body = group('Text', textField(c, INFO.maxTickerText), fontFields(c), c.custom ? '<button class="ghost" data-act="resetTicker">Reset picture to text</button>' : '')
-      + group('Motion', selectField('Direction', 'direction', {left: '← to the left', right: '→ to the right'}, c.direction),
-        numberField('Speed', 'speed', c.speed, `${RANGES.speed[0]} (slow) to ${RANGES.speed[1]} (fast)`),
-        '<p class="hint">The badge scrolls this by itself, so it needs no frames. It is always its own badge message and joins its neighbors with a cut.</p>');
-  } else if (c.type === 'drawing') {
-    body = `<p class="hint">Draw the ${c.frames.length === 1 ? 'frame' : `${c.frames.length} frames`} of this clip in the editor below the timeline.</p>`;
-  } else if (c.type === 'life') {
-    const scene = SCENE_FRAMES[c.start];
-    body = group('Start', selectField('Start from', 'start', LIFE_STARTS, c.start),
-      c.start === 'own' ? numberField('Density', 'density', c.density, 'share of lit pixels', 'step="0.05"')
-        + field('Seed', `<input type="text" data-k="seed" value="${esc(c.seed)}" placeholder="random">`) + '<button data-act="randomize">Fill start picture randomly</button>' : '',
+function blockFields(b) {
+  if (b.type === 'text') {
+    const scrolls = b.motion.startsWith('scroll');
+    return group('Text', textField(b, INFO.maxText, b.second === 'line' ? 'Line 1' : 'Text'), secondTextFields(b), fontFields(b),
+      b.second === 'line' ? '' : selectField('Outline', 'outline', OUTLINES, b.outline) + (b.outline === 'blink' ? framesField('Blink every', 'outline_blink', b.outline_blink) : ''))
+      + group('Motion', selectField('Motion', 'motion', MOTIONS, b.motion),
+        scrolls || b.motion === 'run' ? selectField('Enter from', 'from', {right: 'Right', left: 'Left'}, b.from) : '',
+        scrolls ? numberField('Scroll by', 'step', b.step, 'pixels per frame') : '',
+        MOVES.includes(b.motion) ? framesField('Move for', 'move', b.move) : '',
+        b.motion !== 'scroll_through' ? framesField({still: 'Show for', glitch: 'Show for', run: 'Stay for', jump: 'First stand for', pixels: 'First stand for', wave: 'First stand for'}[b.motion] || 'Then hold for', 'hold', b.hold, ['still', 'glitch'].includes(b.motion) ? 1 : undefined) : '',
+        motionFields(b), seedField(b),
+        scrolls ? '<p class="hint">Long texts need many frames: a show holds about ' + INFO.maxShowFrames + ' frames in all.</p>' : '',
+        marginField(b));
+  }
+  if (b.type === 'drawing') return `<p class="hint">Draw the ${b.frames.length === 1 ? 'frame' : `${b.frames.length} frames`} of this block in the editor below the timeline.</p>`;
+  if (b.type === 'life') {
+    const scene = SCENE_FRAMES[b.start];
+    return group('Start', selectField('Start from', 'start', LIFE_STARTS, b.start),
+      b.start === 'own' ? numberField('Density', 'density', b.density, 'share of lit pixels', 'step="0.05"')
+        + seedInput(b, '<button class="ghost small" data-act="newStart" title="Fill the start picture with a new, lively random one">Shuffle</button>')
+        + '<button data-act="randomize" title="The same seed and density always give the same picture">Fill start picture from the seed</button>' : '',
       scene ? `<p class="hint">Gliders that never collide. It repeats seamlessly after ${scene} generations.</p>` : '',
-      numberField('Skip the first', 'skip', c.skip, 'generations'))
-      + group('Course', framesField('Show for', 'generations', c.generations), numberField('Pace', 'every', c.every, 'generations per frame'),
-        scene ? '' : selectField('Edges', 'wrap', {1: 'Wrap around (torus)', 0: 'Open (patterns fly away)'}, c.wrap ? '1' : '0'),
-        checkField('stop_on_repeat', c.stop_on_repeat, 'Stop when it repeats'), checkField('backwards', c.backwards, 'Then play it backwards'));
-  } else if (c.type === 'pong' || c.type === 'snake') {
-    const pong = c.type === 'pong';
-    body = group('Game', framesField('Play for', 'length', c.length),
-      numberField('Pace', 'every', c.every, pong ? 'steps of the ball per frame' : 'steps of the snake per frame'),
-      pong ? numberField('Paddles', 'paddle', c.paddle, 'pixels high') + checkField('net', c.net, 'Net in the middle')
-        : numberField('Snake starts with', 'start_length', c.start_length, 'pixels'),
-      field('Seed', `<input type="text" data-k="seed" value="${esc(c.seed)}">`, '<button class="ghost small" data-act="newGame" title="Play another game">🎲 New game</button>'))
-      + group('Ending', selectField('At the end', 'ending', INFO.gameEndings[c.type], c.ending),
-        pong && c.ending === 'fails' ? selectField('Who misses', 'loser', INFO.losers, c.loser) : '',
-        `<p class="hint">${c.ending === 'fails'
-          ? `${pong ? 'A paddle misses the ball' : 'The snake runs into a wall or itself'} shortly before the end, then ${pong ? 'it' : 'the snake'} blinks until the clip is over. A clip that is too short for this gets longer.`
-          : pong ? 'The rally goes on forever and the clip loops without a jump. Its length is rounded to whole rounds of the ball (there and back).'
-          : 'The game simply stops when the clip is over. A snake that gets stuck starts again.'}</p>`);
-  } else if (c.type === 'generator') {
-    const kinds = Object.fromEntries(Object.entries(INFO.generators).map(([k, [icon, name]]) => [k, `${icon} ${name}`]));
-    const settings = Object.entries(INFO.generatorOptions[c.effect]).map(([k, [standard]]) => {
+      numberField('Skip the first', 'skip', b.skip, 'generations'))
+      + group('Course', framesField('Show for', 'generations', b.generations), numberField('Pace', 'every', b.every, 'generations per frame'),
+        scene ? '' : selectField('Edges', 'wrap', {1: 'Wrap around (torus)', 0: 'Open (patterns fly away)'}, b.wrap ? '1' : '0'),
+        checkField('stop_on_repeat', b.stop_on_repeat, 'Stop when it repeats'), checkField('backwards', b.backwards, 'Then play it backwards'));
+  }
+  if (b.type === 'pong' || b.type === 'snake') {
+    const pong = b.type === 'pong';
+    return group('Game', framesField('Play for', 'length', b.length),
+      numberField('Pace', 'every', b.every, pong ? 'steps of the ball per frame' : 'steps of the snake per frame'),
+      pong ? numberField('Paddles', 'paddle', b.paddle, 'pixels high') + checkField('net', b.net, 'Net in the middle')
+        : numberField('Snake starts with', 'start_length', b.start_length, 'pixels'),
+      seedField(b),
+      marginField(b))
+      + group('Ending', selectField('At the end', 'ending', INFO.gameEndings[b.type], b.ending),
+        pong && b.ending === 'fails' ? selectField('Who misses', 'loser', INFO.losers, b.loser) : '',
+        `<p class="hint">${b.ending === 'fails'
+          ? `${pong ? 'A paddle misses the ball' : 'The snake runs into a wall or itself'} shortly before the end, then ${pong ? 'it' : 'the snake'} blinks until the block is over. A block that is too short for this gets longer.`
+          : pong ? 'The rally goes on forever and the block loops without a jump. Its length is rounded to whole rounds of the ball (there and back).'
+          : 'The game simply stops when the block is over. A snake that gets stuck starts again.'}</p>`);
+  }
+  if (b.type === 'generator') {
+    const kinds = Object.fromEntries(Object.entries(INFO.generators).map(([k, [name]]) => [k, name]));
+    const settings = Object.entries(INFO.generatorOptions[b.effect]).map(([k, [standard]]) => {
       const [label, names] = INFO.generatorOptionLabels[k];
-      return selectField(label, k, names, c[k] ?? standard);
+      return selectField(label, k, names, b[k] ?? standard);
     });
-    body = group('Effect', selectField('Effect', 'effect', kinds, c.effect), `<p class="hint">${INFO.generators[c.effect][2]}</p>`,
-      framesField('Play for', 'length', c.length), ...settings,
-      field('Seed', `<input type="text" data-k="seed" value="${esc(c.seed)}">`, '<button class="ghost small" data-act="newGame" title="Make it differently">🎲 Shuffle</button>'),
-      '<p class="hint">It loops without a jump: the last frame leads smoothly into the first.</p>');
-  } else {
-    body = group('Pause', framesField('Pause for', 'frames', c.frames), selectField('Show', 'show', PAUSE_SHOWS, c.show),
-      `<p class="hint">${c.show === 'next' ? 'The first picture of what follows: the pile, if the next clip rises from one (<em>Resurrection</em>). After the last clip, the show starts again.'
-        : 'Freezes the last picture. After a <em>Collapse</em> into this pause, that is the pile.'}</p>`);
+    return group('Effect', selectField('Effect', 'effect', kinds, b.effect), `<p class="hint">${INFO.generators[b.effect][1]}</p>`,
+      framesField('Play for', 'length', b.length), ...settings,
+      seedField(b),
+      marginField(b), '<p class="hint">It loops without a jump: the last frame leads smoothly into the first.</p>');
   }
-  if (show().messages === 'manual' && i > 0 && !isTicker(c) && !isTicker(clips()[i - 1])) {
-    body += `<label class="check new-msg"><input type="checkbox" data-k="new_message" ${c.new_message ? 'checked' : ''}> Start a new badge message here</label>`;
-  }
-  return `<div class="clip-actions">
-      <button class="ghost small" data-act="left" title="Move earlier" aria-label="Move earlier" ${i === 0 ? 'disabled' : ''}>◀</button>
-      <button class="ghost small" data-act="right" title="Move later" aria-label="Move later" ${i === n - 1 ? 'disabled' : ''}>▶</button>
-      <button class="ghost small" data-act="duplicate" title="Duplicate this clip" aria-label="Duplicate">⧉</button>
-      <button class="ghost small danger" data-act="delete" title="Delete this clip (Ctrl+Z undoes)" aria-label="Delete" ${n === 1 ? 'disabled' : ''}>✕</button>
-    </div>${body}${lookFields(c)}`;
+  return group('Pause', framesField('Pause for', 'frames', b.frames), selectField('Show', 'show', PAUSE_SHOWS, b.show),
+    `<p class="hint">${b.show === 'next' ? 'Shows the first picture of the next block, for example the pile that it rises from. After the last block comes the first one.'
+      : 'Freezes the last picture of the block before, for example the pile after a collapse.'}</p>`);
 }
 
-function transitionFields(t) {
+function transitionOptionFields(t) {
   const unused = t.by === 'grains' ? ['bounces'] : []; // only letters bounce
   return Object.entries(INFO.transitionOptions[t.type] || {}).filter(([key]) => !unused.includes(key)).map(([key, [standard, choices]]) => {
     const [label, names] = (t.type.startsWith('rise_') && RISE_OPTIONS[key]) || TRANS_OPTIONS[key], chosen = String(t[key] ?? standard);
-    return field(label, `<select data-tk="${key}">${choices.map(v => `<option value="${v}" ${v === chosen ? 'selected' : ''}>${names[v]}</option>`).join('')}</select>`);
+    return field(label, `<select data-k="${key}">${choices.map(v => `<option value="${v}" ${v === chosen ? 'selected' : ''}>${names[v]}</option>`).join('')}</select>`);
   }).join('');
 }
-/** Change the type, and keep only the settings that the new type has, too. */
+/** Change the type of a transition, and keep only the settings that the new type has, too. */
 function setTransitionType(t, type) {
-  const known = INFO.transitionOptions[type] || {};
+  const fresh = INFO.blockDefaults[type], known = INFO.transitionOptions[type] || {};
   for (const key of Object.keys(TRANS_OPTIONS)) if (!known[key]?.[1].includes(t[key])) delete t[key];
-  Object.assign(t, {type, frames: INFO.transitionFrames[type] || t.frames});
+  for (const [key, [standard]] of Object.entries(known)) if (!(key in t)) t[key] = standard;
+  Object.assign(t, {type, frames: fresh.frames});
 }
 const flashFrames = t => (t.type === 'flash' && Number(t.flashes) ? 2 * t.flashes - 1 : 1); // needed at least
 
-function inspectorForTransition(t, isLoop) {
-  t ||= {type: 'cut'};
-  const before = clips()[isLoop ? clips().length - 1 : state.sel.index - 1];
-  const pileAppears = t.type.startsWith('rise_') && !showsNext(before);
-  const seeded = /dissolve|juggle|glitch|sand|snow/.test(t.type) || t.type === 'wipe' && t.edge === 'soft'
-    || t.type === 'rain' && (t.by === 'grains' || t.start === 'random');
-  const types = TRANS_GROUPS.map(([title, kinds]) => `${title && `<h4>${title}</h4>`}<div class="type-grid">${kinds.map(k =>
-    `<button class="${t.type === k ? 'active' : 'ghost'}" data-trans-type="${k}" title="${TRANS_INFO[k][2]}"><span>${TRANS_INFO[k][0]}</span>${TRANS_INFO[k][1]}</button>`).join('')}</div>`).join('');
-  const settings = t.type === 'cut' ? '' : group(transName(t.type),
-    `<p class="hint">${TRANS_INFO[t.type][2]}</p>`,
-    pileAppears ? '<p class="info-box">The pile appears at once. To get there smoothly, put a <em>Pause</em> before this that shows how the next clip begins, with <em>Juggle</em> as its transition.</p>' : '',
-    field('Length', `<input type="number" data-tk="frames" min="${flashFrames(t)}" max="${RANGES.transition_frames[1]}" value="${t.frames}">`, `frames ${duration(t.frames)}${t.type.endsWith('sand') ? ' at most' : ''}`),
-    ['wipe', 'push'].includes(t.type) ? field('Direction', `<select data-tk="direction">${options({left: '← Left', right: '→ Right', up: '↑ Up', down: '↓ Down'}, t.direction)}</select>`) : '',
-    transitionFields(t),
-    seeded ? '<button class="ghost" data-act="reseed">🎲 Shuffle randomness</button>' : '');
-  return `${isLoop ? '<p class="hint">From the last clip back to the first, so the show repeats smoothly.</p>' : ''}${types}${settings}`;
+function transitionFields(t) {
+  const info = BLOCK_INFO[t.type], kinds = TRANS_GROUPS.find(([title]) => title === info.group)[1];
+  const types = `<div class="type-grid">${kinds.map(k =>
+    `<button class="${t.type === k ? 'active' : 'ghost'}" data-trans-type="${k}" title="${esc(BLOCK_INFO[k].description)}">${BLOCK_INFO[k].name}</button>`).join('')}</div>`;
+  return group(info.group, types, `<p class="hint">${info.description}</p>`,
+    framesField('Length', 'frames', t.frames, flashFrames(t), RANGES.transition_frames[1]) + (t.type.endsWith('sand') ? '<p class="hint">At most: it ends when every grain has landed.</p>' : ''),
+    ['wipe', 'push'].includes(t.type) ? selectField('Direction', 'direction', {left: 'Left', right: 'Right', up: 'Up', down: 'Down'}, t.direction) : '',
+    transitionOptionFields(t),
+    seedField(t),
+    marginField(t),
+    checkField('take_looks', t.take_looks, 'Take the looks along (a border falls with the sand)'));
+}
+
+/** Where a block gets its pictures from, in words. */
+function bindingText(b, i) {
+  const seg = blockSeg(i), needs = seg?.needs || [], n = blocks().length;
+  if (!needs.length) return '';
+  const name = k => `block ${k + 1} (${blockName(blocks()[k].type)})`;
+  const parts = needs.map(side => (side === 'previous' ? `the end of ${name((i - 1 + n) % n)}` : `the start of ${name((i + 1) % n)}`));
+  return `<p class="hint">Takes ${parts.join(' and ')}.</p>`;
+}
+
+const lookOptions = lane => ({border: BORDERS, invert: INVERSIONS, blink: {blink: 'Dark every few frames'}}[lane]);
+/** Something that repeats faster than twice per dash seems to flicker or to move backwards. */
+const dashHint = c => (c.border_speed * 2 >= Number(c.border_dash) + Number(c.border_gap) ? 'At this speed, dashes this short seem to flicker or to move backwards. Make them longer or slower.'
+  : 'The dashes are fitted to the display, so their lengths are approximate.');
+function lookSettings(lane, seg) {
+  if (lane === 'blink') return framesField('Blink every', 'blink_every', seg.blink_every);
+  if (lane === 'invert') return seg.style === 'blink' ? framesField('Blink every', 'invert_blink', seg.invert_blink)
+    : seg.style === 'wipe' ? framesField('Sweep every', 'invert_sweep', seg.invert_sweep) : '';
+  if (seg.style === 'blink') return framesField('Blink every', 'border_blink', seg.border_blink);
+  if (seg.style !== 'dashes') return '';
+  return `<div class="field"><span class="name">Presets</span><span class="control">${Object.entries(BORDER_PRESETS).map(([k, p]) => `<button class="ghost small" data-preset="${k}">${p.name}</button>`).join('')}</span></div>${
+    numberField('Dash', 'border_dash', seg.border_dash, 'pixels')}${numberField('Gap', 'border_gap', seg.border_gap, 'pixels')}${
+    selectField('Direction', 'border_direction', BORDER_DIRECTIONS, seg.border_direction)}${
+    numberField('Speed', 'border_speed', seg.border_speed, 'pixels per frame', 'step="0.25"')}<p class="hint" id="dashHint">${dashHint(seg)}</p>`;
+}
+/** Where a look begins or ends: the start or end of a block, and frames before or after it. */
+function endFields(seg, side) {
+  const list = blocks(), names = {'': side === 'from' ? 'Start of the show' : 'End of the show'};
+  list.forEach((b, k) => { names[b.id] = `Block ${k + 1}: ${blockName(b.type)}`; });
+  const at = seg[side];
+  return field(side === 'from' ? 'From' : 'To', `<select data-end="${side}">${options(names, at?.id ?? '')}</select>`)
+    + (at ? field('Edge', `<select data-edge="${side}">${options({start: 'Start of the block', end: 'End of the block'}, edgeOf(at, side))}</select>`)
+      + numberField('Shift by', 'offset', at.offset || 0, 'frames (negative: earlier)', `data-offset="${side}"`) : '');
+}
+function lookFields(lane, seg) {
+  const style = lane === 'blink' ? '' : selectField('Style', 'style', lookOptions(lane), seg.style);
+  return group(LANES[lane], style, lookSettings(lane, seg))
+    + group('Where', endFields(seg, 'from'), endFields(seg, 'to'),
+      '<p class="hint">Each end is attached to the start or end of a block, so the look stays with it when blocks are moved or get longer. In the lane, drag the look to move it, or its ends to other blocks.</p>')
+    + '<button class="ghost danger" data-act="deleteLook">Delete this look</button>';
 }
 
 /** What the inspector shows. A field that disappears while it has the focus still reports its value afterwards;
- * that must not end up in the clip that is selected by then. */
+ * that must not end up in the block that is selected by then. */
 let inspected = '';
-const inspectedNow = () => `${state.sel.kind} ${clips()[state.sel.index]?.id}`;
+const inspectedNow = () => (state.picker ? 'picker' : state.sel.kind === 'look' ? `look ${state.sel.id}` : `block ${blocks()[state.sel.index]?.id}`);
+
+/** The block picker: every kind of block, by group, to insert at state.picker.at. */
+function pickerHtml() {
+  const n = blocks().length, at = state.picker.at;
+  const where = at >= n ? 'at the end of the show' : at === 0 ? 'at the start of the show' : `between block ${at} and block ${at + 1}`;
+  const card = type => `<button class="pick" data-add="${type}" style="--block-color:${BLOCK_INFO[type].color}"><b>${BLOCK_INFO[type].name}</b><span>${esc(BLOCK_INFO[type].description || '')}</span></button>`;
+  const groups = [...INFO.contentGroups, ...TRANS_GROUPS];
+  return `<p class="hint">The new block goes ${where} (marked in the timeline). Transitions take their pictures from the blocks next to them.</p>
+    ${groups.map(([title, kinds]) => `<div class="group"><h3>${title}</h3><div class="pick-grid">${kinds.map(card).join('')}</div></div>`).join('')}
+    <button class="ghost" data-act="closePicker">Cancel</button>`;
+}
 
 function renderInspector() {
   if (postponed(renderInspector)) return;
@@ -1172,65 +1305,72 @@ function renderInspector() {
   $('#speedLabel').textContent = `${s.speed} · ${fpsText()} frames/s${timing.fps[s.speed] ? ' (timed)' : ''}`;
   renderTiming();
   $('#showBrightness').value = s.brightness;
-  $('#showBlink').checked = s.blink;
   $('#showMessages').value = s.messages;
   $('#messagesHint').textContent = s.messages === 'manual'
-    ? `Tick “Start a new badge message here” on a clip. Each message holds at most ${INFO.maxAnimationFrames} frames. Without M1-8, the badge button switches between messages.`
+    ? `Tick “Start a new badge message here” on a block. Each message holds at most ${INFO.maxAnimationFrames} frames. Without M1-8, the badge button switches between messages.`
     : 'Long shows are split into badge messages automatically. After the upload, press the badge button until it shows M1-8.';
 
   const body = $('#selBody');
-  if (state.sel.kind === 'clip') {
-    const c = selClip();
-    $('#selTitle').textContent = `Clip ${state.sel.index + 1}: ${CLIP_INFO[c.type].name}`;
-    body.innerHTML = inspectorForClip(c, state.sel.index);
-  } else if (state.sel.kind === 'transition') {
-    $('#selTitle').textContent = `Transition into clip ${state.sel.index + 1}`;
-    body.innerHTML = inspectorForTransition(clips()[state.sel.index].transition, false);
+  if (state.picker) {
+    $('#selTitle').textContent = 'Add a block';
+    body.innerHTML = pickerHtml();
+  } else if (state.sel.kind === 'look') {
+    const seg = selSegment();
+    $('#selTitle').textContent = `Look: ${LANES[state.sel.lane]}`;
+    body.innerHTML = lookFields(state.sel.lane, seg);
   } else {
-    $('#selTitle').textContent = 'Loop transition';
-    body.innerHTML = inspectorForTransition(s.timeline.loop, true);
+    const i = state.sel.index, b = blocks()[i], n = blocks().length, seg = blockSeg(i);
+    $('#selTitle').textContent = `Block ${i + 1}: ${blockName(b.type)}`;
+    const issue = seg?.issue ? `<p class="info-box warn">${issueText(seg)}</p>` : '';
+    const message = show().messages === 'manual' && i > 0
+      ? `<label class="check new-msg"><input type="checkbox" data-k="new_message" ${b.new_message ? 'checked' : ''}> Start a new badge message here</label>` : '';
+    body.innerHTML = `<div class="block-actions">
+        <button class="ghost small" data-act="left" title="Move earlier" aria-label="Move earlier" ${i === 0 ? 'disabled' : ''}>Earlier</button>
+        <button class="ghost small" data-act="right" title="Move later" aria-label="Move later" ${i === n - 1 ? 'disabled' : ''}>Later</button>
+        <button class="ghost small" data-act="duplicate" title="Duplicate this block">Duplicate</button>
+        <button class="ghost small danger" data-act="delete" title="Delete this block (Ctrl+Z undoes)" ${n === 1 ? 'disabled' : ''}>Delete</button>
+      </div>${issue}${bindingText(b, i)}${isTransition(b) ? transitionFields(b) : blockFields(b)}${message}`;
   }
   inspected = inspectedNow();
-}
-
-function currentTransition(create) {
-  const s = show();
-  if (state.sel.kind === 'loop') {
-    if (!s.timeline.loop && create) s.timeline.loop = newTransition('cut');
-    return s.timeline.loop;
-  }
-  const c = clips()[state.sel.index];
-  if (!c.transition && create) c.transition = newTransition('cut');
-  return c.transition;
 }
 
 function setupInspector() {
   const body = $('#selBody');
   body.addEventListener('focusin', () => pushUndo());
+  /** The block or look segment that the fields belong to. */
+  const target = () => (state.sel.kind === 'look' ? selSegment() : selBlock());
   const apply = (e, live) => {
     const el = e.target;
     if (inspected !== inspectedNow()) return;
-    if (el.dataset.k) {
-      const c = selClip(), k = el.dataset.k;
-      const look = c.type === 'hold' && (k === 'border' || k === 'invert'), like = look && el.value === 'like';
-      if (look) c[`follow_${k}`] = like; // the look of the clip that the pause shows
-      if (!like) c[k] = el.type === 'checkbox' ? el.checked
-        : k === 'wrap' ? el.value === '1'
-        : NUMERIC_KEYS.includes(k) ? num(el.value, Number(el.min), Number(el.max), c[k])
-        : AUTO_KEYS.includes(k) ? (el.value === '' ? '' : num(el.value, ...RANGES[k], ''))
-        : k === 'density' ? num(el.value, 0.05, 0.8, 0.25)
-        : el.value;
-      if (k === 'second' && c.second === 'alternate') c.hold = Math.max(c.hold, 2 * c.swap); // long enough to see both
-      if (k.startsWith('border_') && $('#dashHint')) $('#dashHint').textContent = dashHint(c);
-      if (k === 'start' && SCENE_FRAMES[c.start]) Object.assign(c, {generations: SCENE_FRAMES[c.start], every: 1}); // one loop
-      if (isTicker(c) && ['text', 'font', 'gap', 'raise'].includes(k)) { c.custom = false; scheduleTextImage(c); }
-      changed({inspector: !live});
-    } else if (el.dataset.tk) {
-      const t = currentTransition(true), k = el.dataset.tk;
-      t[k] = k === 'frames' ? num(el.value, flashFrames(t), 60, t.frames) : el.value;
-      if (k === 'flashes') t.frames = Math.max(t.frames, flashFrames(t));
-      changed({inspector: !live});
+    const c = target();
+    if (!c) return;
+    if (el.dataset.end || el.dataset.edge) { // where a look begins or ends
+      const side = el.dataset.end || el.dataset.edge, seg = c;
+      if (el.dataset.end) seg[side] = el.value ? {id: el.value, edge: edgeOf(seg[side], side), offset: 0} : null;
+      else seg[side] = {...seg[side], edge: el.value};
+      const {from, to} = segmentBounds(seg, blocks()); // keep it the right way round
+      if (from > to) [seg.from, seg.to] = [seg.to, seg.from];
+      return changed({inspector: !live});
     }
+    if (el.dataset.offset) {
+      const end = c[el.dataset.offset];
+      if (end) end.offset = Math.round(num(el.value, RANGES.offset[0], RANGES.offset[1], 0));
+      return changed({inspector: !live});
+    }
+    const k = el.dataset.k;
+    if (!k) return;
+    const lo = el.min === '' ? -Infinity : Number(el.min), hi = el.max === '' ? Infinity : Number(el.max);
+    c[k] = el.type === 'checkbox' ? el.checked
+      : k === 'wrap' ? el.value === '1'
+      : NUMERIC_KEYS.includes(k) ? num(el.value, lo, hi, c[k])
+      : AUTO_KEYS.includes(k) ? (el.value === '' ? '' : num(el.value, ...RANGES[k], ''))
+      : k === 'density' ? num(el.value, 0.05, 0.8, 0.25)
+      : el.value;
+    if (k === 'second' && c.second === 'alternate') c.hold = Math.max(c.hold, 2 * c.swap); // long enough to see both
+    if (k.startsWith('border_') && $('#dashHint')) $('#dashHint').textContent = dashHint(c);
+    if (k === 'start' && SCENE_FRAMES[c.start]) Object.assign(c, {generations: SCENE_FRAMES[c.start], every: 1}); // one loop
+    if (k === 'flashes') c.frames = Math.max(c.frames, flashFrames(c));
+    changed({inspector: !live});
   };
   body.addEventListener('input', e => {
     if (!e.target.matches('input[type=text], input[type=number]')) return;
@@ -1239,41 +1379,35 @@ function setupInspector() {
     if (time) time.textContent = secs(Number(e.target.value)); // the fields are only redrawn after typing
   });
   body.addEventListener('change', e => {
-    const el = e.target, {k, tk} = el.dataset;
+    const el = e.target;
     if (!el.matches('input[type=text], input[type=number]')) return apply(e, false);
     if (inspected !== inspectedNow()) return;
-    const custom = selClip()?.custom;
     apply(e, true);
-    if (custom) return renderInspector(); // the text replaces the picture that was drawn by hand
-    el.value = tk ? currentTransition()[tk] : selClip()[k];
+    const c = target();
+    if (!c) return;
+    el.value = el.dataset.offset ? c[el.dataset.offset]?.offset ?? 0 : c[el.dataset.k]; // as it was clamped
     const time = $('.time', el.closest('.field'));
     if (time) time.textContent = secs(Number(el.value));
   });
   body.addEventListener('click', e => {
     const b = e.target.closest('button');
     if (!b) return;
-    if (b.dataset.transType) {
-      return edit(() => setTransitionType(currentTransition(true), b.dataset.transType));
-    }
-    if (b.dataset.preset) return edit(() => Object.assign(selClip(), BORDER_PRESETS[b.dataset.preset].settings));
+    if (b.dataset.add) return addBlock(b.dataset.add, state.picker?.at ?? null);
+    if (b.dataset.transType) return edit(() => setTransitionType(selBlock(), b.dataset.transType));
+    if (b.dataset.preset) return edit(() => Object.assign(selSegment(), BORDER_PRESETS[b.dataset.preset].settings, {style: 'dashes'}));
     const i = state.sel.index, act = b.dataset.act;
-    if (act === 'left') edit(() => moveClip(i, i - 1));
-    else if (act === 'right') edit(() => moveClip(i, i + 1));
+    if (act === 'left') edit(() => moveBlock(i, i - 1));
+    else if (act === 'right') edit(() => moveBlock(i, i + 1));
     else if (act === 'duplicate') {
-      const src = clips()[i], copy = clipFromJSON(JSON.parse(JSON.stringify({...clipToJSON(src), id: uid()})));
-      if (isTicker(src)) copy.image = clone(src.image);
-      edit(() => { clips().splice(i + 1, 0, copy); state.sel.index = i + 1; });
-    } else if (act === 'delete') deleteClip(i);
-    else if (act === 'borderForAll' || act === 'invertForAll') edit(() => {
-      const what = act === 'borderForAll' ? 'border' : 'invert'; // with its settings
-      const look = Object.fromEntries(Object.entries(lookOf(selClip())).filter(([k]) => k.startsWith(what)));
-      clips().forEach(c => Object.assign(c, look));
-    });
-    else if (act === 'reseed') edit(() => { currentTransition(true).seed = randSeed(); });
-    else if (act === 'randomize') randomizeLife(selClip());
-    else if (act === 'shuffle') edit(() => { selClip().seed = randSeed(); });
-    else if (act === 'newGame') edit(() => { selClip().seed = String(randSeed()); });
-    else if (act === 'resetTicker') { const c = selClip(); edit(() => { c.custom = false; }); scheduleTextImage(c); }
+      if (blocks().length >= INFO.maxBlocks) return showStatus(`A show can have at most ${INFO.maxBlocks} blocks.`, 'error', 4000);
+      const copy = blockFromJSON({...JSON.parse(JSON.stringify(blockToJSON(blocks()[i]))), id: uid()});
+      edit(() => { blocks().splice(i + 1, 0, copy); state.sel = {kind: 'block', index: i + 1}; });
+    } else if (act === 'delete') deleteBlock(i);
+    else if (act === 'deleteLook') deleteSegment(state.sel.id);
+    else if (act === 'closePicker') closePicker();
+    else if (act === 'reseed') edit(() => { selBlock().seed = String(randSeed()); });
+    else if (act === 'newStart') randomizeLife(selBlock());
+    else if (act === 'randomize') randomizeLife(selBlock(), String(selBlock().seed));
   });
 
   $('#showSpeed').addEventListener('pointerdown', () => pushUndo());
@@ -1281,7 +1415,6 @@ function setupInspector() {
   setupTiming();
   INFO.brightness.forEach(b => $('#showBrightness').add(new Option(`${b} %`, b)));
   $('#showBrightness').addEventListener('change', e => { pushUndo(); show().brightness = Number(e.target.value); changed({compile: false}); });
-  $('#showBlink').addEventListener('change', e => edit(() => { show().blink = e.target.checked; }));
   $('#showMessages').addEventListener('change', e => edit(() => { show().messages = e.target.value; }));
 }
 
@@ -1296,7 +1429,7 @@ function tappedFps() {
 function renderTiming() {
   const speed = show().speed, n = plan?.frames.length || 0;
   if (timing.speed !== speed) Object.assign(timing, {speed, taps: []});
-  const problem = clips().some(isTicker) ? 'This does not work with a scrolling text in the show.' : n < 2 ? 'The show needs at least two frames.' : '';
+  const problem = n < 2 ? 'The show needs at least two frames.' : '';
   const loops = timing.taps.length - 1, value = tappedFps();
   $('#timingTap').disabled = !!problem;
   $('#timingSave').disabled = !!problem || loops < 3;
@@ -1345,11 +1478,9 @@ function setupExtras() {
   $('#imageApplyBtn').addEventListener('click', () => {
     const target = editorTarget();
     if (!importedImage) return;
-    if (!target) return showStatus('Select a drawing clip, a Game of Life start picture or a scrolling text first.', 'error', 5000);
+    if (!target) return showStatus('Select a drawing or a Game of Life start picture first.', 'error', 5000);
     const img = importedImage;
-    let w, h;
-    if (!target.wide) { const k = Math.min(W / img.width, H / img.height); w = Math.max(1, Math.round(img.width * k)); h = Math.max(1, Math.round(img.height * k)); }
-    else { h = H; w = Math.max(1, Math.min(1000, Math.round((img.width * H) / img.height))); }
+    const k = Math.min(W / img.width, H / img.height), w = Math.max(1, Math.round(img.width * k)), h = Math.max(1, Math.round(img.height * k));
     const c = document.createElement('canvas');
     c.width = w; c.height = h;
     const ctx = c.getContext('2d', {willReadFrequently: true});
@@ -1360,7 +1491,7 @@ function setupExtras() {
       const i = (y * w + x) * 4, lum = 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
       full[y + vpad][x] = (lum >= thr) !== inv ? 1 : 0;
     }
-    pictureOp(() => (target.wide ? full : centerInto(full)));
+    pictureOp(() => centerInto(full));
   });
   const download = (data, name) => {
     const a = document.createElement('a');
@@ -1416,13 +1547,13 @@ function setupColor() {
 }
 
 /* ================================================================ keys */
-/** The frame that the preview shows, or showed last before a scrolling text. */
+/** The frame that the preview shows. */
 const hereNow = () => Math.min(state.playing ? pv.idx : state.pausedFrame ?? 0, Math.max(0, (plan?.frames.length || 0) - 1));
 function setupKeys() {
   document.addEventListener('keydown', e => {
     if (e.target.closest('input, select, textarea') || !$('#uploadModal').hidden) return;
     if (e.key === ' ' && e.target.closest('summary')) return; // opens it
-    const k = e.key.toLowerCase(), ctrl = e.ctrlKey || e.metaKey, drawing = selClip()?.type === 'drawing';
+    const k = e.key.toLowerCase(), ctrl = e.ctrlKey || e.metaKey, drawing = selBlock()?.type === 'drawing';
     let handled = true;
     if (ctrl && k === 'z') (e.shiftKey ? redo : undo)();
     else if (ctrl && k === 'y') redo();
@@ -1437,9 +1568,10 @@ function setupKeys() {
     else if (k === 'r') setTool('rect');
     else if (k === 'f') setTool('fill');
     else if (k === 'q' && state.stamp) { state.stamp = rotateCW(state.stamp); renderEditor(); }
-    else if (k === 'escape') setTool('pen');
+    else if (k === 'escape') { if (state.picker) closePicker(); setTool('pen'); }
     else if (k === 'i') OPS.invert();
     else if (e.key === 'Delete' && e.shiftKey && drawing) OPS.delFrame();
+    else if (e.key === 'Delete' && state.sel.kind === 'look') deleteSegment(state.sel.id);
     else if (e.key === 'Delete') OPS.clear();
     else if (k === ' ') togglePlay();
     else if (k === 'o') toggleRehearse();
@@ -1535,8 +1667,8 @@ function uploadFinished(kind, message = '') {
 }
 function uploadNote() {
   const n = plan.parts.length;
-  if (n === 1) return showStatus('✓ Uploaded. The badge now plays your show.', 'ok', 6000);
-  showStatus(`✓ Uploaded as ${n} badge messages. ` + (show().messages === 'manual' // stays, because there is something to do
+  if (n === 1) return showStatus('Uploaded. The badge now plays your show.', 'ok', 6000);
+  showStatus(`Uploaded as ${n} badge messages. ` + (show().messages === 'manual' // stays, because there is something to do
     ? 'Press the badge button to switch between them, or until it briefly shows "M1-8" to play them all in a row.'
     : 'Press the badge button until it briefly shows "M1-8": then it plays the whole show in a row.'), 'ok');
 }
@@ -1622,12 +1754,11 @@ function renderAll() {
   pv.lastKey = '';
 }
 function afterProjectLoad() {
-  state.sel = {kind: 'clip', index: 0};
+  state.sel = {kind: 'block', index: 0};
   state.drawFrame = 0;
   state.playing = true;
   pv.t0 = performance.now();
   applyAccent();
-  refreshTickers();
   scheduleCompile(0);
   renderAll();
   scheduleSave();
