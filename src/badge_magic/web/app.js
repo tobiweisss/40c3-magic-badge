@@ -6,7 +6,7 @@ import {
   INFO, W, H, init, blank, clone, gw, toRows, fromRows, gridKey, uid, randSeed, patternFromRows, flipH, flipV,
   resize, centerInto, viewport, rotateCW, lookOf, showsNext, isTicker, transName, newTransition, newClip,
   newShow, newProject, clipFromJSON, clipToJSON, showToJSON as showJSON, showFromJSON, serialize as serializeProject,
-  deserialize, History, fpsAt, tickerSeconds,
+  deserialize, History, fpsAt, tickerSeconds, stepFrame, stepSegment,
 } from './model.js';
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -21,11 +21,12 @@ const esc = s => String(s).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;',
 
 // Names and options of the editor, from the server (catalogue.py).
 let CLIP_INFO, TRANS_INFO, TRANS_GROUPS, TRANS_OPTIONS, RISE_OPTIONS, MOTIONS, MOVES, FONTS, OUTLINES;
-let BORDERS, INVERSIONS, LIFE_STARTS, PAUSE_SHOWS, SCENE_FRAMES, STAMPS, RANGES;
+let BORDERS, BORDER_PRESETS, BORDER_DIRECTIONS, INVERSIONS, SECOND_TEXTS, LIFE_STARTS, PAUSE_SHOWS, SCENE_FRAMES, STAMPS, RANGES;
 function applyInfo(info) {
   init(info);
   ({clipInfo: CLIP_INFO, transitionInfo: TRANS_INFO, transitionGroups: TRANS_GROUPS, transitionOptionLabels: TRANS_OPTIONS,
     riseOptionLabels: RISE_OPTIONS, motions: MOTIONS, moves: MOVES, fonts: FONTS, outlines: OUTLINES, borders: BORDERS,
+    borderPresets: BORDER_PRESETS, borderDirections: BORDER_DIRECTIONS, secondTexts: SECOND_TEXTS,
     inversions: INVERSIONS, lifeStarts: LIFE_STARTS, pauseShows: PAUSE_SHOWS, sceneFrames: SCENE_FRAMES, stamps: STAMPS,
     ranges: RANGES} = info);
 }
@@ -316,6 +317,7 @@ function fixedCut(i) { return isTicker(clips()[i]) || isTicker(clips()[i - 1]); 
 function loopFixed() { return isTicker(clips()[0]) || isTicker(clips()[clips().length - 1]); }
 
 function clipLabel(c) {
+  if (c.type === 'text' && c.second !== 'none') return `${CLIP_INFO.text.icon} “${c.text || ' '}” ${c.second === 'line' ? '/' : '⇄'} “${c.text2 || ' '}”`;
   if (c.type === 'text' || c.type === 'ticker') return `${CLIP_INFO[c.type].icon} “${c.text || (c.custom ? 'picture' : ' ')}”`;
   if (showsNext(c)) return '⏸ Pause (shows next)';
   if (c.type === 'life') return SCENE_FRAMES[c.start] ? `✦ ${LIFE_STARTS[c.start]}` : `✦ Life${c.start === 'previous' ? ' (from previous)' : ''}`;
@@ -504,6 +506,17 @@ function selectFrame(i) {
   select(seg.kind === 'loop' ? {kind: 'loop', index: -1} : {kind: seg.kind, index: seg.index}, true);
 }
 
+/** Stop at a frame, select what it belongs to, and bring it into view (for the arrow keys). */
+function goToFrame(i) {
+  const seg = (plan?.segments || []).find(x => i >= x.start && i < x.start + x.length);
+  if (!seg) return;
+  togglePlay(i);
+  view.jumped = true;
+  view.holdUntil = 0; // even if the mouse rests on the timeline
+  if (seg.kind !== state.sel.kind || (seg.kind !== 'loop' && seg.index !== state.sel.index)) selectFrame(i);
+  else if (selClip()?.type === 'drawing') selectDrawFrame(i - seg.start);
+}
+
 function setupTimeline() {
   const track = $('#track'), scroller = $('#trackScroll'), film = $('#filmstrip');
   let dragFrom = null, edge = 0; // edge: -1 or 1 while a clip is held at the left or right end of the track
@@ -633,7 +646,8 @@ function addClip(type) {
       if (seg?.last) c.frames = [fromRows(seg.last)]; // continue from the previous picture
     }
     let before = at - 1;
-    while (showsNext(clips()[before]) && before + 1 < clips().length) before++;
+    while (clips()[before]?.follow_border && !showsNext(clips()[before]) && before > 0) before--; // to the clip with this look
+    while (clips()[before]?.follow_border && before + 1 < clips().length) before++;
     Object.assign(c, lookOf(clips()[before]));
     clips().splice(at, 0, c);
     state.sel = {kind: 'clip', index: at};
@@ -643,7 +657,7 @@ function addClip(type) {
 }
 function isUntouched() {
   const s = show(), c = s.timeline.clips;
-  return c.length === 1 && c[0].type === 'text' && c[0].text === 'Hello' && c[0].motion === 'still' && !s.timeline.loop;
+  return c.length === 1 && c[0].type === 'text' && c[0].text === 'Hello' && c[0].motion === 'still' && c[0].second === 'none' && !s.timeline.loop;
 }
 /** Ready-made sequences from the server (catalogue.py); added at the end of the show. */
 async function addTemplate(type) {
@@ -970,7 +984,9 @@ function setupEditor() {
 const num = (v, lo, hi, d) => Math.max(lo, Math.min(hi, Number.isFinite(Number(v)) && v !== '' ? Number(v) : d));
 const secs = n => `≈ ${(n / fps()).toFixed(1)} s`;
 const duration = n => `<span class="time">${secs(n)}</span>`;
-const NUMERIC_KEYS = ['every', 'raise', 'step', 'hold', 'move', 'generations', 'skip', 'frames', 'speed', 'length', 'paddle', 'start_length'];
+const NUMERIC_KEYS = ['every', 'raise', 'step', 'hold', 'move', 'generations', 'skip', 'frames', 'speed', 'swap', 'outline_blink',
+  'border_dash', 'border_gap', 'border_speed', 'border_blink', 'invert_blink', 'invert_sweep',
+  'length', 'paddle', 'start_length'];
 
 const options = (names, value) => Object.entries(names).map(([k, v]) => `<option value="${k}" ${String(value) === k ? 'selected' : ''}>${v}</option>`).join('');
 /** One line of the inspector: name, control, and what follows it (a unit, a duration or a button). */
@@ -982,28 +998,48 @@ const numberField = (label, k, value, unit = '', extra = '', lo = RANGES[k][0]) 
   return field(label, `<input type="number" data-k="${k}" min="${lo}" max="${hi}" value="${value}" ${extra}>`, unit);
 };
 const framesField = (label, k, value, lo) => numberField(label, k, value, `frames ${duration(value)}`, '', lo);
-const textField = (c, max) => field('Text', `<input type="text" data-k="text" value="${esc(c.text)}" maxlength="${max}">`);
+const textField = (c, max, label = 'Text', k = 'text') => field(label, `<input type="text" data-k="${k}" value="${esc(c[k])}" maxlength="${max}">`);
 const checkField = (k, on, label) => `<label class="check"><input type="checkbox" data-k="${k}" ${on ? 'checked' : ''}> ${label}</label>`;
 const group = (title, ...fields) => `<div class="group"><h3>${title}</h3>${fields.join('')}</div>`;
 
 function fontFields(c) {
   const onGround = c.motion === 'jump' || c.motion === 'pixels';
+  if (c.second === 'line') return numberField('Letter gap', 'gap', c.gap, 'pixels', 'placeholder="auto"');
   return [selectField('Font', 'font', FONTS, c.font), numberField('Letter gap', 'gap', c.gap, 'pixels', 'placeholder="auto"'),
     onGround ? '' : numberField('Raise by', 'raise', c.raise, 'pixels')].join('');
 }
+const TURNS_HINT = 'The texts take turns while they stand still, so let them stand for longer than one swap.';
+function secondTextFields(c) {
+  if (c.second === 'none') return selectField('Second text', 'second', SECOND_TEXTS, c.second);
+  const pick = selectField('Second text', 'second', SECOND_TEXTS, c.second) + textField(c, INFO.maxText, c.second === 'line' ? 'Line 2' : 'Text 2', 'text2');
+  if (c.second === 'line') return `${pick}<p class="hint">Two lines fill the display from top to bottom, so there is no outline, and a border covers their edges.</p>`;
+  return pick + framesField('Swap every', 'swap', c.swap) + (['scroll_in', 'typewriter', 'run'].includes(c.motion) ? `<p class="hint">${TURNS_HINT}</p>` : '');
+}
+/** Something that repeats faster than twice per dash seems to flicker or to move backwards. */
+const dashHint = c => (c.border_speed * 2 >= Number(c.border_dash) + Number(c.border_gap) ? 'At this speed, dashes this short seem to flicker or to move backwards. Make them longer or slower.'
+  : 'The dashes are fitted to the display, so their lengths are approximate.');
+function borderFields(c) {
+  if (c.border === 'blink') return framesField('Blink every', 'border_blink', c.border_blink);
+  if (c.border !== 'dashes') return '';
+  return `<div class="field"><span class="name">Presets</span><span class="control">${Object.entries(BORDER_PRESETS).map(([k, p]) => `<button class="ghost small" data-preset="${k}">${p.name}</button>`).join('')}</span></div>${
+    numberField('Dash', 'border_dash', c.border_dash, 'pixels')}${numberField('Gap', 'border_gap', c.border_gap, 'pixels')}${
+    selectField('Direction', 'border_direction', BORDER_DIRECTIONS, c.border_direction)}${
+    numberField('Speed', 'border_speed', c.border_speed, 'pixels per frame', 'step="0.25"')}<p class="hint" id="dashHint">${dashHint(c)}</p>`;
+}
+const invertFields = c => (c.invert === 'blink' ? framesField('Blink every', 'invert_blink', c.invert_blink)
+  : c.invert === 'wipe' ? framesField('Sweep every', 'invert_sweep', c.invert_sweep) : '');
 function lookFields(c) {
   const n = clips().length;
-  if (showsNext(c)) {
-    let next = clips().indexOf(c);
-    for (let k = 0; k < n && showsNext(clips()[next]); k++) next = (next + 1) % n;
-    return group('Look', lookOf(clips()[next]).invert === 'none' ? '<p class="hint">Border and inversion are those of the next clip.</p>'
-      : `${checkField('inverted', c.inverted !== false, 'Inverted like the next clip')}
-        <p class="hint">Otherwise, the inversion comes with the transition after this pause.</p>`);
-  }
   const forAll = (act, what) => (n > 1 ? `<button class="ghost small" data-act="${act}" title="Use this ${what} for all clips">For all</button>` : '');
+  if (c.type === 'hold') {
+    const like = `Like the ${showsNext(c) ? 'next' : 'previous'} clip`;
+    const pick = (label, k, names, what, settings) => (c[`follow_${k}`] ? selectField(label, k, {like, ...names}, 'like')
+      : selectField(label, k, {like, ...names}, c[k], forAll(`${k}ForAll`, what)) + settings(c));
+    return group('Look', pick('Border', 'border', BORDERS, 'border', borderFields), pick('Invert', 'invert', INVERSIONS, 'inversion', invertFields));
+  }
   return group('Look', isTicker(c)
-    ? selectField('Border', 'border', {none: 'None', ants: 'Marching ants'}, lookOf(c).border === 'none' ? 'none' : 'ants', forAll('borderForAll', 'border'))
-    : selectField('Border', 'border', BORDERS, lookOf(c).border, forAll('borderForAll', 'border')) + selectField('Invert', 'invert', INVERSIONS, lookOf(c).invert, forAll('invertForAll', 'inversion')));
+    ? selectField('Border', 'border', {none: 'None', dashes: 'Marching ants'}, lookOf(c).border === 'none' ? 'none' : 'dashes', forAll('borderForAll', 'border'))
+    : selectField('Border', 'border', BORDERS, c.border, forAll('borderForAll', 'border')) + borderFields(c) + selectField('Invert', 'invert', INVERSIONS, c.invert, forAll('invertForAll', 'inversion')) + invertFields(c));
 }
 
 function inspectorForClip(c, i) {
@@ -1011,7 +1047,8 @@ function inspectorForClip(c, i) {
   let body = '';
   if (c.type === 'text') {
     const scrolls = c.motion.startsWith('scroll');
-    body = group('Text', textField(c, INFO.maxText), fontFields(c), selectField('Outline', 'outline', OUTLINES, c.outline))
+    body = group('Text', textField(c, INFO.maxText, c.second === 'line' ? 'Line 1' : 'Text'), secondTextFields(c), fontFields(c),
+      c.second === 'line' ? '' : selectField('Outline', 'outline', OUTLINES, c.outline) + (c.outline === 'blink' ? framesField('Blink every', 'outline_blink', c.outline_blink) : ''))
       + group('Motion', selectField('Motion', 'motion', MOTIONS, c.motion),
         scrolls || c.motion === 'run' ? selectField('Enter from', 'from', {right: 'Right', left: 'Left'}, c.from) : '',
         scrolls ? numberField('Scroll by', 'step', c.step, 'pixels per frame') : '',
@@ -1148,12 +1185,16 @@ function setupInspector() {
     if (inspected !== inspectedNow()) return;
     if (el.dataset.k) {
       const c = selClip(), k = el.dataset.k;
-      c[k] = el.type === 'checkbox' ? el.checked
+      const look = c.type === 'hold' && (k === 'border' || k === 'invert'), like = look && el.value === 'like';
+      if (look) c[`follow_${k}`] = like; // the look of the clip that the pause shows
+      if (!like) c[k] = el.type === 'checkbox' ? el.checked
         : k === 'wrap' ? el.value === '1'
         : NUMERIC_KEYS.includes(k) ? num(el.value, Number(el.min), Number(el.max), c[k])
         : k === 'gap' ? (el.value === '' ? '' : num(el.value, 0, 8, ''))
         : k === 'density' ? num(el.value, 0.05, 0.8, 0.25)
         : el.value;
+      if (k === 'second' && c.second === 'alternate') c.hold = Math.max(c.hold, 2 * c.swap); // long enough to see both
+      if (k.startsWith('border_') && $('#dashHint')) $('#dashHint').textContent = dashHint(c);
       if (k === 'start' && SCENE_FRAMES[c.start]) Object.assign(c, {generations: SCENE_FRAMES[c.start], every: 1}); // one loop
       if (isTicker(c) && ['text', 'font', 'gap', 'raise'].includes(k)) { c.custom = false; scheduleTextImage(c); }
       changed({inspector: !live});
@@ -1187,6 +1228,7 @@ function setupInspector() {
     if (b.dataset.transType) {
       return edit(() => setTransitionType(currentTransition(true), b.dataset.transType));
     }
+    if (b.dataset.preset) return edit(() => Object.assign(selClip(), BORDER_PRESETS[b.dataset.preset].settings));
     const i = state.sel.index, act = b.dataset.act;
     if (act === 'left') edit(() => moveClip(i, i - 1));
     else if (act === 'right') edit(() => moveClip(i, i + 1));
@@ -1196,8 +1238,9 @@ function setupInspector() {
       edit(() => { clips().splice(i + 1, 0, copy); state.sel.index = i + 1; });
     } else if (act === 'delete') deleteClip(i);
     else if (act === 'borderForAll' || act === 'invertForAll') edit(() => {
-      const k = act === 'borderForAll' ? 'border' : 'invert', value = lookOf(selClip())[k];
-      clips().forEach(c => { c[k] = value; });
+      const what = act === 'borderForAll' ? 'border' : 'invert'; // with its settings
+      const look = Object.fromEntries(Object.entries(lookOf(selClip())).filter(([k]) => k.startsWith(what)));
+      clips().forEach(c => Object.assign(c, look));
     });
     else if (act === 'reseed') edit(() => { currentTransition(true).seed = randSeed(); });
     else if (act === 'randomize') randomizeLife(selClip());
@@ -1345,6 +1388,8 @@ function setupColor() {
 }
 
 /* ================================================================ keys */
+/** The frame that the preview shows, or showed last before a scrolling text. */
+const hereNow = () => Math.min(state.playing ? pv.idx : state.pausedFrame ?? 0, Math.max(0, (plan?.frames.length || 0) - 1));
 function setupKeys() {
   document.addEventListener('keydown', e => {
     if (e.target.closest('input, select, textarea') || !$('#uploadModal').hidden) return;
@@ -1355,7 +1400,8 @@ function setupKeys() {
     else if (ctrl && k === 'y') redo();
     else if (ctrl && k === 'c') OPS.copy();
     else if (ctrl && k === 'v') OPS.paste();
-    else if (ctrl) handled = false;
+    else if (ctrl && !e.shiftKey && (k === 'arrowleft' || k === 'arrowright')) goToFrame(stepSegment(plan?.segments || [], hereNow(), k === 'arrowright' ? 1 : -1));
+    else if (ctrl || e.altKey) handled = false;
     else if (e.shiftKey && e.key.startsWith('Arrow')) OPS[{ArrowLeft: 'shiftLeft', ArrowRight: 'shiftRight', ArrowUp: 'shiftUp', ArrowDown: 'shiftDown'}[e.key]]();
     else if (k === 'b') setTool('pen');
     else if (k === 'e') setTool('eraser');
@@ -1369,8 +1415,11 @@ function setupKeys() {
     else if (e.key === 'Delete') OPS.clear();
     else if (k === ' ') togglePlay();
     else if (k === 'o') toggleRehearse();
-    else if (drawing && (k === ',' || e.key === 'ArrowLeft')) selectDrawFrame(state.drawFrame - 1);
-    else if (drawing && (k === '.' || e.key === 'ArrowRight')) selectDrawFrame(state.drawFrame + 1);
+    else if (k === 'arrowleft' || k === 'arrowright') goToFrame(stepFrame(hereNow(), k === 'arrowright' ? 1 : -1, plan?.frames.length || 0));
+    else if (k === 'home') goToFrame(0);
+    else if (k === 'end') goToFrame((plan?.frames.length || 1) - 1);
+    else if (drawing && k === ',') selectDrawFrame(state.drawFrame - 1);
+    else if (drawing && k === '.') selectDrawFrame(state.drawFrame + 1);
     else if (drawing && k === 'n') OPS.addFrame();
     else if (drawing && k === 'd') OPS.dupFrame();
     else handled = false;

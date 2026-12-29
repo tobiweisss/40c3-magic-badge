@@ -57,6 +57,33 @@ test('a project survives saving and loading', () => {
   assert.deepEqual(again, p);
 });
 
+test('the former borders become dashes with their settings', () => {
+  const {settings} = INFO.borderPresets.chase, c = M.clipFromJSON({type: 'text', border: 'chase', invert: 'blink'});
+  assert.equal(c.border, 'dashes');
+  for (const [k, v] of Object.entries(settings)) assert.equal(c[k], v);
+  assert.deepEqual(Object.keys(M.lookOf(c)), Object.keys(INFO.lookDefaults));
+  assert.equal(M.clipFromJSON({type: 'text', border: 'ants', border_dash: 7}).border_dash, 7);
+  assert.equal(M.clipFromJSON({type: 'text', border: 'solid'}).border, 'solid');
+});
+
+test('pauses of older projects keep their look', () => {
+  const follows = o => { const c = M.clipFromJSON({type: 'hold', ...o}); return [c.follow_border, c.follow_invert]; };
+  assert.deepEqual(follows({border: 'solid'}), [false, false]);
+  assert.deepEqual(follows({show: 'next'}), [true, true]);
+  const c = M.clipFromJSON({type: 'hold', show: 'next', invert: 'solid', inverted: false});
+  assert.deepEqual([c.follow_border, c.follow_invert, c.invert, 'inverted' in c], [true, false, 'none', false]);
+  assert.deepEqual(follows({follow_border: true}), [true, false]);
+  assert.equal(M.newClip('hold').follow_border, true); // new ones have the look of the clip that they show
+});
+
+test('steps through frames and clips', () => {
+  assert.deepEqual([M.stepFrame(4, 1, 5), M.stepFrame(0, -1, 5), M.stepFrame(2, 1, 5), M.stepFrame(0, 1, 0)], [0, 4, 3, 0]);
+  const segments = [{start: 0, length: 4}, {start: 4, length: 0}, {start: 4, length: 3}, {start: 7, length: 2}];
+  assert.deepEqual([0, 5, 8].map(f => M.stepSegment(segments, f, 1)), [4, 7, 0]);
+  assert.deepEqual([8, 7, 5, 0].map(f => M.stepSegment(segments, f, -1)), [7, 4, 4, 7]);
+  assert.equal(M.stepSegment([], 3, 1), 0);
+});
+
 test('scrolling texts that follow their text are saved without picture', () => {
   const c = M.newClip('ticker');
   assert.equal('image' in M.clipToJSON(c), false);

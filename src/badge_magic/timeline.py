@@ -13,13 +13,19 @@ A timeline is plain JSON so the web app and the CLI share it:
     }
 
 Each clip's "transition" leads into that clip from the previous one. "border" and "invert" of a
-clip set its look (see effects.py). A transition changes one finished picture into the other,
+clip set its look (see effects.py), with settings such as "border_speed" or "invert_blink"
+(LOOK_DEFAULTS). A transition changes one finished picture into the other,
 including their looks; only what both have in common stays in place meanwhile, e.g. the same border.
 
+A "text" clip can have a second text, "text2". With "second": "alternate", both take turns: every
+"swap" frames, while the text stands in its place, jumps, or scrolls through. With "second": "line",
+it is a second line. Two lines need the small font and fill the display, so there is no outline.
+
 A "hold" clip is a pause. It shows the last picture, or with "show": "next" the first picture of what
-follows, in the look of that clip: if it rises from a pile (transitions "rise_..."), this pile, else
-its first frame. With "inverted": false, it is not inverted even if that clip is; the transition
-after the pause then leads from the normal picture or pile to the inverted clip.
+follows: if that rises from a pile (transitions "rise_..."), this pile, else its first frame. With
+"follow_border" and "follow_invert", its look is that of the clip it shows, else its own. If they are
+not set, only pauses that show what follows have the look of that clip. ("inverted": false is an
+older way to say that such a pause is not inverted.)
 
 A "pong" or "snake" clip is a game that plays itself (see games.py). With "ending": "fails" the player
 fails at the end of the clip.
@@ -37,7 +43,10 @@ from collections.abc import Callable
 from functools import lru_cache
 
 from . import effects, games
-from .effects import BORDERS, FALLS, INVERSIONS, OUTLINES, Pixels, join, shifted, to_grid
+from .effects import (
+    BORDER_DIRECTIONS, BORDER_PRESETS, BORDERS, FALLS, INVERSIONS, OUTLINES, Border, Inversion, Pixels, join, shifted,
+    to_grid,
+)  # fmt: skip
 from .font import FONTS, render_letters
 from .patterns import SCENES, life_step, scene
 from .protocol import H, W, Grid
@@ -51,12 +60,19 @@ MAX_TICKER_W = 2000
 RANGES = {
     "gap": (0, 8), "raise": (-3, 3), "step": (1, 8), "hold": (0, 200), "move": (4, 120), "frames": (1, 200),
     "generations": (1, MAX_TOTAL_FRAMES), "every": (1, 8), "skip": (0, 2000), "speed": (1, 8),
-    "transition_frames": (1, 60), "length": (20, MAX_TOTAL_FRAMES), "paddle": (2, 5), "start_length": (2, 20),
+    "transition_frames": (1, 60), "swap": (1, 100), "outline_blink": (2, 60), "border_dash": (1, 50),
+    "border_gap": (1, 50), "border_speed": (0, 8), "border_blink": (2, 60), "invert_blink": (2, 60),
+    "invert_sweep": (8, 120),
+    "length": (20, MAX_TOTAL_FRAMES), "paddle": (2, 5), "start_length": (2, 20),
 }  # fmt: skip
+# Settings of the look: lengths in pixels, border_speed in pixels per frame, the rest in frames per blink or sweep.
+LOOK_DEFAULTS = {"border_dash": 2, "border_gap": 2, "border_speed": 1, "border_direction": "clockwise", "border_blink": 8,
+                 "invert_blink": 8, "invert_sweep": 32}  # fmt: skip
 
 GAMES = ("pong", "snake")
 CLIP_TYPES = ("text", "drawing", "life", "hold", "ticker", *GAMES)
 TICKER_DIRECTIONS = ("left", "right")
+SECOND_TEXTS = ("alternate", "line")
 TEXT_MOTIONS = ("still", "scroll_in", "scroll_through", "typewriter", "run", "jump", "pixels")
 RISES = tuple(f"rise_{kind}" for kind in FALLS)
 TRANSITIONS = ("cut", "wipe", "push", "dissolve", "morph", "juggle", "life", "blinds", "iris", "flash", *FALLS, *RISES)
@@ -106,6 +122,14 @@ def _int(d: dict, key: str, default: int, lo: int, hi: int) -> int:
     return max(lo, min(hi, v))
 
 
+def _float(d: dict, key: str, default: float, lo: float, hi: float) -> float:
+    try:
+        v = float(d.get(key, default))
+    except (TypeError, ValueError, OverflowError):
+        raise ValueError(f"{key} must be a number") from None
+    return max(lo, min(hi, v))
+
+
 def _choice(d: dict, key: str, options: tuple[str, ...]) -> str | None:
     """One of the options, or None if it is not set."""
     value = d.get(key) or "none"
@@ -139,39 +163,80 @@ def _letters(c: dict, text: str, room: int | None = None) -> tuple[list[Pixels],
     return [shifted(letter, 0, -up) for letter in letters], width
 
 
+def _centered(c: dict, text: str, room: int | None) -> tuple[list[Pixels], int, int]:
+    """The letters in the middle of the display, and the text's first column and the one after its last."""
+    letters, width = _letters(c, text[:MAX_TEXT], room)
+    left = (W - width) // 2
+    return [shifted(letter, left) for letter in letters], left, left + width
+
+
+def _two_lines(c: dict, texts: list[str], room: int | None) -> tuple[list[Pixels], int, int]:
+    """Two centered lines of the small font. They fill the display exactly, with one row between them."""
+    c = {**c, "font": "small", "raise": 0}
+    (upper, *a), (lower, *b) = (_centered(c, text, room) for text in texts)
+    return [shifted(p, 0, -3) for p in upper] + [shifted(p, 0, 3) for p in lower], min(a[0], b[0]), max(a[1], b[1])
+
+
 def _text_clip(c: dict, border: bool) -> list[Grid]:
     motion = c.get("motion", "still")
-    style = _choice(c, "outline", OUTLINES)
-    around = 1 if style else 0
-    letters, width = _letters(c, str(c.get("text", ""))[:MAX_TEXT], None if motion == "scroll_through" else W - 2)
-    left = (W - width) // 2
-    letters = [shifted(letter, left) for letter in letters]
-    text = join(letters)
-    step, hold, move = _int(c, "step", 3, *RANGES["step"]), _int(c, "hold", 6, *RANGES["hold"]), _int(c, "move", 24, *RANGES["move"])
-    from_right = _choice(c, "from", TICKER_DIRECTIONS) != "left"
-    start = W - left + around if from_right else -(left + width + around)  # just outside the display
-    towards = -step if from_right else step
-    inset = border + around
-
     if motion not in TEXT_MOTIONS:
         raise ValueError(f"unknown text motion {motion!r}")
-    if motion == "still" or not letters:
-        pictures = [text] * max(1, hold)
-    elif motion == "scroll_in":
-        pictures = [shifted(text, dx) for dx in range(start, 0, towards)] + [text] * (hold + 1)
-    elif motion == "scroll_through":
-        end = -(left + width + around) if from_right else W - left + around
-        pictures = [shifted(text, dx) for dx in range(start, end + towards // step, towards)]
-    elif motion == "typewriter":
-        pictures = [join(letters[: i + 1]) for i in range(len(letters))] + [text] * hold
-    elif motion == "run":
-        pictures = effects.run(letters, hold, move, from_right)
-    elif motion == "jump":
-        pictures = effects.jump(letters, hold, move, inset)
+    second = _choice(c, "second", SECOND_TEXTS)
+    style = _choice(c, "outline", OUTLINES)
+    texts = [str(c.get("text", "")), str(c.get("text2", ""))]
+    room = None if motion == "scroll_through" else W - 2
+    if second == "line":
+        c, style = {**c, "outline": None}, None  # no room for an outline
+        arranged = [_two_lines(c, texts, room)]
+        if motion != "typewriter":
+            arranged[0][0].sort(key=lambda letter: min(letter))  # both lines move together
     else:
-        pictures = effects.pixels(letters, hold, move, inset, random.Random(1))
+        arranged = [_centered(c, text, room) for text in (texts if second else texts[:1])]
+    letters = [a[0] for a in arranged]  # of each text that takes turns
+    left, right = min(a[1] for a in arranged), max(a[2] for a in arranged)
+    whole = [join(ls) for ls in letters]
+    around = 1 if style else 0
+    inset = 0 if second == "line" else border + around
+
+    step, hold, move = _int(c, "step", 3, *RANGES["step"]), _int(c, "hold", 6, *RANGES["hold"]), _int(c, "move", 24, *RANGES["move"])
+    swap = _int(c, "swap", 6, *RANGES["swap"])
+    from_right = _choice(c, "from", TICKER_DIRECTIONS) != "left"
+    start = W - left + around if from_right else -(right + around)  # just outside the display
+    towards = -step if from_right else step
+
+    def turn(frame: int) -> int:
+        """Which text is shown in a frame, if they take turns from frame 0 on."""
+        return frame // swap % len(letters)
+
+    def standing(n: int) -> list[Pixels]:
+        return [whole[turn(i)] for i in range(n)]
+
+    if motion == "still" or not letters[0]:
+        pictures = standing(max(1, hold))
+    elif motion == "scroll_in":
+        pictures = [shifted(whole[0], dx) for dx in range(start, 0, towards)] + standing(hold + 1)
+    elif motion == "scroll_through":
+        end = -(right + around) if from_right else W - left + around
+        pictures = [shifted(whole[turn(i)], dx) for i, dx in enumerate(range(start, end + towards // step, towards))]
+    elif motion == "typewriter":
+        pictures = [join(letters[0][: i + 1]) for i in range(len(letters[0]))] + standing(hold)
+    elif motion == "run":
+        runs = [effects.run(ls, hold, move, from_right) for ls in letters]
+        leaving = move // 2 + hold
+        pictures = runs[0][: move // 2] + standing(hold) + runs[turn(max(0, hold - 1))][leaving:]
+    else:
+        def moved(ls: list[Pixels]) -> list[Pixels]:
+            if not ls:
+                return [set()] * (hold + move)
+            if motion == "jump":
+                return effects.jump(ls, hold, move, inset)
+            return effects.pixels(ls, hold, move, inset, random.Random(1))
+
+        both = [moved(ls) for ls in letters]
+        pictures = [both[turn(i)][i] for i in range(hold + move)]
     if style:
-        pictures = [effects.outline(p, style, i, len(pictures)) for i, p in enumerate(pictures)]
+        blink = _int(c, "outline_blink", 8, *RANGES["outline_blink"])
+        pictures = [effects.outline(p, style, i, len(pictures), blink) for i, p in enumerate(pictures)]
     return [to_grid(p) for p in pictures]
 
 
@@ -431,13 +496,27 @@ def _flash(a: Grid, b: Grid, n: int, flashes: str) -> list[Grid]:
 
 
 # ---------------------------------------------------------------- compile
-Look = tuple[str | None, str | None]  # border and inversion
+Look = tuple[Border | None, Inversion | None]
 Phase = tuple[int, int]  # a frame's number in a run of frames with the same style, and the length of this run
 
 
 def clip_look(c: dict) -> Look:
     """The look that is set for a clip."""
-    return _choice(c, "border", BORDERS), _choice(c, "invert", INVERSIONS)
+    style, invert = _choice(c, "border", (*BORDERS, *BORDER_PRESETS)), _choice(c, "invert", INVERSIONS)
+    c = LOOK_DEFAULTS | BORDER_PRESETS.get(style, {}) | c
+
+    def number(key: str) -> int:
+        return _int(c, key, LOOK_DEFAULTS[key], *RANGES[key])
+
+    border = None
+    if style == "dashes" or style in BORDER_PRESETS:
+        direction = _choice(c, "border_direction", BORDER_DIRECTIONS)
+        speed = _float(c, "border_speed", 1, *RANGES["border_speed"])
+        border = Border("dashes", number("border_dash"), number("border_gap"), -speed if direction == "counterclockwise" else speed)
+    elif style:
+        border = Border(style, blink=number("border_blink") if style == "blink" else 0)
+    period = {"blink": "invert_blink", "wipe": "invert_sweep"}.get(invert)
+    return border, Inversion(invert, number(period) if period else 0) if invert else None
 
 
 def _shared_look(a: Look, b: Look) -> Look:
@@ -459,7 +538,7 @@ def _dressed(picture: Grid, look: Look, without: Look = (None, None), phases: tu
 def _phases(looks: list[Look]) -> list[tuple[Phase, Phase]]:
     """Animated borders and inversions run on smoothly as long as consecutive frames have the same style."""
 
-    def phases(styles: list[str | None]) -> list[Phase]:
+    def phases(styles: list) -> list[Phase]:
         n = len(styles)
         # Start where the style changes, so a style that is used at the end and at the beginning runs on, too.
         first = next((i for i in range(n) if styles[i] != styles[i - 1]), 0)
@@ -486,14 +565,7 @@ class _Compiler:
         for i, c in enumerate(clips, 1):
             if not isinstance(c, dict) or c.get("type") not in CLIP_TYPES:
                 raise ValueError(f"clip {i}: unknown type")
-        self.looks = [clip_look(c) for c in clips]
-        for i in [*reversed(range(len(clips)))] * 2:  # twice, because the first clip follows the last one
-            if self.shows_next(i) and self.following(i):
-                border, invert = self.looks[(i + 1) % len(clips)]
-                if invert and clips[i].get("inverted") is False:
-                    # A pile of an inverted clip that is not inverted itself contains the pixels of the border, too.
-                    border, invert = None if self.following(i)[1] in RISES else border, None
-                self.looks[i] = border, invert
+        self.looks = [self.look(i) for i in range(len(clips))]
         self.bodies: dict = {}
         self.tickers: dict[int, Grid] = {}
 
@@ -502,6 +574,38 @@ class _Compiler:
         if i not in self.tickers:
             self.tickers[i] = ticker_image(self.clips[i])
         return self.tickers[i]
+
+    def look(self, i: int, onward: bool = False, depth: int = 0) -> Look:
+        """The look of clip i. A pause can have that of the clip before or after it, which may be a pause, too.
+
+        `onward`: a pause before this one asks for the look of what follows, so do not go back to it.
+        """
+        c = self.clips[i]
+        own = clip_look(c)
+        ahead = c["type"] == "hold" and self.shows_next(i)
+        if c["type"] != "hold" or ahead and not self.following(i):
+            return own
+        if ahead and c.get("inverted") is False:
+            c, own = c | {"follow_invert": False}, (own[0], None)
+        follow_border, follow_invert = c.get("follow_border", ahead), c.get("follow_invert", ahead)
+        if not follow_border and not follow_invert:
+            return own
+        if depth > len(self.clips):  # there are only pauses
+            return clip_look(self.clips[0])
+        onward = onward or ahead
+        if onward:
+            shown = self.look((i + 1) % len(self.clips), True, depth + 1)
+        elif i == 0:
+            shown = None, None
+        else:
+            shown = self.look(i - 1, False, depth + 1)
+            if self.clips[i - 1]["type"] == "ticker":
+                shown = shown[0], None  # scrolling texts cannot be inverted
+        invert = shown[1] if follow_invert else own[1]
+        border = shown[0] if follow_border else own[0]
+        if ahead and follow_border and invert != shown[1] and self.following(i)[1] in RISES:
+            border = None  # the pile contains the pixels of the border already if the inversion differs
+        return border, invert
 
     def shows_next(self, i: int) -> bool:
         c = self.clips[i]

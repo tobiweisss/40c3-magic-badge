@@ -7,7 +7,7 @@ every option has a label, so the two cannot drift apart.
 
 import random
 
-from .effects import BORDERS, FALLS, INVERSIONS, OUTLINES
+from .effects import BORDER_DIRECTIONS, BORDER_PRESETS, BORDERS, FALLS, INVERSIONS, OUTLINES
 from .font import FONTS
 from .games import ENDINGS, LOSERS
 from .patterns import GOSPER_GUN, SCENES, random_grid
@@ -16,8 +16,8 @@ from .protocol import (
     animation_frames_that_fit,
 )  # fmt: skip
 from .timeline import (
-    CLIP_TYPES, DEFAULT_TRANSITION_FRAMES, MAX_CLIPS, MAX_TEXT, MAX_TICKER_TEXT, RANGES, TEXT_MOTIONS, TRANSITION_OPTIONS,
-    TRANSITIONS,
+    CLIP_TYPES, DEFAULT_TRANSITION_FRAMES, LOOK_DEFAULTS, MAX_CLIPS, MAX_TEXT, MAX_TICKER_TEXT, RANGES, SECOND_TEXTS,
+    TEXT_MOTIONS, TRANSITION_OPTIONS, TRANSITIONS,
 )  # fmt: skip
 
 CLIP_INFO = {
@@ -85,7 +85,10 @@ MOTION_LABELS = {
 MOVES = ("run", "jump", "pixels")  # motions with a duration in frames
 FONT_LABELS = {"normal": "Normal", "bold": "Bold", "large": "Large (capitals)", "small": "Small (capitals)"}
 OUTLINE_LABELS = {"none": "None", "solid": "Solid", "ants": "Marching ants", "blink": "Blinking"}
-BORDER_LABELS = {"none": "None", "solid": "Solid", "ants": "Marching ants", "chase": "Chasing lines", "blink": "Blinking"}
+SECOND_TEXT_LABELS = {"none": "None", "alternate": "Alternates with the first", "line": "Second line (small font)"}
+BORDER_LABELS = {"none": "None", "solid": "Solid", "dashes": "Moving dashes", "blink": "Blinking"}
+BORDER_PRESET_LABELS = {"ants": "Marching ants", "chase": "Chasing lines"}
+BORDER_DIRECTION_LABELS = {"clockwise": "↻ Clockwise", "counterclockwise": "↺ Counterclockwise"}
 INVERSION_LABELS = {"none": "None", "solid": "Whole clip", "blink": "Blinking", "wipe": "Sweeping band"}
 LIFE_START_LABELS = {
     "previous": "Last picture of the previous clip", "own": "Own picture (draw, stamp or random)",
@@ -101,13 +104,14 @@ PAUSE_SHOW_LABELS = {"previous": "How the previous clip ended", "next": "How the
 # Settings of a new clip in the editor (without id, transition and look).
 CLIP_DEFAULTS = {
     "text": {"text": "Hello", "font": "normal", "gap": "", "raise": 0, "outline": "none", "motion": "still",
-             "from": "right", "step": 3, "hold": 8, "move": 24},
+             "from": "right", "step": 3, "hold": 8, "move": 24, "outline_blink": 8, "second": "none", "text2": "",
+             "swap": 6},
     "drawing": {},
     "life": {"start": "previous", "generations": 20, "wrap": True, "every": 1, "skip": 0, "stop_on_repeat": True,
              "backwards": False, "density": 0.25, "seed": ""},
     "ticker": {"text": "Hello badge!", "font": "normal", "gap": "", "raise": 0, "direction": "left", "speed": 4,
                "custom": False},
-    "hold": {"show": "previous", "frames": 6},
+    "hold": {"show": "previous", "frames": 6, "follow_border": True, "follow_invert": True},
     "pong": {"length": 60, "every": 2, "paddle": 3, "net": True, "ending": "fails", "loser": "random", "seed": ""},
     "snake": {"length": 60, "every": 1, "start_length": 4, "ending": "fails", "seed": ""},
 }  # fmt: skip
@@ -163,11 +167,15 @@ def info() -> dict:
         "riseOptionLabels": RISE_OPTION_LABELS,
         "clipInfo": CLIP_INFO,
         "clipDefaults": CLIP_DEFAULTS,
+        "lookDefaults": {"border": "none", "invert": "none"} | LOOK_DEFAULTS,
         "motions": MOTION_LABELS,
         "moves": MOVES,
         "fonts": FONT_LABELS,
         "outlines": OUTLINE_LABELS,
+        "secondTexts": SECOND_TEXT_LABELS,
         "borders": BORDER_LABELS,
+        "borderPresets": {k: {"name": BORDER_PRESET_LABELS[k], "settings": v} for k, v in BORDER_PRESETS.items()},
+        "borderDirections": BORDER_DIRECTION_LABELS,
         "inversions": INVERSION_LABELS,
         "lifeStarts": LIFE_START_LABELS,
         "sceneFrames": {name: frames for name, (_, frames) in SCENES.items()},
@@ -210,7 +218,7 @@ def template(name: str) -> dict:
             return {"type": "text", "text": t, "font": "large", "hold": 10} | extra
 
         def pause(kind, shows):
-            return {"type": "hold", "show": shows, "frames": 2, "transition": _transition(kind)}
+            return CLIP_DEFAULTS["hold"] | {"type": "hold", "show": shows, "frames": 2, "transition": _transition(kind)}
 
         clips = [text("Hello"), pause("sand_slow", "previous"), pause("juggle", "next"),
                  text("Badge", transition=_transition("rise_snow")), pause("snow", "previous"), pause("juggle", "next")]  # fmt: skip
@@ -232,6 +240,9 @@ def check() -> list[str]:
         ("fonts", set(FONTS), set(FONT_LABELS)),
         ("outlines", {"none", *OUTLINES}, set(OUTLINE_LABELS)),
         ("borders", {"none", *BORDERS}, set(BORDER_LABELS)),
+        ("border presets", set(BORDER_PRESETS), set(BORDER_PRESET_LABELS)),
+        ("border directions", set(BORDER_DIRECTIONS), set(BORDER_DIRECTION_LABELS)),
+        ("second texts", {"none", *SECOND_TEXTS}, set(SECOND_TEXT_LABELS)),
         ("inversions", {"none", *INVERSIONS}, set(INVERSION_LABELS)),
         ("motions", set(TEXT_MOTIONS), set(MOTION_LABELS)),
         ("transitions", set(TRANSITIONS), set(TRANSITION_INFO)),

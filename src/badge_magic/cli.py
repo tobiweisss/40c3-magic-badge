@@ -7,7 +7,7 @@ import os
 import sys
 
 from . import timeline as tl
-from .effects import BORDERS, FALLS, INVERSIONS, OUTLINES
+from .effects import BORDER_DIRECTIONS, BORDER_PRESETS, BORDERS, FALLS, INVERSIONS, OUTLINES
 from .font import FONTS
 from .patterns import GOSPER_GUN, SCENES, random_grid
 from .protocol import BRIGHTNESS, H, W, Grid
@@ -15,12 +15,18 @@ from .show import compile_show
 from .uploader import CONNECTIONS, UploadError, upload_to_badge
 
 SPEED = {"text": 7, "life": 6}
+LOOK = ("border", "invert", *tl.LOOK_DEFAULTS)
 
 
 # ---------------------------------------------------------------- shows
 def text_show(args) -> dict:
     clip = {"type": "text", "text": args.text, "font": args.font, "gap": args.gap, "outline": args.outline,
-            "motion": args.motion, "from": args.from_, "hold": args.hold, "move": args.move, "step": args.step}  # fmt: skip
+            "motion": args.motion, "from": args.from_, "hold": args.hold, "move": args.move, "step": args.step,
+            "outline_blink": args.outline_blink, "swap": args.swap}  # fmt: skip
+    if args.alternate is not None:
+        clip |= {"second": "alternate", "text2": args.alternate}
+    elif args.second_line is not None:
+        clip |= {"second": "line", "text2": args.second_line}
     clips, loop = [clip], None
     if args.collapse:
         clips.append({"type": "hold", "frames": 3, "transition": {"type": args.collapse, "seed": args.seed}})
@@ -100,8 +106,20 @@ def parser() -> argparse.ArgumentParser:
     g = common.add_argument_group("show")
     g.add_argument("-s", "--speed", type=int, choices=range(1, 9), help="1 (slow) to 8 (fast)")
     g.add_argument("-b", "--brightness", type=int, choices=sorted(BRIGHTNESS), help="percent (default: 100)")
-    g.add_argument("-B", "--border", choices=BORDERS, help="line around the display")
+    g.add_argument("-B", "--border", choices=(*BORDERS, *BORDER_PRESETS),
+                   help="line around the display; ants and chase are certain dashes")  # fmt: skip
     g.add_argument("-I", "--invert", choices=INVERSIONS, help="swap lit and dark pixels")
+
+    def look(key: str, kind, text: str):
+        g.add_argument(f"--{key.replace('_', '-')}", type=number(*tl.RANGES[key], kind), help=text)
+
+    look("border_dash", int, "pixels of each dash")
+    look("border_gap", int, "pixels between the dashes")
+    look("border_speed", float, "pixels per frame that the dashes move")
+    g.add_argument("--border-direction", choices=BORDER_DIRECTIONS, help="where the dashes move")
+    look("border_blink", int, "frames per blink of the border (default: 8)")
+    look("invert_blink", int, "frames per blink of the inversion (default: 8)")
+    look("invert_sweep", int, "frames per sweep of the inverted band (default: 32)")
     g = common.add_argument_group("upload")
     g.add_argument("-c", "--connection", choices=CONNECTIONS, default="auto",
                    help="auto (default) uses USB if the badge is plugged in, else Bluetooth")  # fmt: skip
@@ -119,6 +137,12 @@ def parser() -> argparse.ArgumentParser:
     c.add_argument("-f", "--font", choices=FONTS, default="large", help="default: large")
     c.add_argument("-g", "--gap", type=number(0, 8), help="columns between letters (default: chosen automatically)")
     c.add_argument("-O", "--outline", choices=OUTLINES, help="draw only a line around the letters")
+    c.add_argument("--outline-blink", type=number(*tl.RANGES["outline_blink"]), default=8,
+                   help="frames per blink of the outline (default: 8)")  # fmt: skip
+    second = c.add_mutually_exclusive_group()
+    second.add_argument("-a", "--alternate", metavar="TEXT", help="a second text that takes turns with the first")
+    second.add_argument("-l", "--second-line", metavar="TEXT", help="a second line (both in the small font)")
+    c.add_argument("--swap", type=number(*tl.RANGES["swap"]), default=6, help="frames until the texts swap (default: 6)")
     c.add_argument("--from", dest="from_", choices=tl.TICKER_DIRECTIONS, default="right", help="side to enter from")
     c.add_argument("-H", "--hold", type=number(0, 200), default=12, help="frames the text stands still (default: 12)")
     c.add_argument("--move", type=number(4, 120), default=24, help="frames for run, jump and pixels (default: 24)")
@@ -153,7 +177,7 @@ def main(argv: list[str] | None = None) -> None:
     show["brightness"] = args.brightness or show.get("brightness", 100)
     try:
         for clip in show["timeline"]["clips"]:
-            clip.update({k: v for k, v in (("border", args.border), ("invert", args.invert)) if v})
+            clip.update({k: v for k in LOOK if (v := getattr(args, k)) is not None})
         compiled = compile_show(show)
         payload = compiled.payload
     except (ValueError, KeyError, TypeError, AttributeError) as e:

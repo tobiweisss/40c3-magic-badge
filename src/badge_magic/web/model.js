@@ -50,9 +50,9 @@ export function validGrid(g, w = W) {
 }
 
 /* ================================================================ clips and shows */
-export const NO_LOOK = {border: 'none', invert: 'none'};
-export const lookOf = c => ({border: c?.border || 'none', invert: c?.invert || 'none'});
-export const showsNext = c => c?.type === 'hold' && c.show === 'next'; // such a pause also has the look of the next clip
+/** Border and inversion of a clip with all their settings. */
+export const lookOf = c => Object.fromEntries(Object.entries(INFO.lookDefaults).map(([k, standard]) => [k, c?.[k] ?? standard]));
+export const showsNext = c => c?.type === 'hold' && c.show === 'next';
 export const isTicker = c => c?.type === 'ticker';
 export const transName = type => (type.startsWith('rise_') ? 'Rise: ' : '') + INFO.transitionInfo[type][1];
 
@@ -60,7 +60,7 @@ export function newTransition(type = 'cut') {
   return {type, direction: 'left', frames: INFO.transitionFrames[type] || 4, seed: randSeed()};
 }
 export function newClip(type) {
-  const c = {id: uid(), type, transition: newTransition('cut'), ...NO_LOOK, ...structuredClone(INFO.clipDefaults[type])};
+  const c = {id: uid(), type, transition: newTransition('cut'), ...INFO.lookDefaults, ...structuredClone(INFO.clipDefaults[type])};
   if (type === 'drawing') c.frames = [blank()];
   if (type === 'life') c.grid = blank();
   if (type === 'ticker') c.image = blank(1, H);
@@ -84,7 +84,13 @@ export function clipToJSON(c) {
 }
 export function clipFromJSON(c) {
   if (!c || !INFO.clipInfo[c.type]) return null;
-  const clip = Object.assign(newClip(c.type), c, {id: c.id || uid()});
+  const preset = INFO.borderPresets[c.border]; // the server knows these names, too, but the editor shows their settings
+  const clip = Object.assign(newClip(c.type), preset?.settings, c, preset && {border: 'dashes'}, {id: c.id || uid()});
+  if (c.type === 'hold') { // from before a pause could choose whether it has the look of the clip that it shows
+    for (const k of ['border', 'invert']) if (!(`follow_${k}` in c)) clip[`follow_${k}`] = showsNext(c) && !c[`own_${k}`];
+    if (showsNext(c) && c.inverted === false) Object.assign(clip, {follow_invert: false, invert: 'none'});
+    delete clip.inverted; delete clip.own_border; delete clip.own_invert;
+  }
   if (c.type === 'drawing') {
     clip.frames = (c.frames || []).map(fromRows).filter(g => validGrid(g));
     if (!clip.frames.length) clip.frames = [blank()];
@@ -125,6 +131,16 @@ export function deserialize(text) {
   else if (Array.isArray(raw?.clips)) s = showFromJSON({timeline: raw});
   else throw new Error('not a Badge Studio project');
   return {version: 4, ledColor: raw.ledColor || '#ff3b30', show: s};
+}
+
+/* ================================================================ moving through the frames */
+/** The frame `step` frames further; after the last one comes the first. */
+export const stepFrame = (frame, step, count) => (count ? (((frame + step) % count) + count) % count : 0);
+/** Where the next clip or transition begins; backwards the current one, or the one before if its first frame is shown. */
+export function stepSegment(segments, frame, dir) {
+  const starts = segments.filter(s => s.length).map(s => s.start);
+  if (!starts.length) return 0;
+  return dir > 0 ? starts.find(s => s > frame) ?? starts[0] : starts.findLast(s => s < frame) ?? starts.at(-1);
 }
 
 /* ================================================================ undo */
