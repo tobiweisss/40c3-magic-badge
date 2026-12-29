@@ -250,6 +250,7 @@ input[type=checkbox] { accent-color: var(--accent); }
 .clip[data-type=ticker] { --seg: #64d2ff; }
 .clip[data-type=pong] { --seg: #ff375f; }
 .clip[data-type=snake] { --seg: #bf5af2; }
+.clip[data-type=generator] { --seg: #ffd60a; }
 .block:hover { border-color: var(--seg); }
 .block.playing { background: color-mix(in srgb, var(--seg) 28%, var(--panel)); }
 .block.selected { outline: 2px solid var(--accent); outline-offset: 0; z-index: 2; }
