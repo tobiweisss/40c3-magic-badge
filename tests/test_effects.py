@@ -204,6 +204,50 @@ def test_a_pause_before_an_inverted_clip_need_not_be_inverted(kind, border):
     assert sum(x != y for row, other in zip(last, text_frame) for x, y in zip(row, other)) <= 12  # nothing flips
 
 
+@pytest.mark.parametrize("motion", ["still", "jump", "pixels"])
+def test_two_texts_take_turns(motion):
+    options = {"motion": motion, "hold": 12, "move": 12}
+    both = plan(text("ABC", second="alternate", text2="WXYZ", swap=5, **options)).frames
+    a, b = (plan(text(content, **options)).frames for content in ("ABC", "WXYZ"))
+    assert both == [(b if i // 5 % 2 else a)[i] for i in range(len(a))]
+
+
+def test_texts_take_turns_while_they_stand():
+    first, second = (plan(text(content)).frames[0] for content in ("ABC", "WXYZ"))
+    pair = {"second": "alternate", "text2": "WXYZ", "swap": 3, "hold": 6, "move": 20}
+    assert plan(text("ABC", motion="scroll_in", **pair)).frames[-7:] == [first] * 3 + [second] * 3 + [first]
+    assert plan(text("ABC", motion="typewriter", **pair)).frames[3:] == [first] * 3 + [second] * 3
+    run = plan(text("ABC", motion="run", **pair)).frames
+    assert run[10:16] == [first] * 3 + [second] * 3
+    assert run[16:] == plan(text("WXYZ", motion="run", hold=6, move=20)).frames[16:]  # the one that stood there last
+
+
+def test_a_longer_second_text_scrolls_through_completely():
+    frames = plan(text("I", motion="scroll_through", step=1, second="alternate", text2="A LONG TEXT", swap=1)).frames
+    assert frames[0] == BLANK and frames[-1] == BLANK and lit(frames[1]) + lit(frames[2]) > 0
+
+
+def test_two_lines_use_the_whole_height():
+    clip = text("HELLO", second="line", text2="WORLD")
+    frame = plan(clip).frames[0]
+    assert any(frame[0]) and any(frame[4]) and not any(frame[5]) and any(frame[6]) and any(frame[10])
+    assert plan(clip | {"font": "large", "raise": 3, "outline": "solid"}).frames[0] == frame  # there is no room for these
+    small = plan(text("HELLO", font="small")).frames[0]
+    assert frame[:5] == small[3:8]
+    typed = plan(clip | {"motion": "typewriter"}).frames
+    assert len(typed) == 13 and not any(map(any, typed[4][6:])) and any(map(any, typed[5][6:]))  # one line after the other
+
+
+@pytest.mark.parametrize("motion", tl.TEXT_MOTIONS)
+@pytest.mark.parametrize("second", tl.SECOND_TEXTS)
+def test_every_motion_works_with_two_texts(motion, second):
+    for a, b in [("", ""), ("HI", ""), ("", "HI"), ("HELLO WORLD, HELLO", "I")]:
+        for border in (None, "solid"):
+            clip = text(a, text2=b, second=second, motion=motion, hold=7, move=9, swap=2, outline="blink", border=border)
+            frames = plan(clip, loop={"type": "wipe"}).frames
+            assert frames and all(len(f) == H and all(len(row) == W for row in f) for f in frames)
+
+
 def test_blinking_goes_on_until_a_transition_begins():
     trans = {"type": "wipe", "frames": 5}
     for hold in range(4, 20):
@@ -217,6 +261,100 @@ def test_borders_run_on_when_the_show_repeats(style):
     split = plan(text(border=style, hold=10), text(hold=5), text(border=style, hold=22)).frames
     whole = plan(text(border=style, hold=32), text(hold=5)).frames
     assert split[15:] + split[:10] == whole[:32]
+
+
+@pytest.mark.parametrize("kind", ["wipe", "rise_snow"])
+def test_a_pause_that_shows_the_next_clip_can_have_its_own_look(kind):
+    def held(**options):
+        clips = [text("ABC"), pause("cut", show="next", frames=2, **options),
+                 text("XYZ", border="solid", transition={"type": kind, "frames": 20})]  # fmt: skip
+        return plan(*clips).frames[3]
+
+    inside = [row[1:-1] for row in held()[1:-1]]
+    assert held(border="blink", invert="solid") == held() and all(ring(held()))  # like the next clip by default
+    assert not any(ring(held(follow_border=False))[:-1]) or kind == "rise_snow"  # its pile lies on the ground
+    dashed = held(follow_border=False, border="dashes")
+    assert ring(dashed) == ring(plan(text(hold=2, border="dashes")).frames[0])
+    turned = held(follow_invert=False, invert="solid")
+    assert lit(turned) > W * H / 2
+    if kind == "wipe":
+        assert not any(ring(turned)) and [[1 - v for v in row[1:-1]] for row in turned[1:-1]] == inside
+
+
+def test_not_inverted_is_an_own_inversion():
+    for border, kind in itertools.product((None, "solid"), ("wipe", "rise_sand")):
+        old, new = (plan(text("ABC"), pause("juggle", show="next", **options),
+                         text("XYZ", border=border, invert="solid", transition={"type": kind})).frames
+                    for options in ({"inverted": False}, {"follow_invert": False}))  # fmt: skip
+        assert old == new
+
+
+def test_a_pause_that_shows_the_previous_clip_can_have_its_look():
+    look, follow = {"border": "dashes", "invert": "solid"}, {"follow_border": True, "follow_invert": True}
+    first = text("ABC", **look)
+    both = [plan(first, pause(**options), pause("sand", **options), text("XYZ")).frames for options in (look, follow)]
+    assert both[0] == both[1]
+    assert plan(first, pause(border="solid")).frames[-1] == plan(text("ABC", border="solid")).frames[0]  # its own
+    mixed = plan(first, pause(border="solid", follow_invert=True)).frames[-1]
+    assert mixed == plan(text("ABC", border="solid", invert="solid")).frames[0]
+    assert plan(pause(**follow), first).frames[0] == BLANK  # nothing comes before
+    ticker = {"type": "ticker", "text": "HI", "border": "dashes", "invert": "solid"}
+    assert lit(plan(ticker, pause(**follow)).frames[0]) < W * H / 2  # scrolling texts are never inverted
+
+
+def test_pauses_find_their_look_through_other_pauses():
+    follow, look = {"follow_border": True, "follow_invert": True}, {"border": "solid", "invert": "solid"}
+    end = plan(text("XYZ", **look)).frames[0]
+    pauses = [pause(show="next", **follow), pause(**follow), pause(show="next", **follow)]
+    assert plan(text("ABC"), *pauses, text("XYZ", transition={"type": "cut"}, **look)).frames[3:] == [end] * 9
+    assert plan(*pauses).frames == [BLANK] * 6  # nothing to find
+
+
+def ring(frame):
+    return [frame[y][x] for x, y in fx.RING]
+
+
+@pytest.mark.parametrize("dash, gap", [(1, 1), (3, 5), (10, 10), (16, 37), (50, 50), (50, 1), (1, 50)])
+def test_dashes_have_about_the_chosen_lengths(dash, gap):
+    pixels = ring(plan(text(border="dashes", border_dash=dash, border_gap=gap, border_speed=0)).frames[0])
+    dashes = sum(a > b for a, b in zip(pixels, pixels[1:] + pixels[:1]))
+    assert dashes == max(1, round(len(pixels) / (dash + gap)))
+    assert abs(sum(pixels) / len(pixels) - dash / (dash + gap)) < 0.06
+
+
+def test_dashes_move_in_the_chosen_direction_at_the_chosen_speed():
+    def after_a_frame(**options):
+        a, b = (ring(f) for f in plan(text(hold=106, border="dashes", border_dash=20, border_gap=33, **options)).frames[:2])
+        return next(d for d in range(-26, 27) if b == a[-d:] + a[:-d]) if a != b else 0
+
+    assert [after_a_frame(border_speed=s) for s in (0, 1, 3)] == [0, 1, 3]
+    assert after_a_frame(border_speed=2, border_direction="counterclockwise") == -2
+
+
+def test_the_former_borders_are_certain_dashes():
+    for name, settings in fx.BORDER_PRESETS.items():
+        assert plan(text(border=name)).frames == plan(text(border="dashes", **settings)).frames
+    assert plan(text(border="ants", border_dash=9)).frames == plan(text(border="dashes", border_dash=9)).frames
+
+
+def test_a_border_stays_during_a_transition_only_with_the_same_settings():
+    def between(speed):
+        change = {"type": "wipe", "frames": 5}
+        clips = text(hold=20, border="dashes"), text(hold=20, border="dashes", border_speed=speed, transition=change)
+        return tl.compile_with_tickers({"timeline": {"clips": list(clips)}})[0][20:25]
+
+    whole = plan(text(hold=45, border="dashes")).frames[20:25]
+    assert [ring(f) for f in between(1)] == [ring(f) for f in whole] != [ring(f) for f in between(3)]
+
+
+@pytest.mark.parametrize("options, key", [({"outline": "blink"}, "outline_blink"), ({"border": "blink"}, "border_blink"),
+                                          ({"invert": "blink"}, "invert_blink"), ({"invert": "wipe"}, "invert_sweep")])  # fmt: skip
+def test_blinking_and_sweeping_speeds(options, key):
+    def repeats_after(every):
+        frames = plan(text(hold=48, **options, **{key: every})).frames
+        return next(n for n in range(1, 49) if frames[n:] + frames[:n] == frames)
+
+    assert [repeats_after(every) for every in (8, 12, 24)] == [8, 12, 24]
 
 
 def test_scrolling_texts_with_a_border_use_the_badge_marquee():
@@ -245,7 +383,7 @@ def test_every_combination_compiles(content):
         assert {v for f in frames for row in f for v in row} <= {0, 1}
 
 
-@pytest.mark.parametrize("key", ["font", "outline", "border", "invert", "from", "motion"])
+@pytest.mark.parametrize("key", ["font", "outline", "border", "invert", "from", "motion", "second"])
 def test_unknown_options_are_refused(key):
     with pytest.raises(ValueError, match="unknown"):
         plan(text(motion="scroll_in") | {key: "sparkles"})
