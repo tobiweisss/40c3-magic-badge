@@ -15,30 +15,30 @@ def test_info_is_json_and_knows_the_limits():
     assert (info["width"], info["height"], info["maxBytes"]) == (W, H, MAX_BYTES)
     assert info["maxAnimationFrames"] == 42 and info["maxShowFrames"] == 123
     assert info["ranges"]["generations"][1] >= info["maxShowFrames"]
-    assert set(info["clipDefaults"]) == set(info["clipInfo"])
+    assert set(info["blockDefaults"]) == set(info["blockInfo"]) and set(info["laneDefaults"]) == set(info["lanes"])
     assert set(info["templates"]) == set(catalogue.TEMPLATES)
 
 
 def test_the_largest_show_fits_into_the_badge():
     frames = catalogue.info()["maxShowFrames"]
-    pause = {"type": "hold", "frames": frames}
-    assert compile_show({"timeline": {"clips": [pause]}}).problems == []
-    assert compile_show({"timeline": {"clips": [pause | {"frames": frames + 1}]}}).problems != []
+    still = {"type": "text", "text": "", "hold": frames}
+    assert compile_show({"timeline": {"blocks": [still]}}).problems == []
+    assert compile_show({"timeline": {"blocks": [still | {"hold": frames + 1}]}}).problems != []
 
 
 @pytest.mark.parametrize("name", catalogue.TEMPLATES)
 def test_templates_make_shows_that_fit(name):
     t = catalogue.template(name)
-    compiled = compile_show({"speed": t["speed"], "timeline": {"clips": t["clips"], "loop": t["loop"]}})
+    compiled = compile_show({"speed": t["speed"], "timeline": {"blocks": t["blocks"]}})
     assert compiled.problems == [] and len(compiled.frames) > 1
 
 
 def test_the_glider_gun_template_loops_seamlessly():
     t = catalogue.template("gun")
-    frames = compile_show({"timeline": {"clips": t["clips"], "loop": None}}).frames
+    frames = compile_show({"timeline": {"blocks": t["blocks"]}}).frames
     assert len(frames) == 30
-    clip = dict(t["clips"][0], generations=60)  # stops where the picture repeats
-    assert compile_show({"timeline": {"clips": [clip]}}).frames == frames
+    clip = dict(t["blocks"][0], generations=60)  # stops where the picture repeats
+    assert compile_show({"timeline": {"blocks": [clip]}}).frames == frames
 
 
 def test_unknown_template():

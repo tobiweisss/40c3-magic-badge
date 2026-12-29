@@ -16,7 +16,6 @@ from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from . import catalogue
-from . import timeline as tl
 from .show import compile_show
 from .uploader import UploadError, find_badges, upload_to_badge
 
@@ -83,16 +82,6 @@ def render(body: dict):
         return compile_show(body.get("show")).to_json()
     except (ValueError, KeyError, TypeError) as e:
         raise HTTPException(400, str(e))
-
-
-@app.post("/api/text-image")
-def text_image(body: dict):
-    """Render text for scrolling messages (same fonts as text clips)."""
-    try:
-        g = tl.ticker_image({**body, "custom": False})
-    except ValueError as e:
-        raise HTTPException(400, str(e)) from e
-    return {"rows": ["".join(map(str, r)) for r in g]}
 
 
 @app.websocket("/api/ws")

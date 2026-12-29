@@ -13,20 +13,18 @@ from .games import ENDINGS, LOSERS
 from .generators import GENERATOR_OPTIONS, GENERATORS
 from .patterns import GOSPER_GUN, SCENES, random_grid
 from .protocol import (
-    ANIMATION_FPS, BRIGHTNESS, FRAME_W, H, MAX_ANIMATION_FRAMES, MAX_BYTES, MAX_MESSAGES, MODES, SCROLL_PPS, W,
-    animation_frames_that_fit,
+    ANIMATION_FPS, BRIGHTNESS, FRAME_W, H, MAX_ANIMATION_FRAMES, MAX_BYTES, MAX_MESSAGES, W, animation_frames_that_fit,
 )  # fmt: skip
 from .timeline import (
-    CLIP_TYPES, DEFAULT_TRANSITION_FRAMES, LOOK_DEFAULTS, MAX_CLIPS, MAX_TEXT, MAX_TICKER_TEXT, RANGES, SECOND_TEXTS,
-    TEXT_MOTIONS, TRANSITION_OPTIONS, TRANSITIONS,
+    BLOCK_TYPES, CHANGES, CONTENT_TYPES, DEFAULT_TRANSITION_FRAMES, LANES, LOOK_DEFAULTS, MAX_BLOCKS, MAX_TEXT, RANGES,
+    RISES, SECOND_TEXTS, TEXT_MOTIONS, TRANSITION_OPTIONS, TRANSITIONS,
 )  # fmt: skip
 
-CLIP_INFO = {
+CONTENT_INFO = {
     "text": {"icon": "Aa", "name": "Text", "color": "#5e9eff"},
     "drawing": {"icon": "✎", "name": "Drawing", "color": "#ff9f0a"},
     "life": {"icon": "✦", "name": "Game of Life", "color": "#30d158"},
     "hold": {"icon": "⏸", "name": "Pause", "color": "#8e8e93"},
-    "ticker": {"icon": "⇠", "name": "Scrolling text", "color": "#64d2ff"},
     "pong": {"icon": "🏓", "name": "Pong", "color": "#ff375f"},
     "snake": {"icon": "🐍", "name": "Snake", "color": "#bf5af2"},
     "generator": {"icon": "❋", "name": "Effect", "color": "#ffd60a"},
@@ -51,13 +49,11 @@ GENERATOR_OPTION_LABELS = {
 }
 # type -> (icon, name, description)
 TRANSITION_INFO = {
-    "cut": ("✂", "Cut", "Switch instantly."),
     "wipe": ("▶", "Wipe", "The new picture wipes over the old one."),
     "push": ("⇥", "Push", "The old picture slides out, the new one slides in."),
     "dissolve": ("▒", "Dissolve", "Random pixels switch over."),
     "morph": ("⤳", "Morph", "Lit pixels travel to their place in the new picture."),
     "juggle": ("🤹", "Juggle", "The pixels hop to their places in the new picture."),
-    "life": ("✦", "Life", "The old picture evolves as Game of Life, then cuts."),
     "blinds": ("☰", "Blinds", "Horizontal stripes switch over."),
     "iris": ("◎", "Iris", "A circle opens to the new picture."),
     "flash": ("✸", "Flash", "An inverted flash between the pictures."),
@@ -69,10 +65,18 @@ TRANSITION_INFO = {
     "rise_snow": ("❅", "Snow", "The new picture freezes out of a puddle."),
 }
 TRANSITION_GROUPS = [
-    ["", ["cut", "wipe", "push", "dissolve", "morph", "juggle", "life", "blinds", "iris", "flash"]],
+    ["Transition", list(CHANGES)],
     ["Collapse", list(FALLS)],
-    ["Resurrection", [f"rise_{kind}" for kind in FALLS]],
+    ["Rise", list(RISES)],
 ]
+_GROUP_COLORS = {"Transition": "#64d2ff", "Collapse": "#d4a373", "Rise": "#ac8e68"}
+# Every block type: icon, name, color, description (transitions only) and group ("Content" or a transition group).
+BLOCK_INFO = {kind: info | {"group": "Content"} for kind, info in CONTENT_INFO.items()} | {
+    kind: {"icon": icon, "name": name, "description": text, "color": _GROUP_COLORS[group], "group": group}
+    for group, kinds in TRANSITION_GROUPS
+    for kind in kinds
+    for icon, name, text in [TRANSITION_INFO[kind]]
+}
 _SIDES = {"top": "Top", "bottom": "Bottom", "left": "Left", "right": "Right", "random": "Everywhere (random)"}
 # Labels of the settings in TRANSITION_OPTIONS: name -> (label, {choice: label})
 TRANSITION_OPTION_LABELS = {
@@ -109,9 +113,10 @@ SECOND_TEXT_LABELS = {"none": "None", "alternate": "Alternates with the first", 
 BORDER_LABELS = {"none": "None", "solid": "Solid", "dashes": "Moving dashes", "blink": "Blinking"}
 BORDER_PRESET_LABELS = {"ants": "Marching ants", "chase": "Chasing lines"}
 BORDER_DIRECTION_LABELS = {"clockwise": "↻ Clockwise", "counterclockwise": "↺ Counterclockwise"}
-INVERSION_LABELS = {"none": "None", "solid": "Whole clip", "blink": "Blinking", "wipe": "Sweeping band"}
+INVERSION_LABELS = {"none": "None", "solid": "Always", "blink": "Blinking", "wipe": "Sweeping band"}
+LANE_LABELS = {"border": "Border", "invert": "Inversion", "blink": "Blink"}
 LIFE_START_LABELS = {
-    "previous": "Last picture of the previous clip", "own": "Own picture (draw, stamp or random)",
+    "previous": "End of the previous block", "own": "Own picture (draw, stamp or random)",
     "squadron": "Gliders: squadron", "crossing": "Gliders: crossing streams", "opposing": "Gliders: opposing streams",
 }  # fmt: skip
 GAME_ENDING_LABELS = {
@@ -119,24 +124,35 @@ GAME_ENDING_LABELS = {
     "snake": {"fails": "The snake crashes", "plays_on": "Keeps playing"},
 }
 LOSER_LABELS = {"random": "Whichever fits best", "left": "Left paddle", "right": "Right paddle"}
-PAUSE_SHOW_LABELS = {"previous": "How the previous clip ended", "next": "How the next clip begins"}
+PAUSE_SHOW_LABELS = {"previous": "End of the previous block", "next": "Start of the next block"}
 
-# Settings of a new clip in the editor (without id, transition and look).
-CLIP_DEFAULTS = {
+
+def _transition_defaults(kind: str) -> dict:
+    options = {key: default for key, (default, _) in TRANSITION_OPTIONS.get(kind, {}).items()}
+    return {"frames": DEFAULT_TRANSITION_FRAMES[kind], "direction": "left", "seed": 1, "margin": 0, "take_looks": False} | options
+
+
+# Settings of a new block in the editor (without id).
+BLOCK_DEFAULTS = {
     "text": {"text": "Hello", "font": "normal", "gap": "", "raise": 0, "outline": "none", "motion": "still",
              "from": "right", "step": 3, "hold": 8, "move": 24, "outline_blink": 8, "second": "none", "text2": "",
-             "swap": 6},
+             "swap": 6, "margin": 0},
     "drawing": {},
     "life": {"start": "previous", "generations": 20, "wrap": True, "every": 1, "skip": 0, "stop_on_repeat": True,
              "backwards": False, "density": 0.25, "seed": ""},
-    "ticker": {"text": "Hello badge!", "font": "normal", "gap": "", "raise": 0, "direction": "left", "speed": 4,
-               "custom": False},
-    "hold": {"show": "previous", "frames": 6, "follow_border": True, "follow_invert": True},
-    "pong": {"length": 60, "every": 2, "paddle": 3, "net": True, "ending": "fails", "loser": "random", "seed": ""},
-    "snake": {"length": 60, "every": 1, "start_length": 4, "ending": "fails", "seed": ""},
-    "generator": {"effect": "matrix", "length": 40, "seed": "",
+    "hold": {"show": "previous", "frames": 6},
+    "pong": {"length": 60, "every": 2, "paddle": 3, "net": True, "ending": "fails", "loser": "random", "seed": "", "margin": 0},
+    "snake": {"length": 60, "every": 1, "start_length": 4, "ending": "fails", "seed": "", "margin": 0},
+    "generator": {"effect": "matrix", "length": 40, "seed": "", "margin": 0,
                   **{k: default for options in GENERATOR_OPTIONS.values() for k, (default, _) in options.items()}},
-}  # fmt: skip
+} | {kind: _transition_defaults(kind) for kind in TRANSITIONS}  # fmt: skip
+# Settings of a new look segment, by lane (without from and to: the whole show).
+_BORDER_KEYS = ("border_dash", "border_gap", "border_speed", "border_direction", "border_blink")
+LANE_DEFAULTS = {
+    "border": {"style": "ants"} | {k: LOOK_DEFAULTS[k] for k in _BORDER_KEYS},
+    "invert": {"style": "solid", "invert_blink": LOOK_DEFAULTS["invert_blink"], "invert_sweep": LOOK_DEFAULTS["invert_sweep"]},
+    "blink": {"blink_every": LOOK_DEFAULTS["blink_every"]},
+}
 DENSITY = (0.05, 0.8)  # share of living cells offered for random pictures
 
 
@@ -172,24 +188,20 @@ def info() -> dict:
         "maxMessages": MAX_MESSAGES,
         "maxAnimationFrames": MAX_ANIMATION_FRAMES,
         "maxShowFrames": animation_frames_that_fit(),
-        "maxClips": MAX_CLIPS,
+        "maxBlocks": MAX_BLOCKS,
         "maxText": MAX_TEXT,
-        "maxTickerText": MAX_TICKER_TEXT,
         "ranges": {k: list(v) for k, v in RANGES.items()} | {"density": list(DENSITY)},
-        "modes": MODES,
         "animationFps": ANIMATION_FPS,
-        "scrollPps": SCROLL_PPS,
         "brightness": sorted(BRIGHTNESS),
         "transitions": TRANSITIONS,
-        "transitionFrames": DEFAULT_TRANSITION_FRAMES,
         "transitionOptions": TRANSITION_OPTIONS,
-        "transitionInfo": TRANSITION_INFO,
         "transitionGroups": TRANSITION_GROUPS,
         "transitionOptionLabels": TRANSITION_OPTION_LABELS,
         "riseOptionLabels": RISE_OPTION_LABELS,
-        "clipInfo": CLIP_INFO,
-        "clipDefaults": CLIP_DEFAULTS,
-        "lookDefaults": {"border": "none", "invert": "none"} | LOOK_DEFAULTS,
+        "blockInfo": BLOCK_INFO,
+        "blockDefaults": BLOCK_DEFAULTS,
+        "lanes": LANE_LABELS,
+        "laneDefaults": LANE_DEFAULTS,
         "motions": MOTION_LABELS,
         "moves": MOVES,
         "fonts": FONT_LABELS,
@@ -231,31 +243,27 @@ def random_picture(density: float, seed: str = "") -> list[str]:
     return ["".join(map(str, row)) for row in grid]
 
 
-def _transition(kind: str, **settings) -> dict:
-    return {"type": kind, "direction": "left", "frames": DEFAULT_TRANSITION_FRAMES.get(kind, 4),
-            "seed": random.randrange(10**9)} | settings  # fmt: skip
+def _block(kind: str, **settings) -> dict:
+    seed = {"seed": random.randrange(10**9)} if kind in TRANSITIONS else {}
+    return {"type": kind} | BLOCK_DEFAULTS[kind] | seed | settings
 
 
 def template(name: str) -> dict:
-    """A ready-made sequence: {"clips", "loop", "speed"}. The web app adds it at the end of the show."""
+    """A ready-made sequence: {"blocks", "speed"}. The web app adds it at the end of the show."""
     if name == "sand":
-        def text(t, **extra):
-            return {"type": "text", "text": t, "font": "large", "hold": 10} | extra
+        def text(t):
+            return _block("text", text=t, font="large", hold=10)
 
-        def pause(kind, shows):
-            return CLIP_DEFAULTS["hold"] | {"type": "hold", "show": shows, "frames": 2, "transition": _transition(kind)}
-
-        clips = [text("Hello"), pause("sand_slow", "previous"), pause("juggle", "next"),
-                 text("Badge", transition=_transition("rise_snow")), pause("snow", "previous"), pause("juggle", "next")]  # fmt: skip
-        return {"clips": clips, "loop": _transition("rise_sand_slow"), "speed": 7}
+        blocks = [text("Hello"), _block("sand_slow"), _block("juggle"), _block("rise_snow"),
+                  text("Badge"), _block("snow"), _block("juggle"), _block("rise_sand_slow")]  # fmt: skip
+        return {"blocks": blocks, "speed": 7}
     if name == "life":
-        return {"clips": [{"type": "life", "start": "own", "grid": random_picture(0.25), "generations": 40}], "loop": None, "speed": 5}
+        return {"blocks": [_block("life", start="own", grid=random_picture(0.25), generations=40)], "speed": 5}
     if name in SCENES:
-        return {"clips": [{"type": "life", "start": name, "generations": SCENES[name][1]}], "loop": None, "speed": 7}
+        return {"blocks": [_block("life", start=name, generations=SCENES[name][1])], "speed": 7}
     if name == "gun":
         grid = ["".join("1" if (x - 1, y) in GOSPER_GUN else "0" for x in range(W)) for y in range(H)]
-        clip = {"type": "life", "start": "own", "grid": grid, "generations": 30, "wrap": False, "skip": 120}
-        return {"clips": [clip], "loop": None, "speed": 3}
+        return {"blocks": [_block("life", start="own", grid=grid, generations=30, wrap=False, skip=120)], "speed": 3}
     raise ValueError(f"unknown template {name!r}")
 
 
@@ -271,14 +279,16 @@ def check() -> list[str]:
         ("inversions", {"none", *INVERSIONS}, set(INVERSION_LABELS)),
         ("motions", set(TEXT_MOTIONS), set(MOTION_LABELS)),
         ("transitions", set(TRANSITIONS), set(TRANSITION_INFO)),
+        ("lanes", set(LANES), set(LANE_LABELS) & set(LANE_DEFAULTS)),
         ("transition groups", set(TRANSITIONS), {k for _, kinds in TRANSITION_GROUPS for k in kinds}),
         ("life starts", {"previous", "own", *SCENES}, set(LIFE_START_LABELS)),
         ("pong endings", set(ENDINGS), set(GAME_ENDING_LABELS["pong"])),
         ("snake endings", set(ENDINGS), set(GAME_ENDING_LABELS["snake"])),
         ("losers", set(LOSERS), set(LOSER_LABELS)),
         ("generators", set(GENERATORS), set(GENERATOR_INFO)),
-        ("clip types", set(CLIP_TYPES), set(CLIP_INFO)),
-        ("clip defaults", set(CLIP_TYPES), set(CLIP_DEFAULTS) | {"drawing"}),
+        ("content types", set(CONTENT_TYPES), set(CONTENT_INFO)),
+        ("block types", set(BLOCK_TYPES), set(BLOCK_INFO)),
+        ("block defaults", set(BLOCK_TYPES), set(BLOCK_DEFAULTS)),
     ]
     out = [f"{name}: {sorted(a ^ b)}" for name, a, b in pairs if a != b]
     for kind, options in GENERATOR_OPTIONS.items():

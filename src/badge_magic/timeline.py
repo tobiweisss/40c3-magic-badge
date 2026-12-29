@@ -1,38 +1,48 @@
-"""Compile a timeline of clips and transitions into animation frames.
+"""Compile a timeline of blocks and look lanes into animation frames.
 
 A timeline is plain JSON so the web app and the CLI share it:
 
     {
-      "clips": [
+      "blocks": [
         {"type": "text", "text": "Hello", "motion": "scroll_in", "hold": 6},
-        {"type": "life", "start": "previous", "generations": 20,
-         "transition": {"type": "dissolve", "frames": 5}},
+        {"type": "sand_slow", "frames": 14},
+        {"type": "juggle", "frames": 16},
+        {"type": "rise_snow", "frames": 14},
+        {"type": "text", "text": "Badge"},
         ...
       ],
-      "loop": {"type": "sand"}          # optional: last frame back to the first
+      "looks": {
+        "border": [{"style": "ants", "from": {"block": 0}, "to": {"block": 2, "offset": -4}}],
+        "invert": [{"style": "blink", "invert_blink": 8, "from": {"block": 4}}],
+        "blink": []
+      }
     }
 
-Each clip's "transition" leads into that clip from the previous one. "border" and "invert" of a
-clip set its look (see effects.py), with settings such as "border_speed" or "invert_blink"
-(LOOK_DEFAULTS). A transition changes one finished picture into the other,
-including their looks; only what both have in common stays in place meanwhile, e.g. the same border.
+Every block has a start and an end picture (see CONTEXT.md). Most blocks make both themselves.
+Some take one from a neighbour: a collapse ("sand", ...) starts with the end of the previous block
+and leaves a pile; a rise ("rise_sand", ...) begins with the pile of the next block's start and leads
+into it; the other transitions lead from the previous end into the next start; a pause ("hold") shows
+the previous end, or with "show": "next" the next start; Game of Life with "start": "previous" goes on
+from the previous end. The timeline loops, so the block after the last one is the first. Bindings may
+chain, but a chain that goes round in a circle cannot be resolved: such a block gets a blank picture
+and its segment an "issue".
 
-A "text" clip can have a second text, "text2". With "second": "alternate", both take turns: every
+Games, effects, collapses, rises, juggling and jumping texts play in a playing field: the display
+minus "margin" pixels on each side.
+
+Looks are drawn over the finished frames by lanes of segments that do not overlap (a later one wins).
+A segment's "from" is the start of a block, its "to" the end of one, each shifted by "offset" frames;
+without them it reaches to the start or end of the show. A transition with "take_looks" makes the
+looks at its start and end part of its pictures (e.g. the border falls with the sand); the border and
+inversion lanes are not drawn over it then.
+
+A "text" block can have a second text, "text2". With "second": "alternate", both take turns: every
 "swap" frames, while the text stands in its place, jumps, or scrolls through. With "second": "line",
 it is a second line. Two lines need the small font and fill the display, so there is no outline.
 
-A "hold" clip is a pause. It shows the last picture, or with "show": "next" the first picture of what
-follows: if that rises from a pile (transitions "rise_..."), this pile, else its first frame. With
-"follow_border" and "follow_invert", its look is that of the clip it shows, else its own. If they are
-not set, only pauses that show what follows have the look of that clip. ("inverted": false is an
-older way to say that such a pause is not inverted.)
-
-A "pong" or "snake" clip is a game that plays itself (see games.py). With "ending": "fails" the player
-fails at the end of the clip. A "generator" clip makes Matrix rain, a starfield, fireworks or an
+A "pong" or "snake" block is a game that plays itself (see games.py). With "ending": "fails" the player
+fails at the end of the block. A "generator" block makes Matrix rain, a starfield, fireworks or an
 equalizer that loops without a jump (see generators.py).
-
-A "ticker" clip is a scrolling text that the badge scrolls by itself (no frame limit).
-It becomes its own badge message, so transitions into and out of it are always cuts.
 
 A show is a timeline plus playback settings; show.py compiles it into badge messages.
 """
@@ -42,6 +52,7 @@ import math
 import random
 from collections.abc import Callable
 from functools import lru_cache
+from typing import NamedTuple
 
 from . import effects, games, generators
 from .effects import (
@@ -52,11 +63,9 @@ from .font import FONTS, render_letters
 from .patterns import SCENES, life_step, scene
 from .protocol import H, W, Grid
 
-MAX_CLIPS = 40
+MAX_BLOCKS = 60
 MAX_TOTAL_FRAMES = 400  # generous editing limit; the badge itself plays fewer
 MAX_TEXT = 200
-MAX_TICKER_TEXT = 500
-MAX_TICKER_W = 2000
 # Number settings: name -> (lowest, highest). The web app offers the same ranges.
 RANGES = {
     "gap": (0, 8), "raise": (-3, 3), "step": (1, 8), "hold": (0, 200), "move": (4, 120), "frames": (1, 200),
@@ -64,23 +73,26 @@ RANGES = {
     "transition_frames": (1, 60), "swap": (1, 100), "outline_blink": (2, 60), "border_dash": (1, 50),
     "border_gap": (1, 50), "border_speed": (0, 8), "border_blink": (2, 60), "invert_blink": (2, 60),
     "invert_sweep": (8, 120),
-    "length": (20, MAX_TOTAL_FRAMES), "paddle": (2, 5), "start_length": (2, 20),
+    "length": (20, MAX_TOTAL_FRAMES), "paddle": (2, 5), "start_length": (2, 20), "margin": (0, 3),
+    "offset": (-MAX_TOTAL_FRAMES, MAX_TOTAL_FRAMES), "blink_every": (2, 60),
 }  # fmt: skip
-# Settings of the look: lengths in pixels, border_speed in pixels per frame, the rest in frames per blink or sweep.
+# Settings of look segments: lengths in pixels, border_speed in pixels per frame, the rest in frames per blink or sweep.
 LOOK_DEFAULTS = {"border_dash": 2, "border_gap": 2, "border_speed": 1, "border_direction": "clockwise", "border_blink": 8,
-                 "invert_blink": 8, "invert_sweep": 32}  # fmt: skip
+                 "invert_blink": 8, "invert_sweep": 32, "blink_every": 8}  # fmt: skip
+LANES = ("border", "invert", "blink")
 
 GAMES = ("pong", "snake")
 MADE = (*GAMES, "generator")  # clips that make their frames by themselves from a few settings
-CLIP_TYPES = ("text", "drawing", "life", "hold", "ticker", *MADE)
-TICKER_DIRECTIONS = ("left", "right")
+CONTENT_TYPES = ("text", "drawing", "life", "hold", *MADE)
+SIDES = ("left", "right")  # where a text comes from
 SECOND_TEXTS = ("alternate", "line")
 TEXT_MOTIONS = ("still", "scroll_in", "scroll_through", "typewriter", "run", "jump", "pixels")
 RISES = tuple(f"rise_{kind}" for kind in FALLS)
-TRANSITIONS = ("cut", "wipe", "push", "dissolve", "morph", "juggle", "life", "blinds", "iris", "flash", *FALLS, *RISES)
-LEAVES_PICTURE = (*FALLS, "life")  # a pause that shows the last picture shows what these leave, e.g. a pile
+CHANGES = ("wipe", "push", "dissolve", "morph", "juggle", "blinds", "iris", "flash")  # from the previous into the next
+TRANSITIONS = (*CHANGES, *FALLS, *RISES)
+BLOCK_TYPES = (*CONTENT_TYPES, *TRANSITIONS)
 DIRECTIONS = ("left", "right", "up", "down")
-DEFAULT_TRANSITION_FRAMES = {"wipe": 5, "push": 5, "dissolve": 5, "morph": 6, "juggle": 16, "life": 6, "blinds": 4,
+DEFAULT_TRANSITION_FRAMES = {"wipe": 5, "push": 5, "dissolve": 5, "morph": 6, "juggle": 16, "blinds": 4,
                              "iris": 5, "flash": 2, "sand": 12, "sand_slow": 14, "snow": 14,
                              "rise_sand": 12, "rise_sand_slow": 14, "rise_snow": 14}  # fmt: skip
 
@@ -179,7 +191,7 @@ def _two_lines(c: dict, texts: list[str], room: int | None) -> tuple[list[Pixels
     return [shifted(p, 0, -3) for p in upper] + [shifted(p, 0, 3) for p in lower], min(a[0], b[0]), max(a[1], b[1])
 
 
-def _text_clip(c: dict, border: bool) -> list[Grid]:
+def _text_block(c: dict, margin: int) -> list[Grid]:
     motion = c.get("motion", "still")
     if motion not in TEXT_MOTIONS:
         raise ValueError(f"unknown text motion {motion!r}")
@@ -198,11 +210,11 @@ def _text_clip(c: dict, border: bool) -> list[Grid]:
     left, right = min(a[1] for a in arranged), max(a[2] for a in arranged)
     whole = [join(ls) for ls in letters]
     around = 1 if style else 0
-    inset = 0 if second == "line" else border + around
+    inset = 0 if second == "line" else margin + around
 
     step, hold, move = _int(c, "step", 3, *RANGES["step"]), _int(c, "hold", 6, *RANGES["hold"]), _int(c, "move", 24, *RANGES["move"])
     swap = _int(c, "swap", 6, *RANGES["swap"])
-    from_right = _choice(c, "from", TICKER_DIRECTIONS) != "left"
+    from_right = _choice(c, "from", SIDES) != "left"
     start = W - left + around if from_right else -(right + around)  # just outside the display
     towards = -step if from_right else step
 
@@ -242,22 +254,8 @@ def _text_clip(c: dict, border: bool) -> list[Grid]:
     return [to_grid(p) for p in pictures]
 
 
-def ticker_image(c: dict) -> Grid:
-    """Picture of a ticker clip: a hand-edited image, or the rendered text."""
-    rows = c.get("image")
-    if c.get("custom") and rows:
-        if not isinstance(rows, list) or len(rows) != H or not rows[0] or len(rows[0]) > MAX_TICKER_W or any(
-            not isinstance(r, str) or len(r) != len(rows[0]) or set(r) - {"0", "1"} for r in rows
-        ):
-            raise ValueError(f"a ticker picture must be {H} equal-length strings of '0'/'1'")
-        return [[int(ch) for ch in r] for r in rows]
-    letters, width = _letters({**c, "outline": None}, str(c.get("text", ""))[:MAX_TICKER_TEXT])
-    lit = join(letters)
-    return [[int((x, y) in lit) for x in range(max(1, width))] for y in range(H)]
-
-
 # ---------------------------------------------------------------- life
-def _life_clip(c: dict, previous: Grid | None) -> list[Grid]:
+def _life_block(c: dict, previous: Grid | None) -> list[Grid]:
     start = c.get("start", "own")
     if start not in ("own", "previous", *SCENES):
         raise ValueError(f"unknown start {start!r}")
@@ -276,7 +274,7 @@ def _life_clip(c: dict, previous: Grid | None) -> list[Grid]:
             p = 60  # hidden border so patterns can leave the view
             side, above = [0] * p, [[0] * (W + 2 * p)] * p
             grid = above + [side + row + side for row in grid] + above
-    for _ in range(skip or (every if from_previous else 0)):  # the previous clip has shown the start already
+    for _ in range(skip or (every if from_previous else 0)):  # the previous block has shown the start already
         grid = life_step(grid, wrap)
     frames, seen = [], set()
     while True:
@@ -297,26 +295,25 @@ def _life_clip(c: dict, previous: Grid | None) -> list[Grid]:
 GAME_SETTINGS = ("type", "length", "every", "paddle", "net", "ending", "loser", "seed", "start_length")
 
 
-def _made_clip(c: dict, border: bool) -> list[Grid]:
-    """A game that plays itself or a generator; with a border, inside it. Fast if its settings have not changed,
+def _made_block(c: dict, margin: int) -> list[Grid]:
+    """A game that plays itself or a generator, in its playing field. Fast if its settings have not changed,
     since every edit compiles the whole show again. The frames must not be modified."""
     if c["type"] == "generator":
         kind = c.get("effect", "matrix")
         keys = ("type", "effect", "length", "seed", *generators.GENERATOR_OPTIONS.get(kind, ()))
     else:
         keys = GAME_SETTINGS
-    return list(_remembered_clip(json.dumps({k: c.get(k) for k in keys if k in c}, sort_keys=True), border))
+    return list(_remembered_block(json.dumps({k: c.get(k) for k in keys if k in c}, sort_keys=True), margin))
 
 
 @lru_cache(maxsize=64)
-def _remembered_clip(settings: str, border: bool) -> list[Grid]:
+def _remembered_block(settings: str, inset: int) -> list[Grid]:
     c = json.loads(settings)
     if c["type"] == "generator":
-        return generators.generate(c, _int(c, "length", 40, *RANGES["length"]), int(border))
+        return generators.generate(c, _int(c, "length", 40, *RANGES["length"]), inset)
     _choice(c, "ending", games.ENDINGS)
     length = _int(c, "length", 60, *RANGES["length"])
     every = _int(c, "every", 1, *RANGES["every"])
-    inset = int(border)
     if c["type"] == "pong":
         _choice(c, "loser", games.LOSERS)
         return games.pong(c, length, every, inset, paddle=_int(c, "paddle", 3, *RANGES["paddle"]), net=bool(c.get("net", True)))
@@ -343,15 +340,13 @@ def transition_options(t: dict, kind: str) -> dict[str, str]:
 
 
 def transition(t: dict, a: Grid, b: Grid, inset: int = 0) -> list[Grid]:
-    """Frames strictly between a (last frame before) and b (first frame after).
+    """Frames strictly between a (the previous end) and b (the next start).
 
-    Pictures collapse and rise inside a border of `inset` pixels.
+    Pictures collapse, rise and juggle inside a margin of `inset` pixels.
     """
-    kind = t.get("type", "cut")
+    kind = t.get("type")
     if kind not in TRANSITIONS:
         raise ValueError(f"unknown transition {kind!r}")
-    if kind == "cut":
-        return []
     n = _int(t, "frames", DEFAULT_TRANSITION_FRAMES[kind], *RANGES["transition_frames"])
     direction = t.get("direction", "left")
     if direction not in DIRECTIONS:
@@ -383,11 +378,6 @@ def transition(t: dict, a: Grid, b: Grid, inset: int = 0) -> list[Grid]:
         if not _lit(a) or not _lit(b):
             return transition({**t, "type": "dissolve"}, a, b)
         return _morph(a, b, ts, options["path"], options["timing"] == "one_by_one")
-    if kind == "life":
-        out = [life_step(a, True)]
-        while len(out) < n:
-            out.append(life_step(out[-1], True))
-        return out
     if kind == "blinds":
         width = int(options["width"])
         vertical = options["stripes"] == "vertical"
@@ -503,248 +493,244 @@ def _flash(a: Grid, b: Grid, n: int, flashes: str) -> list[Grid]:
     return out
 
 
-# ---------------------------------------------------------------- compile
-Look = tuple[Border | None, Inversion | None]
+# ---------------------------------------------------------------- looks
+class Blink(NamedTuple):
+    every: int  # frames from one blink to the next
+
+
+Look = tuple[Border | None, Inversion | None, Blink | None]  # one per lane
 Phase = tuple[int, int]  # a frame's number in a run of frames with the same style, and the length of this run
+NO_LOOK: Look = (None, None, None)
 
 
-def clip_look(c: dict) -> Look:
-    """The look that is set for a clip."""
-    style, invert = _choice(c, "border", (*BORDERS, *BORDER_PRESETS)), _choice(c, "invert", INVERSIONS)
-    c = LOOK_DEFAULTS | BORDER_PRESETS.get(style, {}) | c
-
-    def number(key: str) -> int:
-        return _int(c, key, LOOK_DEFAULTS[key], *RANGES[key])
-
-    border = None
+def border_style(seg: dict) -> Border | None:
+    """The border a look segment draws."""
+    style = _choice(seg, "style", (*BORDERS, *BORDER_PRESETS))
+    seg = LOOK_DEFAULTS | BORDER_PRESETS.get(style, {}) | seg
     if style == "dashes" or style in BORDER_PRESETS:
-        direction = _choice(c, "border_direction", BORDER_DIRECTIONS)
-        speed = _float(c, "border_speed", 1, *RANGES["border_speed"])
-        border = Border("dashes", number("border_dash"), number("border_gap"), -speed if direction == "counterclockwise" else speed)
-    elif style:
-        border = Border(style, blink=number("border_blink") if style == "blink" else 0)
-    period = {"blink": "invert_blink", "wipe": "invert_sweep"}.get(invert)
-    return border, Inversion(invert, number(period) if period else 0) if invert else None
+        direction = _choice(seg, "border_direction", BORDER_DIRECTIONS)
+        speed = _float(seg, "border_speed", 1, *RANGES["border_speed"])
+        dash, gap = (_int(seg, k, LOOK_DEFAULTS[k], *RANGES[k]) for k in ("border_dash", "border_gap"))
+        return Border("dashes", dash, gap, -speed if direction == "counterclockwise" else speed)
+    if style == "blink":
+        return Border(style, blink=_int(seg, "border_blink", 8, *RANGES["border_blink"]))
+    return Border(style) if style else None
 
 
-def _shared_look(a: Look, b: Look) -> Look:
-    """What stays in place during a transition. A border is inverted, too, so it cannot stay if the inversion changes."""
-    if a[1] != b[1]:
-        return None, None
-    return a[0] if a[0] == b[0] else None, a[1]
+def inversion_style(seg: dict) -> Inversion | None:
+    style = _choice(seg, "style", INVERSIONS)
+    period = {"blink": "invert_blink", "wipe": "invert_sweep"}.get(style)
+    return Inversion(style, _int(seg, period, LOOK_DEFAULTS[period], *RANGES[period]) if period else 0) if style else None
 
 
-def _dressed(picture: Grid, look: Look, without: Look = (None, None), phases: tuple[Phase, Phase] = ((0, 1), (0, 1))) -> Grid:
-    """Draw the border and the inversion into a picture, except for those in `without`."""
-    if look[0] != without[0] and look[0]:
-        picture = effects.with_border(picture, look[0], *phases[0])
-    if look[1] != without[1] and look[1]:
-        picture = effects.inverted(picture, look[1], *phases[1])
+def blink_style(seg: dict) -> Blink:
+    return Blink(_int(seg, "blink_every", 8, *RANGES["blink_every"]))
+
+
+LANE_STYLES = {"border": border_style, "invert": inversion_style, "blink": blink_style}
+
+
+def _anchor(seg: dict, key: str, spans: list[tuple[int, int]], total: int) -> int:
+    """The frame at which a segment begins ("from") or ends ("to", exclusive)."""
+    where = seg.get(key)
+    if where is None:
+        return 0 if key == "from" else total
+    if not isinstance(where, dict):
+        raise ValueError(f"a look segment's {key} must be an object")
+    i = _int(where, "block", 0, 0, len(spans) - 1)
+    start, length = spans[i]
+    return max(0, min(total, (start if key == "from" else start + length) + _int(where, "offset", 0, *RANGES["offset"])))
+
+
+def _phases(styles: list) -> list[Phase]:
+    """Animated looks run on smoothly as long as consecutive frames have the same style, also across the loop."""
+    n = len(styles)
+    # Start where the style changes, so a style that is used at the end and at the beginning runs on, too.
+    first = next((i for i in range(n) if styles[i] != styles[i - 1]), 0)
+    out: list[Phase] = [(0, 1)] * n
+    i = 0
+    while i < n:
+        length = 1
+        while i + length < n and styles[(first + i + length) % n] == styles[(first + i) % n]:
+            length += 1
+        for k in range(length):
+            out[(first + i + k) % n] = k, length
+        i += length
+    return out
+
+
+def _dressed(picture: Grid, look: Look, phases: tuple[Phase, Phase, Phase]) -> Grid:
+    """Draw the looks into a picture."""
+    border, inversion, blink = look
+    if border:
+        picture = effects.with_border(picture, border, *phases[0])
+    if inversion:
+        picture = effects.inverted(picture, inversion, *phases[1])
+    if blink:
+        picture = effects.blinked(picture, blink.every, *phases[2])
     return picture
 
 
-def _phases(looks: list[Look]) -> list[tuple[Phase, Phase]]:
-    """Animated borders and inversions run on smoothly as long as consecutive frames have the same style."""
+# ---------------------------------------------------------------- compile
+class _Circle(Exception):
+    """A block waits for itself through its bindings."""
 
-    def phases(styles: list) -> list[Phase]:
-        n = len(styles)
-        # Start where the style changes, so a style that is used at the end and at the beginning runs on, too.
-        first = next((i for i in range(n) if styles[i] != styles[i - 1]), 0)
-        out: list[Phase] = [(0, 1)] * n
-        i = 0
-        while i < n:
-            length = 1
-            while i + length < n and styles[(first + i + length) % n] == styles[(first + i) % n]:
-                length += 1
-            for k in range(length):
-                out[(first + i + k) % n] = k, length
-            i += length
-        return out
 
-    return list(zip(phases([border for border, _ in looks]), phases([invert for _, invert in looks])))
+def needs(b: dict) -> tuple[bool, bool]:
+    """Whether a block takes the previous block's end, and whether it takes the next block's start."""
+    kind = b["type"]
+    if kind in FALLS:
+        return True, False
+    if kind in RISES:
+        return False, True
+    if kind in CHANGES:
+        return True, True
+    if kind == "hold":
+        shows = _choice(b, "show", ("previous", "next")) or "previous"
+        return shows == "previous", shows == "next"
+    return kind == "life" and b.get("start") == "previous", False
 
 
 class _Compiler:
     def __init__(self, show: dict):
-        self.timeline = show["timeline"]
-        self.clips = clips = self.timeline.get("clips", [])
-        if not isinstance(clips, list) or not 1 <= len(clips) <= MAX_CLIPS:
-            raise ValueError(f"a timeline needs 1..{MAX_CLIPS} clips")
-        for i, c in enumerate(clips, 1):
-            if not isinstance(c, dict) or c.get("type") not in CLIP_TYPES:
-                raise ValueError(f"clip {i}: unknown type")
-        self.looks = [self.look(i) for i in range(len(clips))]
+        timeline = show["timeline"]
+        self.blocks = blocks = timeline.get("blocks", [])
+        if not isinstance(blocks, list) or not 1 <= len(blocks) <= MAX_BLOCKS:
+            raise ValueError(f"a timeline needs 1..{MAX_BLOCKS} blocks")
+        for i, b in enumerate(blocks, 1):
+            if not isinstance(b, dict) or b.get("type") not in BLOCK_TYPES:
+                raise ValueError(f"block {i}: unknown type")
+        lanes = timeline.get("looks") or {}
+        if not isinstance(lanes, dict) or set(lanes) - set(LANES):
+            raise ValueError(f"looks must have the lanes {', '.join(LANES)}")
+        self.lanes: dict[str, list[tuple[dict, object]]] = {}
+        for lane in LANES:
+            segments = lanes.get(lane) or []
+            if not isinstance(segments, list) or not all(isinstance(seg, dict) for seg in segments):
+                raise ValueError(f"the {lane} lane must be a list of segments")
+            self.lanes[lane] = [(seg, LANE_STYLES[lane](seg)) for seg in segments]
         self.bodies: dict = {}
-        self.tickers: dict[int, Grid] = {}
 
-    def ticker(self, i: int) -> Grid:
-        """The picture of ticker clip i, rendered once per compile."""
-        if i not in self.tickers:
-            self.tickers[i] = ticker_image(self.clips[i])
-        return self.tickers[i]
+    def takes_looks(self, i: int) -> bool:
+        b = self.blocks[i]
+        return b["type"] in TRANSITIONS and bool(b.get("take_looks"))
 
-    def look(self, i: int, onward: bool = False, depth: int = 0) -> Look:
-        """The look of clip i. A pause can have that of the clip before or after it, which may be a pause, too.
+    def run(self, known: tuple | None) -> tuple[list[list[Grid]], dict[int, str]]:
+        """The frames of each block without looks, and the blocks whose bindings go round in a circle.
+        `known`: the spans and the looks of each frame found by the run before, for blocks that take looks along."""
+        self.known, self.done, self.waiting, self.issues = known, {}, set(), {}
+        self.asking: list[tuple[int, str]] = []  # blocks waiting for a neighbour, and for which one
+        return [self.frames(i) for i in range(len(self.blocks))], self.issues
 
-        `onward`: a pause before this one asks for the look of what follows, so do not go back to it.
-        """
-        c = self.clips[i]
-        own = clip_look(c)
-        ahead = c["type"] == "hold" and self.shows_next(i)
-        if c["type"] != "hold" or ahead and not self.following(i):
-            return own
-        if ahead and c.get("inverted") is False:
-            c, own = c | {"follow_invert": False}, (own[0], None)
-        follow_border, follow_invert = c.get("follow_border", ahead), c.get("follow_invert", ahead)
-        if not follow_border and not follow_invert:
-            return own
-        if depth > len(self.clips):  # there are only pauses
-            return clip_look(self.clips[0])
-        onward = onward or ahead
-        if onward:
-            shown = self.look((i + 1) % len(self.clips), True, depth + 1)
-        elif i == 0:
-            shown = None, None
-        else:
-            shown = self.look(i - 1, False, depth + 1)
-            if self.clips[i - 1]["type"] == "ticker":
-                shown = shown[0], None  # scrolling texts cannot be inverted
-        invert = shown[1] if follow_invert else own[1]
-        border = shown[0] if follow_border else own[0]
-        if ahead and follow_border and invert != shown[1] and self.following(i)[1] in RISES:
-            border = None  # the pile contains the pixels of the border already if the inversion differs
-        return border, invert
+    def frames(self, i: int) -> list[Grid]:
+        if i in self.done:
+            return self.done[i]
+        if i in self.waiting:  # every block from i on waits for the next one in the circle
+            circle = self.asking[next(k for k, (j, _) in enumerate(self.asking) if j == i) :]
+            for j, side in circle:
+                self.issues.setdefault(j, side)
+            raise _Circle
+        self.waiting.add(i)
+        try:
+            previous, following = needs(self.blocks[i])
+            a = self.neighbour(i, -1) if previous else None
+            z = self.neighbour(i, 1) if following else None
+            self.done[i] = self.body(i, a, z)
+        finally:
+            self.waiting.discard(i)
+        return self.done[i]
 
-    def shows_next(self, i: int) -> bool:
-        c = self.clips[i]
-        return c["type"] == "hold" and _choice(c, "show", ("previous", "next")) == "next"
-
-    def following(self, i: int) -> tuple[dict, str] | None:
-        """The transition after clip i and its type; None if the next clip has no first picture that a pause can show."""
-        last = i + 1 == len(self.clips)
-        c = self.clips[0 if last else i + 1]
-        trans = self.timeline.get("loop") if last else c.get("transition")
-        trans = trans if isinstance(trans, dict) else {}
-        kind = trans.get("type", "cut")
-        if c["type"] == "ticker":
-            return None
-        if not last and (  # these depend on the pause itself
-            c["type"] == "life" and c.get("start") == "previous"
-            or c["type"] == "hold" and kind in LEAVES_PICTURE and not self.shows_next(i + 1)
-        ):
-            return None
-        return trans, kind
-
-    def body(self, i: int, previous: Grid | None) -> list[Grid]:
-        """The frames of a clip that is no pause, without its look."""
-        c = self.clips[i]
-        if c["type"] == "life":
-            key = i, str(previous) if c.get("start") == "previous" else None
-        else:
-            key = i, None
-        if key not in self.bodies:
-            if c["type"] == "text":
-                self.bodies[key] = _text_clip(c, self.looks[i][0] is not None)
-            elif c["type"] == "life":
-                self.bodies[key] = _life_clip(c, previous)
-            elif c["type"] in MADE:
-                self.bodies[key] = _made_clip(c, self.looks[i][0] is not None)
-            else:
-                drawn = c.get("frames") or []
-                if not isinstance(drawn, list):
-                    raise ValueError(f"clip {i + 1}: frames must be a list")
-                self.bodies[key] = [_grid(f) for f in drawn[:MAX_TOTAL_FRAMES]] or [blank()]
-        return self.bodies[key]
-
-    def next_picture(self, i: int, first: Grid | None) -> Grid | None:
-        """The first picture after clip i, without its look. After the last clip, the show starts again with `first`."""
-        following = self.following(i)
-        if not following:
-            return None
-        trans, kind = following
-        j = (i + 1) % len(self.clips)
-        if j == 0:
-            picture = first
-        elif self.clips[j]["type"] == "hold":  # another pause shows the same, or what comes after it
-            picture = self.next_picture(j, first)
-        else:
-            picture = self.body(j, None)[0]
-        if picture and kind in RISES:
-            shared = _shared_look(self.looks[i], self.looks[j])
-            return _transition(trans, blank(), _dressed(picture, self.looks[j], shared), int(shared[0] is not None))[0]
+    def neighbour(self, i: int, step: int) -> Grid:
+        """The end of the block before i (step -1) or the start of the one after it (step 1)."""
+        j = (i + step) % len(self.blocks)
+        self.asking.append((i, "previous" if step < 0 else "next"))
+        try:
+            frames = self.frames(j)
+        except _Circle:
+            return blank()
+        finally:
+            self.asking.pop()
+        picture = frames[-1] if step < 0 else frames[0]
+        if self.takes_looks(i) and self.known:
+            spans, looks, phases = self.known
+            start, length = spans[i]
+            at = (start - 1 if step < 0 else start + length) % len(looks)
+            picture = _dressed(picture, looks[at][:2] + (None,), phases[at])
         return picture
 
-    def run(self, known: list[Look]) -> tuple[list[Grid], list[dict], list[Look]]:
-        """Frames without looks, segments, and the look of each frame. `known` are the looks found by the run before."""
-        frames: list[Grid] = []
-        segments: list[dict] = []
-        looks: list[Look] = []
-        phases = _phases(known)
+    def body(self, i: int, a: Grid | None, z: Grid | None) -> list[Grid]:
+        b = self.blocks[i]
+        key = i, str(a), str(z)
+        if key in self.bodies:
+            return self.bodies[key]
+        kind, margin = b["type"], _int(b, "margin", 0, *RANGES["margin"])
+        if kind == "text":
+            out = _text_block(b, margin)
+        elif kind == "life":
+            out = _life_block(b, a)
+        elif kind in MADE:
+            out = _made_block(b, margin)
+        elif kind == "hold":
+            out = [a if a is not None else z] * _int(b, "frames", 4, *RANGES["frames"])
+        elif kind in TRANSITIONS:
+            # A collapse leaves its own pile behind, a rise begins with its own pile.
+            out = _transition(b, a if a is not None else blank(), z if z is not None else blank(), margin) or [a or z]
+        else:
+            drawn = b.get("frames") or []
+            if not isinstance(drawn, list):
+                raise ValueError(f"block {i + 1}: frames must be a list")
+            out = [_grid(f) for f in drawn[:MAX_TOTAL_FRAMES]] or [blank()]
+        self.bodies[key] = out
+        return out
 
-        def add(kind: str, index: int, new: list[Grid], look: Look):
-            segments.append({"kind": kind, "index": index, "start": len(frames), "length": len(new)})
-            if kind == "clip":
-                segments[-1]["last"] = ["".join(map(str, row)) for row in new[-1]]  # without border and inversion
-            looks.extend([look] * len(new))
-            frames.extend(new)
-            if len(frames) > MAX_TOTAL_FRAMES:
-                raise ValueError(f"more than {MAX_TOTAL_FRAMES} frames")
+    def looks(self, spans: list[tuple[int, int]], total: int) -> list[Look]:
+        """The look of each frame: what the lanes draw there."""
+        styles: dict[str, list] = {lane: [None] * total for lane in LANES}
+        for lane, segments in self.lanes.items():
+            for seg, style in segments:
+                for f in range(_anchor(seg, "from", spans, total), _anchor(seg, "to", spans, total)):
+                    styles[lane][f] = style
+        for i, (start, length) in enumerate(spans):
+            if self.takes_looks(i):  # its pictures have the looks already
+                for lane in ("border", "invert"):
+                    styles[lane][start : start + length] = [None] * length
+        return list(zip(*(styles[lane] for lane in LANES)))
 
-        def change(kind: str, index: int, trans: dict, i: int, picture: Grid, j: int) -> list[Grid]:
-            """Add the transition from clip i, which has just ended, to a picture of clip j."""
-            now = len(frames) - 1
-            shared = _shared_look(self.looks[i], self.looks[j])
-            a = _dressed(frames[now], self.looks[i], shared, phases[now] if now < len(phases) else ((0, 1), (0, 1)))
-            new = _transition(trans, a, _dressed(picture, self.looks[j], shared), int(shared[0] is not None))
-            add(kind, index, new, shared)
-            return new
 
-        previous: Grid | None = None  # last frame shown; None at the start and after a ticker
-        for i, c in enumerate(self.clips):
-            if c["type"] == "ticker":
-                self.ticker(i)  # validate
-                segments.append({"kind": "clip", "index": i, "start": len(frames), "length": 0, "ticker": True})
-                previous = None
-                continue
-            trans = c.get("transition") if previous is not None and isinstance(c.get("transition"), dict) else None
-            if c["type"] == "hold":
-                following = self.next_picture(i, frames[0] if frames else None) if self.shows_next(i) else None
-                picture = following or previous or blank()
-                between = change("transition", i, trans, i - 1, picture, i) if trans else []
-                if between and not self.shows_next(i) and trans.get("type") in LEAVES_PICTURE:
-                    picture = between[-1]
-                body = [picture] * _int(c, "frames", 4, *RANGES["frames"])
-            else:
-                body = self.body(i, previous)
-                if trans:
-                    change("transition", i, trans, i - 1, body[0], i)
-            add("clip", i, body, self.looks[i])
-            previous = frames[-1]
-
-        loop = self.timeline.get("loop")
-        ends_with_ticker = self.clips[0]["type"] == "ticker" or self.clips[-1]["type"] == "ticker"
-        if isinstance(loop, dict) and len(frames) > 1 and not ends_with_ticker:
-            change("loop", -1, loop, len(self.clips) - 1, frames[0], 0)
-        return frames, segments, looks
+def _segments(compiler: _Compiler, bodies: list[list[Grid]], spans, issues: dict[int, str]) -> list[dict]:
+    out = []
+    for i, (frames, (start, length)) in enumerate(zip(bodies, spans)):
+        previous, following = needs(compiler.blocks[i])
+        seg = {"index": i, "type": compiler.blocks[i]["type"], "start": start, "length": length,
+               "needs": [side for side, needed in (("previous", previous), ("next", following)) if needed],
+               "last": ["".join(map(str, row)) for row in frames[-1]]}  # fmt: skip
+        if i in issues:
+            seg["issue"] = issues[i]
+        out.append(seg)
+    return out
 
 
 def compile_timeline(show: dict) -> tuple[list[Grid], list[dict]]:
-    """Return (frames, segments). Segments map frame ranges back to clips/transitions."""
-    frames, segments, _ = compile_with_tickers(show)
-    return frames, segments
-
-
-def compile_with_tickers(show: dict) -> tuple[list[Grid], list[dict], dict[int, Grid]]:
-    """Like compile_timeline, plus the picture of each ticker clip by clip index."""
+    """Return (frames, segments). A segment tells where a block's frames are, which neighbours it takes
+    pictures from ("needs"), its last picture without looks, and an "issue" if a binding goes round in a circle."""
     if not isinstance(show, dict) or not isinstance(show.get("timeline"), dict):
         raise ValueError("a show needs a timeline")
-    compiler, known = _Compiler(show), []
-    # How far an animated border has moved when a transition begins depends on the length of the show,
-    # and some transitions end early, depending on the picture. So repeat until the lengths are known.
+    compiler, known = _Compiler(show), None
+    # Blocks that take looks along need the looks at their ends, which depend on where the blocks are,
+    # and some transitions end early depending on the picture. So repeat until nothing changes.
     for _ in range(4):
-        frames, segments, looks = compiler.run(known)
-        if looks == known:
+        bodies, issues = compiler.run(known)
+        spans, start = [], 0
+        for frames in bodies:
+            spans.append((start, len(frames)))
+            start += len(frames)
+        if start > MAX_TOTAL_FRAMES:
+            raise ValueError(f"more than {MAX_TOTAL_FRAMES} frames")
+        looks = compiler.looks(spans, start)
+        phases = list(zip(*(_phases([look[k] for look in looks]) for k in range(len(LANES)))))
+        found = spans, looks, phases
+        if not any(compiler.takes_looks(i) for i in range(len(bodies))) or known and found[:2] == known[:2]:
             break
-        known = looks
-    frames = [_dressed(frame, look, phases=p) for frame, look, p in zip(frames, looks, _phases(looks))]
-    return frames, segments, {i: compiler.ticker(i) for i, c in enumerate(compiler.clips) if c["type"] == "ticker"}
+        known = found
+    frames = [_dressed(f, look, p) for f, look, p in zip((f for body in bodies for f in body), looks, phases)]
+    return frames, _segments(compiler, bodies, spans, issues)

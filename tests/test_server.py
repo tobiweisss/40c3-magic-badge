@@ -3,7 +3,7 @@ from badge_magic import server, uploader
 from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
-SHOW = {"timeline": {"clips": [{"type": "text", "text": "HELLO"}]}}
+SHOW = {"timeline": {"blocks": [{"type": "text", "text": "HELLO"}]}}
 
 
 @pytest.fixture
@@ -21,17 +21,12 @@ def test_render(client):
 
 @pytest.mark.parametrize(
     "show",
-    [None, [], {}, {"timeline": []}, {"timeline": {"clips": [{"type": "drawing", "frames": 3}]}},
-     {"timeline": {"clips": [{"type": "text", "hold": "x"}]}}],
+    [None, [], {}, {"timeline": []}, {"timeline": {"blocks": [{"type": "drawing", "frames": 3}]}},
+     {"timeline": {"blocks": [{"type": "text", "hold": "x"}]}}],
 )  # fmt: skip
 def test_malformed_shows_are_explained(client, show):
     answer = client.post("/api/render", json={"show": show})
     assert answer.status_code == 400 and answer.json()["detail"]
-
-
-def test_text_image(client):
-    assert len(client.post("/api/text-image", json={"text": "HI"}).json()["rows"]) == 11
-    assert client.post("/api/text-image", json={"text": "HI", "raise": None}).status_code == 400
 
 
 def test_scan_without_bluetooth(client, monkeypatch):
@@ -118,7 +113,7 @@ def test_info_and_templates(client):
     info = client.get("/api/info").json()
     assert info["maxShowFrames"] == 123 and info["stamps"]
     for name in info["templates"]:
-        assert client.get(f"/api/template/{name}").json()["clips"]
+        assert client.get(f"/api/template/{name}").json()["blocks"]
     assert client.get("/api/template/nope").status_code == 404
 
 
