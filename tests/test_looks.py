@@ -1,8 +1,8 @@
 """Look lanes: where looks are shown, borders, inversion and blinking (looks.py)."""
 
 import pytest
-from badge_magic.settings import BORDERS, BORDER_PRESETS
-from badge_magic.picture import H, W
+from badge_magic.show.settings import BORDERS, BORDER_PRESETS
+from badge_magic.drawing.picture import H, W
 from show_helpers import (
     block, fall, frames_of, lit, plan, rise, ring, text, whole,
 )  # fmt: skip
@@ -169,7 +169,8 @@ def test_unknown_looks_are_refused(looks):
 
 
 def test_every_lane_is_declared_with_its_settings():
-    from badge_magic import looks, settings
+    from badge_magic.drawing import looks
+    from badge_magic.show import settings
 
     assert tuple(looks.LANE_KINDS) == settings.LANES == tuple(settings.LOOK_SETTINGS)
     assert [lane for lane, kind in looks.LANE_KINDS.items() if kind.taken_along] == ["border", "invert"]  # blinking is not

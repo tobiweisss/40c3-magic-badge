@@ -1,7 +1,7 @@
 """The resolver: which pictures blocks take from their neighbours, and binding problems (timeline.py)."""
 
 import pytest
-from badge_magic import timeline as tl
+from badge_magic.show import timeline as tl
 from show_helpers import (
     BLANK, block, fall, frames_of, pause, plan, rise, text, whole,
 )  # fmt: skip

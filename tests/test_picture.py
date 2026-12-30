@@ -1,5 +1,5 @@
 import pytest
-from badge_magic.picture import H, W, blank, field_size, from_rows, in_field, on_display, to_grid, to_pixels, to_rows
+from badge_magic.drawing.picture import H, W, blank, field_size, from_rows, in_field, on_display, to_grid, to_pixels, to_rows
 
 
 def test_rows_go_there_and_back():

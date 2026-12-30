@@ -1,5 +1,6 @@
 import pytest
-from badge_magic import server, uploader
+from badge_magic.studio import server
+from badge_magic.device import uploader
 from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 

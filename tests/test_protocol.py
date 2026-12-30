@@ -1,9 +1,9 @@
 from unittest import mock
 
 import pytest
-from badge_magic import usb
-from badge_magic.show import compile_show
-from badge_magic.protocol import FRAME_W, MAX_BYTES, H, Message, W, build_payload
+from badge_magic.device import usb
+from badge_magic.show.compile import compile_show
+from badge_magic.device.protocol import FRAME_W, MAX_BYTES, H, Message, W, build_payload
 
 
 def visible(payload: bytes, frames: int) -> list:

@@ -1,7 +1,7 @@
-// Tests of the timeline track's geometry (src/badge_magic/web/track.js).
+// Tests of the timeline track's geometry (src/badge_magic/studio/web/track.js).
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import * as T from '../../src/badge_magic/web/track.js';
+import * as T from '../../src/badge_magic/studio/web/track.js';
 
 const seg = (start, length) => ({start, length});
 

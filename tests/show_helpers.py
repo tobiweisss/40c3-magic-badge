@@ -1,9 +1,9 @@
 """Helpers that build shows for the tests."""
 
-from badge_magic import timeline as tl
-from badge_magic.looks import RING
-from badge_magic.picture import H, W
-from badge_magic.show import compile_show
+from badge_magic.show import timeline as tl
+from badge_magic.drawing.looks import RING
+from badge_magic.drawing.picture import H, W
+from badge_magic.show.compile import compile_show
 
 
 BLANK = [[0] * W for _ in range(H)]

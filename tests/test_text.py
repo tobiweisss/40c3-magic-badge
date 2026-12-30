@@ -2,11 +2,11 @@
 import itertools
 
 import pytest
-from badge_magic.settings import BORDERS, INVERSIONS
-from badge_magic.settings import OUTLINES
-from badge_magic import settings
-from badge_magic.font import FONTS, render_letters
-from badge_magic.picture import H, W
+from badge_magic.show.settings import BORDERS, INVERSIONS
+from badge_magic.show.settings import OUTLINES
+from badge_magic.show import settings
+from badge_magic.drawing.font import FONTS, render_letters
+from badge_magic.drawing.picture import H, W
 from show_helpers import (
     BLANK, block, lit, plan, text, whole,
 )  # fmt: skip

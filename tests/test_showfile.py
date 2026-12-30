@@ -2,9 +2,9 @@
 leaves out (showfile.py, settings.complete and settings.open_file)."""
 
 import pytest
-from badge_magic import showfile
-from badge_magic.settings import complete, open_file
-from badge_magic.show import compile_show
+from badge_magic.show import showfile
+from badge_magic.show.settings import complete, open_file
+from badge_magic.show.compile import compile_show
 
 
 def file_of(*blocks, **file):

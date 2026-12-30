@@ -124,48 +124,51 @@ Contributions and feature requests are welcome: open an [issue](https://github.c
 
 - Run the tests with `uv run pytest` (it also runs the JavaScript tests in `tests/js`, if node is installed).
 - [CONTEXT.md](CONTEXT.md) explains the words used in the code (block, look lane, playing field, ...), and [docs/adr](docs/adr) the main design decisions.
-- A new effect or transition needs no JavaScript: declare its settings in `settings.py`, draw it in `generators.py` or `transitions.py`, and give its options labels in `catalogue.py`; Badge Studio builds its options from them. A new kind of block is declared in `kinds.py`.
+- A new effect or transition needs no JavaScript: declare its settings in `show/settings.py`, draw it in `drawing/generators.py` or `drawing/transitions.py`, and give its options labels in `studio/catalogue.py`; Badge Studio builds its options from them. A new kind of block is declared in `show/kinds.py`.
 
 <details>
 <summary><b>Project layout</b></summary>
 
 ```
 src/badge_magic/
-  protocol.py   badge data format: the payload of messages
-  ble.py        Bluetooth upload, paced
-  usb.py        USB upload
-  picture.py    the display, pictures and the playing field
-  seeds.py      how a seed decides what is random
-  font.py       bitmap fonts
-  text.py       text blocks: letters laid out in a font, and how they move
-  transitions.py transitions, sand and snow, juggling, letter rain
-  glitches.py   glitching texts and the glitch transition
-  looks.py      look lanes: border, inversion, blink, and a text's outline
-  patterns.py   Game of Life, glider scenes
-  games.py      Pong and Snake that play themselves
-  generators.py Matrix rain, starfield, fireworks, equalizer
-  creatures.py  eyes, the Nyan cat and other animals
-  settings.py   the settings of every block and look, parsing and opening a show
-  kinds.py      every kind of block: its name, which neighbours it takes, when its seed matters, how it draws
-  timeline.py   resolves what each block takes from its neighbours: blocks and look lanes -> frames
-  showfile.py   the show file shared by Badge Studio and the command line, and its format version
-  show.py       a show -> frames, badge messages and the exact payload
-  uploader.py   getting a payload onto the badge: USB or Bluetooth, waiting, retries
-  catalogue.py  options, labels, limits and defaults that Badge Studio offers
-  samples.py    ready-made shows and the previews in the block picker
-  cli.py        `badge` command
-  server.py     `badge-web` backend (FastAPI)
-  web/          Badge Studio frontend (plain HTML/CSS/JS modules, no build step)
-    model.js    the show model without the page: blocks, looks, saving, undo, timing
-    api.js      every request to the server
-    track.js    where frames and blocks are on the timeline track
-    editor.js   the pixel editor
-    menu.js     right-click menus and the menus of buttons
-    thumbs.js   the small animations in the block picker and the ready-made shows
-    app.js      the page: timeline, inspector, preview and upload, and how they work together
-tests/          uv run pytest
-udev/           USB access on Linux
-docs/           ADRs and the pictures of this README
+  cli.py            `badge` command
+  device/           talking to the badge
+    protocol.py       the badge's data format: the payload of messages
+    ble.py, usb.py    uploads over Bluetooth (paced) and USB
+    uploader.py       getting a payload onto the badge: USB or Bluetooth, waiting, retries
+  drawing/          how frames are drawn
+    picture.py        the display, pictures and the playing field
+    seeds.py          how a seed decides what is random
+    font.py           bitmap fonts
+    text.py           text blocks: letters laid out in a font, and how they move
+    transitions.py    transitions, sand and snow, juggling, letter rain
+    glitches.py       glitching texts and the glitch transition
+    looks.py          look lanes: border, inversion, blink, and a text's outline
+    patterns.py       Game of Life, glider scenes
+    games.py          Pong and Snake that play themselves
+    generators.py     Matrix rain, starfield, fireworks, equalizer
+    creatures.py      eyes, the Nyan cat and other animals
+  show/             a show: its file, its settings, and how it becomes frames
+    showfile.py       the show file shared by Badge Studio and the command line, and its format version
+    settings.py       the settings of every block and look, parsing and opening a show
+    kinds.py          every kind of block: its name, which neighbours it takes, when its seed matters, how it draws
+    timeline.py       resolves what each block takes from its neighbours: blocks and look lanes -> frames
+    compile.py        a show -> frames, badge messages and the exact payload
+  studio/           Badge Studio
+    server.py         `badge-web` backend (FastAPI)
+    catalogue.py      options, labels, limits and defaults that Badge Studio offers
+    samples.py        ready-made shows and the previews in the block picker
+    web/              the frontend (plain HTML/CSS/JS modules, no build step)
+      model.js          the show model without the page: blocks, looks, saving, undo, timing
+      api.js            every request to the server
+      track.js          where frames and blocks are on the timeline track
+      editor.js         the pixel editor
+      menu.js           right-click menus and the menus of buttons
+      thumbs.js         the small animations in the block picker and the ready-made shows
+      app.js            the page: timeline, inspector, preview and upload, and how they work together
+tests/              uv run pytest
+udev/               USB access on Linux
+docs/               ADRs and the pictures of this README
 ```
 
 </details>

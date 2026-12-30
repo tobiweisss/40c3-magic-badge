@@ -16,8 +16,8 @@ that is too long; `payload` raises them.
 
 from dataclasses import dataclass, field
 
-from .picture import to_rows
-from .protocol import (
+from ..drawing.picture import to_rows
+from ..device.protocol import (
     ANIMATION_FPS, MAX_ANIMATION_FRAMES, MAX_BYTES, MAX_MESSAGES, Grid, Message, build_payload, payload_size,
 )  # fmt: skip
 from .settings import parse_show

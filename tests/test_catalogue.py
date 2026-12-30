@@ -2,15 +2,16 @@ import itertools
 import json
 
 import pytest
-from badge_magic import catalogue, samples
-from badge_magic import settings
-from badge_magic import timeline as tl
-from badge_magic.games import ENDINGS
-from badge_magic.generators import GENERATORS
-from badge_magic.patterns import GOSPER_GUN
-from badge_magic.picture import H, W
-from badge_magic.protocol import MAX_BYTES
-from badge_magic.show import compile_show
+from badge_magic.studio import catalogue
+from badge_magic.studio import samples
+from badge_magic.show import settings
+from badge_magic.show import timeline as tl
+from badge_magic.drawing.games import ENDINGS
+from badge_magic.drawing.generators import GENERATORS
+from badge_magic.drawing.patterns import GOSPER_GUN
+from badge_magic.drawing.picture import H, W
+from badge_magic.device.protocol import MAX_BYTES
+from badge_magic.show.compile import compile_show
 
 
 def test_every_option_has_a_label():

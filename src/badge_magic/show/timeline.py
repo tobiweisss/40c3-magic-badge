@@ -52,17 +52,17 @@ A "pong" or "snake" block is a game that plays itself (see games.py). With "endi
 fails at the end of the block. A "generator" block makes Matrix rain, a starfield, fireworks, an
 equalizer, eyes or animals that loop without a jump (see generators.py).
 
-A show is a timeline plus playback settings; show.py compiles it into badge messages.
+A show is a timeline plus playback settings; compile.py turns it into badge messages.
 """
 
 import json
 from dataclasses import dataclass
 from functools import lru_cache
 
-from . import looks, text, transitions
 from .kinds import KINDS, holds
-from .picture import Grid, blank, to_rows
 from .settings import MAX_TOTAL_FRAMES, TRANSITIONS, parse_block, parse_show
+from ..drawing import looks, text, transitions
+from ..drawing.picture import Grid, blank, to_rows
 
 
 def transition(t: dict, a: Grid, b: Grid, margin: int = 0) -> list[Grid]:

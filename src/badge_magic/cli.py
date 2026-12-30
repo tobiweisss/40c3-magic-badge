@@ -6,15 +6,16 @@ import json
 import os
 import sys
 
-from . import samples, settings
-from .settings import BORDER_DIRECTIONS, BORDER_PRESETS, BORDER_SIDES, BORDERS, INVERSIONS, OUTLINES
-from .transitions import MATERIALS
-from .font import FONTS
-from .patterns import SCENES, random_start
-from .picture import Grid, to_rows
-from .protocol import BRIGHTNESS
-from .show import compile_show
-from .uploader import CONNECTIONS, UploadError, upload_to_badge
+from .show import settings
+from .studio import samples
+from .device.protocol import BRIGHTNESS
+from .device.uploader import CONNECTIONS, UploadError, upload_to_badge
+from .drawing.font import FONTS
+from .drawing.patterns import SCENES, random_start
+from .drawing.picture import Grid, to_rows
+from .drawing.transitions import MATERIALS
+from .show.compile import compile_show
+from .show.settings import BORDER_DIRECTIONS, BORDER_PRESETS, BORDER_SIDES, BORDERS, INVERSIONS, OUTLINES
 
 SPEED = {"text": 7, "life": 6}
 BORDER_SETTINGS = ("border_dash", "border_gap", "border_speed", "border_direction", "border_blink", "border_sides")

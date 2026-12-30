@@ -6,7 +6,7 @@ Verified on hardware: animation mode needs 48 px wide frames, of which the first
 from dataclasses import dataclass
 from datetime import datetime
 
-from .picture import H, W, Grid
+from ..drawing.picture import H, W, Grid
 
 FRAME_W = 48
 MAX_BYTES = 8192

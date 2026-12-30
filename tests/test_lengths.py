@@ -8,9 +8,9 @@ import subprocess
 from pathlib import Path
 
 import pytest
-from badge_magic import catalogue
-from badge_magic.settings import BLOCK_TYPES
-from badge_magic.show import compile_show
+from badge_magic.studio import catalogue
+from badge_magic.show.settings import BLOCK_TYPES
+from badge_magic.show.compile import compile_show
 
 TEXTS = [{"type": "text", "text": "ABC"}, {"type": "text", "text": "XYZ"}]
 

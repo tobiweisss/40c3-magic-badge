@@ -7,22 +7,22 @@ every option has a label, so the two cannot drift apart.
 
 import itertools
 
-from . import showfile
-from .kinds import KINDS
-from .settings import BORDER_DIRECTIONS, BORDER_PRESETS, BORDER_SIDES, BORDERS, INVERSIONS, LANES, look_defaults
-from .font import FONTS
-from .games import ENDINGS, LOSERS
-from .generators import GENERATOR_OPTIONS, GENERATORS
-from .patterns import GOSPER_GUN, SCENES, random_start
-from .picture import to_rows
-from .protocol import (
+from ..drawing.font import FONTS
+from ..drawing.games import ENDINGS, LOSERS
+from ..drawing.generators import GENERATOR_OPTIONS, GENERATORS
+from ..drawing.patterns import GOSPER_GUN, SCENES, random_start
+from ..drawing.picture import to_rows
+from ..show import showfile
+from ..show.kinds import KINDS
+from ..show.settings import BORDER_DIRECTIONS, BORDER_PRESETS, BORDER_SIDES, BORDERS, INVERSIONS, LANES, look_defaults
+from ..device.protocol import (
     ANIMATION_FPS, BRIGHTNESS, FRAME_W, H, MAX_ANIMATION_FRAMES, MAX_BYTES, MAX_MESSAGES, W, animation_frames_that_fit,
 )  # fmt: skip
-from .settings import (
+from ..show.settings import (
     BLOCK_TYPES, CHANGES, OUTLINES, LIFE_STARTS, MAX_BLOCKS, MAX_TEXT, RANGES, SECOND_TEXTS, TEXT_MOTIONS,
     TEXT_OPTIONS, TRANSITION_OPTIONS, TRANSITIONS, AUTO_NUMBERS, editor_defaults, effect_defaults,
 )  # fmt: skip
-from .transitions import MATERIALS
+from ..drawing.transitions import MATERIALS
 
 # kind -> (name, description)
 GENERATOR_INFO = {

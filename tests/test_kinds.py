@@ -1,9 +1,9 @@
 """The kinds of blocks (kinds.py): every type of block is declared once, and its rules fit its settings."""
 
 import pytest
-from badge_magic import settings
-from badge_magic.kinds import ALWAYS, KINDS, holds
-from badge_magic.timeline import needs
+from badge_magic.show import settings
+from badge_magic.show.kinds import ALWAYS, KINDS, holds
+from badge_magic.show.timeline import needs
 
 
 def test_every_type_of_block_has_a_kind_and_settings():

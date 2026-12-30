@@ -3,9 +3,9 @@
 import itertools
 
 import pytest
-from badge_magic import settings
-from badge_magic import timeline as tl
-from badge_magic.picture import H, W
+from badge_magic.show import settings
+from badge_magic.show import timeline as tl
+from badge_magic.drawing.picture import H, W
 
 DARK, FULL = [[0] * W for _ in range(H)], [[1] * W for _ in range(H)]
 SHAPES, FRONTS, _, CLEARANCES = (choices for _, choices in settings.TRANSITION_OPTIONS["wipe"].values())

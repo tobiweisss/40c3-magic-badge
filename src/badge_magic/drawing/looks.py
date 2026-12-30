@@ -11,7 +11,7 @@ from collections.abc import Callable
 from typing import NamedTuple
 
 from .picture import H, W, Grid, Pixels, blank
-from .settings import BORDER_PRESETS, BORDER_SIDES, BORDERS, INVERSIONS, LANES  # noqa: F401  (the vocabulary of looks)
+from ..show.settings import BORDER_PRESETS, BORDER_SIDES, BORDERS, INVERSIONS, LANES  # noqa: F401  (the vocabulary of looks)
 
 
 # ---------------------------------------------------------------- styles

@@ -2,7 +2,7 @@
 import itertools
 
 import pytest
-from badge_magic.glitches import GLITCHES
+from badge_magic.drawing.glitches import GLITCHES
 from show_helpers import (
     change, picture, plan, text,
 )  # fmt: skip

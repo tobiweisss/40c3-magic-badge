@@ -13,15 +13,15 @@ Parsing is idempotent: a parsed show parses to itself.
 
 from dataclasses import dataclass
 
-from .glitches import GLITCHES
-from .font import FONTS
-from .games import ENDINGS, LOSERS
-from .generators import GENERATOR_OPTIONS, GENERATORS
-from .patterns import SCENES
-from .picture import H, W, from_rows
-from .protocol import BRIGHTNESS
 from .showfile import migrate
-from .transitions import MATERIALS
+from ..device.protocol import BRIGHTNESS
+from ..drawing.font import FONTS
+from ..drawing.games import ENDINGS, LOSERS
+from ..drawing.generators import GENERATOR_OPTIONS, GENERATORS
+from ..drawing.glitches import GLITCHES
+from ..drawing.patterns import SCENES
+from ..drawing.picture import H, W, from_rows
+from ..drawing.transitions import MATERIALS
 
 MAX_BLOCKS = 60
 MAX_TOTAL_FRAMES = 400  # generous editing limit; the badge itself plays fewer

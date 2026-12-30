@@ -7,7 +7,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
-from badge_magic import catalogue
+from badge_magic.studio import catalogue
 
 TESTS = Path(__file__).parent / "js"
 

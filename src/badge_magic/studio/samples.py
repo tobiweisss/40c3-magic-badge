@@ -3,11 +3,11 @@
 from functools import lru_cache
 
 from .catalogue import BLOCK_DEFAULTS, PICKER, random_picture
-from .patterns import GOSPER_GUN, SCENES
-from .picture import H, W, Grid, from_rows, to_rows
-from .settings import complete
-from .show import compile_show
-from .settings import CHANGES
+from ..drawing.patterns import GOSPER_GUN, SCENES
+from ..drawing.picture import H, W, Grid, from_rows, to_rows
+from ..show.compile import compile_show
+from ..show.settings import complete
+from ..show.settings import CHANGES
 
 
 def _text(text: str, **settings) -> dict:

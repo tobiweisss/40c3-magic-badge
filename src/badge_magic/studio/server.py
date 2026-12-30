@@ -15,11 +15,16 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from . import catalogue, samples, settings, uploader
-from .picture import to_rows
-from .show import compile_show
-from .timeline import TooLong, text_picture
-from .uploader import UploadError, find_badges, upload_to_badge
+from . import catalogue
+
+from . import samples
+from ..show import settings
+
+from ..device import uploader
+from ..device.uploader import UploadError, find_badges, upload_to_badge
+from ..drawing.picture import to_rows
+from ..show.compile import compile_show
+from ..show.timeline import TooLong, text_picture
 
 WEB_DIR = Path(__file__).resolve().parent / "web"
 

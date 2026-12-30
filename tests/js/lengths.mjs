@@ -1,7 +1,7 @@
 // Prints what the editor's withLength() predicts, for tests/test_lengths.py: reads the server's /api/info from
 // the file named by BADGE_INFO and [{block, now, target}] from stdin, and prints [{changes, frames, about, note}].
 import {readFileSync} from 'node:fs';
-import * as M from '../../src/badge_magic/web/model.js';
+import * as M from '../../src/badge_magic/studio/web/model.js';
 
 M.init(JSON.parse(readFileSync(process.env.BADGE_INFO, 'utf8')));
 const cases = JSON.parse(readFileSync(0, 'utf8'));

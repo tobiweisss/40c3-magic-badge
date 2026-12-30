@@ -1,9 +1,9 @@
 import asyncio
 
 import pytest
-from badge_magic import ble, protocol, uploader
-from badge_magic.protocol import Message, build_payload
-from badge_magic.uploader import Policy, UploadError, upload_to_badge
+from badge_magic.device import ble, protocol, uploader
+from badge_magic.device.protocol import Message, build_payload
+from badge_magic.device.uploader import Policy, UploadError, upload_to_badge
 
 PAYLOAD = build_payload([Message(bytes(11 * 6))])
 FAST = Policy(wait_for_badge=1, rounds=3, retry_pause=0)

@@ -17,11 +17,11 @@ same cases (see catalogue.info).
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from . import games, generators, text, transitions
-from .patterns import life_frames
-from .picture import Grid, blank, from_rows
-from .generators import GENERATORS
 from .settings import CHANGES, SETTINGS
+from ..drawing import games, generators, text, transitions
+from ..drawing.generators import GENERATORS
+from ..drawing.patterns import life_frames
+from ..drawing.picture import Grid, blank, from_rows
 
 Cases = tuple[dict, ...]
 ALWAYS: Cases = ({},)

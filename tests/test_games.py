@@ -1,10 +1,10 @@
 import random
 
 import pytest
-from badge_magic import games
-from badge_magic.picture import H, W
-from badge_magic.show import compile_show
-from badge_magic.timeline import compile_timeline
+from badge_magic.drawing import games
+from badge_magic.drawing.picture import H, W
+from badge_magic.show.compile import compile_show
+from badge_magic.show.timeline import compile_timeline
 
 SEEDS = range(6)
 
@@ -229,7 +229,7 @@ def test_the_snake_does_not_always_turn_the_same_way():
 
 
 def test_games_are_remembered_between_compiles():
-    from badge_magic.timeline import _remembered
+    from badge_magic.show.timeline import _remembered
 
     block = {"type": "snake", "seed": "remembered", "length": 40}
     first = frames(**block)

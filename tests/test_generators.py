@@ -1,11 +1,11 @@
 import itertools
 
 import pytest
-from badge_magic import creatures
-from badge_magic import generators as gen
-from badge_magic.picture import H, W
-from badge_magic.settings import parse_block
-from badge_magic.timeline import _remembered, compile_timeline
+from badge_magic.drawing import creatures
+from badge_magic.drawing import generators as gen
+from badge_magic.drawing.picture import H, W
+from badge_magic.show.settings import parse_block
+from badge_magic.show.timeline import _remembered, compile_timeline
 
 
 def frames(**options):

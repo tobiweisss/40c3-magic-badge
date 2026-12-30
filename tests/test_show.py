@@ -1,6 +1,6 @@
 import pytest
-from badge_magic.protocol import MAX_ANIMATION_FRAMES, MAX_BYTES, data_length
-from badge_magic.show import compile_show
+from badge_magic.device.protocol import MAX_ANIMATION_FRAMES, MAX_BYTES, data_length
+from badge_magic.show.compile import compile_show
 
 
 def show(*blocks, **settings):

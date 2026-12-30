@@ -4,7 +4,7 @@ import hashlib
 import json
 from pathlib import Path
 
-from badge_magic.show import compile_show
+from badge_magic.show.compile import compile_show
 
 SHOWS = Path(__file__).parent / "golden" / "shows.jsonl"  # one {"name", "show", "frames"} per line
 

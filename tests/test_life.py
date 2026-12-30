@@ -1,9 +1,9 @@
 import random
 
 import pytest
-from badge_magic import patterns
-from badge_magic.picture import H, W
-from badge_magic.timeline import compile_timeline
+from badge_magic.drawing import patterns
+from badge_magic.drawing.picture import H, W
+from badge_magic.show.timeline import compile_timeline
 
 
 def life(**options):

@@ -4,7 +4,7 @@
 //   {rule: "conflicts", shows: [blocks]}: for each show the blocks whose next block waits for them in a circle
 //   {rule: "opened", files: [{ledColor, show}]}: each show as the editor saves it after opening it (as /api/open hands it over)
 import {readFileSync} from 'node:fs';
-import * as M from '../../src/badge_magic/web/model.js';
+import * as M from '../../src/badge_magic/studio/web/model.js';
 
 M.init(JSON.parse(readFileSync(process.env.BADGE_INFO, 'utf8')));
 const ask = JSON.parse(readFileSync(0, 'utf8'));

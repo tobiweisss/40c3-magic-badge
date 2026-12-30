@@ -1,7 +1,10 @@
 import pytest
 
-from badge_magic import catalogue, samples, settings
-from badge_magic.settings import BLOCK_TYPES, editor_defaults, parse_block, parse_show
+from badge_magic.studio import catalogue
+
+from badge_magic.show import settings
+from badge_magic.studio import samples
+from badge_magic.show.settings import BLOCK_TYPES, editor_defaults, parse_block, parse_show
 
 
 @pytest.mark.parametrize("kind", BLOCK_TYPES)

@@ -1,7 +1,8 @@
 import json
 
 import pytest
-from badge_magic import cli, uploader
+from badge_magic import cli
+from badge_magic.device import uploader
 
 SHOW = {"speed": 5, "timeline": {"blocks": [{"type": "text", "text": "HELLO", "hold": 7}]}}
 

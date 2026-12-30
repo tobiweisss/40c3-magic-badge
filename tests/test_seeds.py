@@ -1,6 +1,6 @@
 import pytest
-from badge_magic.seeds import rng, seed_number
-from badge_magic.show import compile_show
+from badge_magic.drawing.seeds import rng, seed_number
+from badge_magic.show.compile import compile_show
 
 
 def test_a_seed_is_a_number_or_a_hashed_text():
