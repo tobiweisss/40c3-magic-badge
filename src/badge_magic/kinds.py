@@ -5,6 +5,10 @@ A kind's settings are declared in settings.SETTINGS, because they are part of th
 0002). Adding a kind of block takes: its settings there, a Kind here, its place in the block picker and the
 labels of its options in catalogue.py, and its form in the editor's inspector (web/app.js).
 
+The inspector's forms are written by hand, not built from the settings: they show settings only when others make
+them matter, change labels and hints with the settings, and have buttons of their own (see ADR 0003). The options
+of effects and transitions are built from their settings, so a new effect or transition needs no form.
+
 Rules such as "takes the previous block's end" are given as cases: the rule holds for a block if all settings of
 one of the cases are as there. ALWAYS holds for every block of the kind; no cases: for none. The editor reads the
 same cases (see catalogue.info).
