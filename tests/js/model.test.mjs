@@ -45,12 +45,6 @@ test('names of blocks say what they do', () => {
   assert.equal(M.blockName(M.newBlock('wipe')), INFO.blockInfo.wipe.name);
 });
 
-test('loads the sand and snow blocks of older shows', () => {
-  const b = M.blockFromJSON({type: 'rise_sand_slow', frames: 9, wind: 'left', start: 'top', id: 'x'});
-  assert.deepEqual([b.type, b.way, b.material, b.frames, b.wind, b.start, b.id], ['grains', 'rises', 'sand_slow', 9, 'left', 'top', 'x']);
-  assert.equal(M.blockFromJSON({type: 'sand'}).frames, 12);
-});
-
 test('settings that do nothing are hidden', () => {
   const shown = (key, settings) => M.optionMatters(M.newBlock('grains', settings), key);
   assert.deepEqual([shown('start', {}), shown('start', {material: 'snow'}), shown('stays', {material: 'sand_slow'}), shown('wind', {})], [false, true, false, true]);
@@ -158,7 +152,7 @@ test('a project survives saving and loading', () => {
   looks.blink.push(M.newSegment('blink', blocks[3].id));
   looks.border[0].to.offset = -2;
   Object.assign(p.show, {speed: 6, brightness: 50, messages: 'manual'});
-  const again = M.deserialize(M.serialize(p));
+  const again = M.projectFrom(JSON.parse(M.serialize(p)));
   const withoutIds = s => JSON.parse(JSON.stringify(M.showToJSON(s)));
   assert.deepEqual(withoutIds(again.show), withoutIds(p.show));
   assert.deepEqual(again.show.timeline.blocks.map(b => b.id), blocks.map(b => b.id));
@@ -223,14 +217,13 @@ test('a look end at the edge of a deleted block keeps its place', () => {
   assert.deepEqual(M.segmentBounds(seg, blocks), {from: 1, to: 3});
 });
 
-test('loads shows exported for the command line, and bare timelines', () => {
+test('opens a show as the server hands it over', () => {
   const timeline = {blocks: [{type: 'hold', frames: 3}], looks: {border: [{style: 'solid', from: {block: 0}}]}};
-  const loaded = M.deserialize(JSON.stringify({speed: 7, timeline})).show;
-  assert.equal(loaded.speed, 7);
-  assert.deepEqual(loaded.timeline.looks.border[0].from, {id: loaded.timeline.blocks[0].id, edge: 'start', offset: 0});
-  assert.equal(M.deserialize(JSON.stringify(timeline)).show.timeline.blocks[0].frames, 3);
-  assert.throws(() => M.deserialize('{"slots": []}'), /not a Badge Studio project/);
-  assert.throws(() => M.deserialize('{"show": {"timeline": {"clips": []}}}'), /not a Badge Studio project/); // the former format
+  const loaded = M.projectFrom({ledColor: null, show: {speed: 7, timeline}});
+  assert.equal(loaded.show.speed, 7);
+  assert.equal(loaded.ledColor, '#ff3b30');
+  assert.deepEqual(loaded.show.timeline.looks.border[0].from, {id: loaded.show.timeline.blocks[0].id, edge: 'start', offset: 0});
+  assert.equal(JSON.parse(M.serialize(loaded)).version, INFO.fileVersion); // saved with the format version
 });
 
 test('repairs what does not fit', () => {

@@ -1,7 +1,6 @@
 """The resolver: which pictures blocks take from their neighbours, and binding problems (timeline.py)."""
 
 import pytest
-from badge_magic import settings
 from badge_magic import timeline as tl
 from show_helpers import (
     BLANK, block, fall, frames_of, pause, plan, rise, text, whole,
@@ -42,14 +41,6 @@ def test_juggling_between_texts_and_in_place():
 def test_the_last_picture_of_a_block_has_no_looks():
     result = plan(text(), looks=whole("border", style="solid") | whole("invert", style="solid"))
     assert result.spans[0].last == plan(text()).frames[0]
-
-
-@pytest.mark.parametrize("former", settings.FORMER_TYPES)
-def test_older_shows_still_play(former):
-    now = settings.FORMER_TYPES[former]
-    old = plan(text("ABC"), block(former, seed=5, wind="left"), text("XYZ"))
-    assert old == plan(text("ABC"), now | {"seed": 5, "wind": "left"}, text("XYZ")) and not old.problems
-    assert old.spans[1].needs == ("next" if former.startswith("rise") else "previous",)
 
 
 def test_computing_a_show_again_gives_the_same_frames():

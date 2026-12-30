@@ -5,7 +5,7 @@
 import {
   INFO, W, H, init, blank, gw, toRows, fromRows, gridKey, uid, randSeed, isRandom,
   centerInto, rotateCW, isTransition, blockName, newBlock, newSegment, newProject,
-  showToJSON as showJSON, serialize as serializeProject, deserialize, History, fpsAt, stepFrame, stepSpan,
+  showToJSON as showJSON, serialize as serializeProject, projectFrom, History, fpsAt, stepFrame, stepSpan,
   segmentBounds, coveredBlocks, edgeOf, removeBlock, optionMatters, flashFrames, lookSpan, endAtFrame, endMoved, freeFrames, withLength,
   removeBlocks, moveBlocks, copyBlocks, pasteBlocks, canSplit, splitBlock, conflicts, conflictFixes, applyFix, shortened, showFromJSON,
 } from './model.js';
@@ -20,7 +20,9 @@ import {play as playThumb} from './thumbs.js';
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 
-const STORAGE_KEY = 'badge-studio-project-v5'; // projects of the former format (clips and transitions) are not loaded
+const STORAGE_KEY = 'badge-studio-show';
+// The show saved before show files had a version; its show is of format 1. Read once, when there is no other.
+const OLD_STORAGE_KEY = 'badge-studio-project-v5';
 const ADDRESS_KEY = 'badge-studio-address'; // the Bluetooth badge that was used last
 const CONNECTION_KEY = 'badge-studio-connection'; // auto | usb | ble
 const FPS_KEY = 'badge-studio-fps'; // frames per second that the user timed on the badge, by speed
@@ -1772,11 +1774,11 @@ function setupExtras() {
     const file = e.target.files[0];
     if (!file) return;
     try {
-      const p = deserialize(await file.text());
+      const p = projectFrom(await api.openFile(JSON.parse(await file.text())));
       pushUndo();
       state.project = p;
       afterProjectLoad();
-      showStatus('Project imported. Ctrl+Z goes back.', 'ok', 3000);
+      showStatus('Show imported. Ctrl+Z goes back.', 'ok', 3000);
     } catch (err) { showStatus(`Import failed: ${err.message}`, 'error'); }
     e.target.value = '';
   });
@@ -1794,11 +1796,10 @@ function setupExtras() {
       {label: 'Ready-made shows…', run: openReadyMade},
       {label: 'Start over…', run: startOver},
       null,
-      {label: 'Import a project…', run: () => $('#importFile').click()},
-      {label: 'Export the project', hint: 'Projects are also saved automatically in this browser', run: () => download(serialize(), 'badge-project.json')},
-      {label: 'Export for the command line', run: () => {
-        download(JSON.stringify(showToJSON(), null, 1), 'badge-show.json');
-        showStatus('Saved. Upload it with: uv run badge show badge-show.json', 'ok', 8000);
+      {label: 'Import a show…', run: () => $('#importFile').click()},
+      {label: 'Export the show', hint: 'Shows are also saved automatically in this browser', run: () => {
+        download(serialize(), 'badge-show.json');
+        showStatus('Saved. Import it here, or upload it with: uv run badge show badge-show.json', 'ok', 8000);
       }},
     ], file);
   });
@@ -2127,7 +2128,9 @@ async function boot() {
   let saved = null;
   try {
     saved = localStorage.getItem(STORAGE_KEY);
-    state.project = saved ? deserialize(saved) : newProject();
+    const old = saved ? null : localStorage.getItem(OLD_STORAGE_KEY);
+    if (old) saved = JSON.stringify({...JSON.parse(old), version: 1});
+    state.project = saved ? projectFrom(await api.openFile(JSON.parse(saved))) : newProject();
   } catch { state.project = newProject(); }
   if (!saved) $('#explainer').open = true;
   plan = null;

@@ -93,6 +93,15 @@ A setting of transitions, collapses and rises: the looks at their start and end 
 One of the badge's 8 slots, at most 42 frames. A show is split into badge messages that play one after another without a gap.
 _Avoid_: Slot, message (alone, it is ambiguous)
 
+### Files
+
+**Show file**:
+The one file the web app saves, imports and exports and the command line plays: a **format version**, the show, and the LED color of the preview. A show may leave settings out: a missing setting always means the same value, wherever the file is opened.
+_Avoid_: Project file, save file
+
+**Format version**:
+The number of the show file's format; it belongs to the whole file, not to the show. A file without one is version 1. Older files are brought up to date step by step when they are opened, and a file of a newer version is refused.
+
 ## Example dialogue
 
 > **Dev:** The user wants the text to fall down and then rise again as a different word. Is that four blocks?

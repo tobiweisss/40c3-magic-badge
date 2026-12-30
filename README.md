@@ -51,7 +51,7 @@ The timeline shows the blocks, each with its frames, below the badge messages th
 - **Right-click** a block, a look or an empty spot in a lane (or press Shift+F10) for everything else, such as splitting a block at a frame or a look over the whole show.
 - **Undo and redo** with the two arrows next to the play button (Ctrl+Z, Ctrl+Shift+Z).
 - **Problems** that prevent the upload are shown above the timeline, with a button that repairs them: *Fit to badge* shortens all blocks by about the same share, *Fix it* resolves a circle of waiting blocks, and *Other ways* offers alternatives.
-- **File menu:** ready-made shows to open or to add to yours, starting over, importing, and exporting.
+- **File menu:** ready-made shows to open or to add to yours, starting over, and importing and exporting show files. A show file is `{"version": 1, "ledColor": ..., "show": {...}}`; the command line plays the same files (`badge show`).
 
 Click **Upload to badge**: if the badge is plugged in, the show is sent over USB, else over Bluetooth (press the badge button when asked). The menu next to the button selects one of them, or a certain badge.
 
@@ -70,7 +70,7 @@ uv run badge text "Two" --second-line "lines" --motion typewriter
 uv run badge text "Hello" --border dashes --border-dash 8 --border-gap 4 --border-speed 2 --border-direction counterclockwise
 uv run badge life                               # a lively random start
 uv run badge life crossing --brightness 50      # or gun, squadron, opposing
-uv run badge show badge-show.json               # exported from the web app (File menu)
+uv run badge show badge-show.json               # a show file exported from the web app (File menu)
 uv run badge text "Hello" --dry-run             # preview in the terminal, no upload
 ```
 
@@ -129,8 +129,9 @@ src/badge_magic/
   games.py      Pong and Snake that play themselves
   generators.py Matrix rain, starfield, fireworks, equalizer
   creatures.py  eyes, the Nyan cat and other animals
-  settings.py   the settings of every block, and parsing a show
+  settings.py   the settings of every block and look, parsing and opening a show
   timeline.py   resolves what each block takes from its neighbours: blocks and look lanes -> frames
+  showfile.py   the show file shared by the web app and the command line, and its format version
   show.py       a show -> frames, badge messages and the exact payload
   uploader.py   getting a payload onto the badge: USB or Bluetooth, waiting, retries
   catalogue.py  options, labels, limits and defaults that the web app offers

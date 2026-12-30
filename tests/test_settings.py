@@ -58,13 +58,10 @@ def test_a_generator_has_the_settings_of_its_effect():
     assert not set(settings.GENERATOR_OPTIONS["animals"]) - set(settings.GENERATOR_OPTIONS["equalizer"]) & set(parsed)
 
 
-def test_older_block_types_are_read():
-    assert parse_block({"type": "rise_snow"}) | {} == parse_block({"type": "grains", "way": "rises", "material": "snow"})
-
-
 def test_a_show_has_its_playback_settings_after_parsing():
     show = parse_show({"timeline": {"blocks": [{"type": "hold"}]}})
-    assert (show["speed"], show["brightness"], show["messages"], show["timeline"]["looks"]) == (4, 100, "auto", {})
+    assert (show["speed"], show["brightness"], show["messages"]) == (4, 100, "auto")
+    assert show["timeline"]["looks"] == {"border": [], "invert": [], "blink": []}
     with pytest.raises(ValueError, match="unknown messages"):
         parse_show({"messages": "some", "timeline": {"blocks": [{"type": "hold"}]}})
 
@@ -77,3 +74,52 @@ def test_the_editor_starts_some_blocks_unlike_a_missing_setting():
     assert (new["life"]["start"], missing["life"]["start"]) == ("previous", "own")
     assert (new["pong"]["every"], missing["pong"]["every"]) == (2, 1)
     assert "grid" not in new["life"] and "frames" not in new["drawing"] and "new_message" not in new["text"]
+
+
+def looks_of(*segments, lane="border", blocks=2):
+    return settings.parse_looks({lane: list(segments)}, blocks)[lane]
+
+
+def test_a_look_segment_has_all_its_settings_after_parsing():
+    [seg] = looks_of({"style": "dashes"})
+    assert seg == {"style": "dashes", "border_dash": 2, "border_gap": 2, "border_speed": 1, "border_direction": "clockwise",
+                   "border_blink": 8, "border_sides": ("top", "bottom", "left", "right"), "from": None, "to": None}  # fmt: skip
+    [ends] = looks_of({"style": "solid", "from": {"block": 1}, "to": {"block": 1, "edge": "start", "offset": -2}})
+    assert (ends["from"], ends["to"]) == ({"block": 1, "edge": "start", "offset": 0}, {"block": 1, "edge": "start", "offset": -2})
+    assert looks_of({}, lane="invert")[0]["style"] is None and looks_of({}, lane="blink")[0]["blink_every"] == 8
+
+
+def test_a_border_preset_gives_the_defaults_of_its_style():
+    [chase] = looks_of({"style": "chase"})
+    assert (chase["border_dash"], chase["border_gap"], chase["border_speed"]) == (16, 37, 3.25)
+    [own] = looks_of({"style": "chase", "border_gap": 5})
+    assert (own["border_dash"], own["border_gap"]) == (16, 5)
+
+
+@pytest.mark.parametrize("looks, error", [
+    ({"glow": []}, "looks must have the lanes"), ({"border": {"style": "solid"}}, "must be a list of segments"), ({"border": [7]}, "must be a list of segments"),
+    ({"border": [{"style": "sparkles"}]}, "unknown style"), ({"border": [{"border_sides": ["middle"]}]}, "border_sides must be a list"),
+    ({"invert": [{"invert_blink": "fast"}]}, "invert_blink must be a number"), ({"border": [{"to": {"block": 2}}]}, "one of the 2 blocks"),
+    ({"border": [{"from": 1}]}, "must be an object"), ({"border": [{"from": {"block": 0, "edge": "middle"}}]}, "unknown edge"),
+])  # fmt: skip
+def test_broken_look_segments_are_named(looks, error):
+    with pytest.raises(ValueError, match=error):
+        settings.parse_looks(looks, 2)
+
+
+def test_parsing_looks_twice_changes_nothing():
+    show = {"timeline": {"blocks": [{"type": "hold"}, {"type": "hold"}], "looks": {
+        "border": [{"style": "ants", "border_sides": ["left", "top"], "from": {"block": 1, "edge": ""}}],
+        "invert": [{"style": "wipe", "to": {"block": 0, "offset": 3}}], "blink": [{"blink_every": 4}]}}}
+    once = parse_show(show)
+    assert parse_show(once) == once
+
+
+def test_new_look_segments_start_as_before():
+    assert settings.look_defaults() == {
+        "border": {"style": "ants", "border_dash": 2, "border_gap": 2, "border_speed": 1, "border_direction": "clockwise",
+                   "border_blink": 8, "border_sides": ["top", "bottom", "left", "right"]},
+        "invert": {"style": "solid", "invert_blink": 8, "invert_sweep": 32},
+        "blink": {"blink_every": 8},
+    }  # fmt: skip
+

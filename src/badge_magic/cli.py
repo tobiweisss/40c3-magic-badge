@@ -7,8 +7,7 @@ import os
 import sys
 
 from . import samples, settings
-from .looks import BORDER_DIRECTIONS, BORDER_PRESETS, BORDER_SIDES, BORDERS, INVERSIONS
-from .settings import OUTLINES
+from .settings import BORDER_DIRECTIONS, BORDER_PRESETS, BORDER_SIDES, BORDERS, INVERSIONS, OUTLINES
 from .transitions import MATERIALS
 from .font import FONTS
 from .patterns import SCENES, random_start
@@ -62,11 +61,9 @@ def life_show(args) -> dict:
 def file_show(args) -> dict:
     try:
         with open(args.file) as f:
-            data = json.load(f)
-        data = data.get("show", data)  # a project exported from the web app contains the show
-    except (OSError, ValueError, AttributeError) as e:
+            return settings.open_file(json.load(f))["show"]  # a show file, e.g. exported from the web app
+    except (OSError, ValueError) as e:
         raise SystemExit(f"Cannot read {args.file}: {e}")
-    return data if "timeline" in data else {"timeline": data}
 
 
 def add_looks(timeline: dict, args) -> None:

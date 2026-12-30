@@ -20,6 +20,7 @@ from .generators import GENERATOR_OPTIONS, GENERATORS
 from .patterns import SCENES
 from .picture import H, W, from_rows
 from .protocol import BRIGHTNESS
+from .showfile import migrate
 from .transitions import MATERIALS
 
 MAX_BLOCKS = 60
@@ -58,12 +59,6 @@ DIRECTIONS = ("left", "right", "up", "down")
 LIFE_STARTS = ("own", "previous", *SCENES)
 DEFAULT_TRANSITION_FRAMES = {"wipe": 5, "push": 5, "dissolve": 5, "morph": 6, "juggle": 16, "blinds": 4,
                              "iris": 5, "flash": 2, "glitch": 8, "rain": 16, "grains": 14}  # fmt: skip
-# Block types of older shows: what they are now.
-FORMER_TYPES = {
-    prefix + material: {"type": "grains", "way": way, "material": material, "frames": 12 if material == "sand" else 14}
-    for prefix, way in (("", "falls"), ("rise_", "rises"))
-    for material in MATERIALS
-}
 # Further settings by type of transition: name -> (default, choices)
 TRANSITION_OPTIONS = {
     "wipe": {
@@ -245,6 +240,24 @@ class Pictures:
         return [["0" * W] * H]
 
 
+@dataclass(frozen=True)
+class Sides:
+    """Sides of the display, as a list; missing: all of them. Checked, they are in the order of BORDER_SIDES."""
+
+    new: object = SAME
+
+    def parse(self, d: dict, key: str):
+        sides = d.get(key)
+        if sides is None:
+            return BORDER_SIDES
+        if not isinstance(sides, (list, tuple)) or any(side not in BORDER_SIDES for side in sides):
+            raise ValueError(f"{key} must be a list of {', '.join(BORDER_SIDES)}")
+        return tuple(side for side in BORDER_SIDES if side in sides)
+
+    def first(self):
+        return list(BORDER_SIDES)
+
+
 def _options(known: dict[str, tuple[str, tuple[str, ...]]]) -> dict[str, Choice]:
     return {key: Choice(choices, default) for key, (default, choices) in known.items()}
 
@@ -314,17 +327,80 @@ def editor_defaults() -> dict[str, dict]:
     return out
 
 
+# ---------------------------------------------------------------- the settings of look segments
+BORDERS = ("solid", "dashes", "blink")
+# Names for certain moving dashes: their settings are the defaults of a segment with this style.
+BORDER_PRESETS = {
+    "ants": {"border_dash": 2, "border_gap": 2, "border_speed": 1},
+    "chase": {"border_dash": 16, "border_gap": 37, "border_speed": 3.25},
+}
+BORDER_SIDES = ("top", "bottom", "left", "right")  # that solid and blinking borders can have
+BORDER_DIRECTIONS = ("clockwise", "counterclockwise")
+INVERSIONS = ("solid", "blink", "wipe")
+LANES = ("border", "invert", "blink")
+EDGES = ("start", "end")  # where an end of a look segment is attached to its block
+
+# Lengths in pixels, border_speed in pixels per frame, the rest in frames per blink or sweep. The style of a
+# border or inversion is optional: without one the segment draws nothing; a new one in the editor gets one.
+LOOK_SETTINGS: dict[str, dict] = {
+    "border": {
+        "style": Choice((*BORDERS, *BORDER_PRESETS), None, new="ants"), "border_dash": Number(2, "border_dash"),
+        "border_gap": Number(2, "border_gap"), "border_speed": Number(1, "border_speed", integer=False),
+        "border_direction": Choice(BORDER_DIRECTIONS, "clockwise"), "border_blink": Number(8, "border_blink"),
+        "border_sides": Sides(),
+    },
+    "invert": {"style": Choice(INVERSIONS, None, new="solid"), "invert_blink": Number(8, "invert_blink"), "invert_sweep": Number(32, "invert_sweep")},
+    "blink": {"blink_every": Number(8, "blink_every")},
+}  # fmt: skip
+
+
+def _anchor(seg: dict, key: str, blocks: int) -> dict | None:
+    """Where an end of a look segment is attached: {"block", "edge", "offset"}, or None: the start or end of the show."""
+    where = seg.get(key)
+    if where is None:
+        return None
+    if not isinstance(where, dict):
+        raise ValueError(f"a look segment's {key} must be an object")
+    i = number(where, "block", -1, -1, blocks)
+    if not 0 <= i < blocks:  # the editor leaves such an end out when it opens the show
+        raise ValueError(f"a look segment's {key} must name one of the {blocks} blocks")
+    edge = choice(where, "edge", EDGES) if "edge" in where else ("start" if key == "from" else "end")
+    return {"block": i, "edge": edge, "offset": number(where, "offset", 0, *RANGES["offset"])}
+
+
+def parse_look(lane: str, seg, blocks: int) -> dict:
+    """A look segment with all its settings, checked, and its ends. `blocks`: how many the show has."""
+    if not isinstance(seg, dict):
+        raise ValueError(f"the {lane} lane must be a list of segments")
+    known = LOOK_SETTINGS[lane]
+    if lane == "border":  # a preset's settings are the defaults of its style
+        seg = BORDER_PRESETS.get(known["style"].parse(seg, "style"), {}) | seg
+    return {key: s.parse(seg, key) for key, s in known.items()} | {key: _anchor(seg, key, blocks) for key in ("from", "to")}
+
+
+def parse_looks(looks, blocks: int) -> dict[str, list[dict]]:
+    """The segments of every lane, checked."""
+    looks = looks or {}
+    if not isinstance(looks, dict) or set(looks) - set(LANES):
+        raise ValueError(f"looks must have the lanes {', '.join(LANES)}")
+    out = {}
+    for lane in LANES:
+        segments = looks.get(lane) or []
+        if not isinstance(segments, list):
+            raise ValueError(f"the {lane} lane must be a list of segments")
+        out[lane] = [parse_look(lane, seg, blocks) for seg in segments]
+    return out
+
+
+def look_defaults() -> dict[str, dict]:
+    """Settings of a new look segment in the editor, by lane (without its ends: the whole show)."""
+    return {lane: {key: s.first() if s.new is SAME else s.new for key, s in known.items()} for lane, known in LOOK_SETTINGS.items()}
+
+
 # ---------------------------------------------------------------- parsing
-def modern(b):
-    """A block of an older show as it is written now."""
-    former = FORMER_TYPES.get(str(b.get("type"))) if isinstance(b, dict) else None
-    return {**former, **b, "type": former["type"]} if former else b
-
-
 def parse_block(b, number: int | None = None) -> dict:
     """A block with all its settings, checked (see the module's docstring). `number` (from 1) names it in errors."""
     where = f"block {number}: " if number else ""
-    b = modern(b)
     if not isinstance(b, dict) or b.get("type") not in BLOCK_TYPES:
         raise ValueError(f"{where}unknown type")
     try:
@@ -340,16 +416,66 @@ def parse_blocks(blocks) -> list[dict]:
 
 
 def parse_show(show) -> dict:
-    """A show with its playback settings and blocks checked. The looks are checked when they are drawn."""
+    """A show with its playback settings, blocks and looks checked."""
     if not isinstance(show, dict) or not isinstance(show.get("timeline"), dict):
         raise ValueError("a show needs a timeline")
     brightness = show.get("brightness", 100)
     if brightness not in BRIGHTNESS or isinstance(brightness, bool):
         raise ValueError(f"brightness must be one of {', '.join(map(str, BRIGHTNESS))}")
     timeline = show["timeline"]
+    blocks = parse_blocks(timeline.get("blocks"))
     return {
         "speed": number(show, "speed", 4, *RANGES["speed"]),
         "brightness": brightness,
         "messages": choice(show, "messages", MESSAGES, "auto"),
-        "timeline": {"blocks": parse_blocks(timeline.get("blocks")), "looks": timeline.get("looks") or {}},
+        "timeline": {"blocks": blocks, "looks": parse_looks(timeline.get("looks"), len(blocks))},
     }
+
+
+# ---------------------------------------------------------------- show files
+_PLAYBACK = {"speed": 4, "brightness": 100, "messages": "auto"}  # what parse_show reads when they are missing
+
+
+def _filled(d: dict, known: dict, given: dict | None = None) -> dict:
+    """d with every setting it leaves out written as the value a missing setting means."""
+    return d | {key: (given or {}).get(key, s.first()) for key, s in known.items() if key not in d}
+
+
+def complete(show) -> dict:
+    """A show with every setting it leaves out written with the value that a missing setting means. It makes the
+    same frames as the show itself, and it plays the same wherever it is opened: the editor fills in nothing on its
+    own. Broken parts are left as they are, for parse_show to name."""
+    if not isinstance(show, dict) or not isinstance(show.get("timeline"), dict):
+        return show
+    timeline = show["timeline"]
+    blocks = timeline.get("blocks")
+    if isinstance(blocks, list):
+        out = []
+        for b in blocks:
+            try:
+                out.append(_filled(b, settings_of(b)) if isinstance(b, dict) and b.get("type") in BLOCK_TYPES else b)
+            except ValueError:  # e.g. an unknown effect: its settings are not known
+                out.append(b)
+        timeline = timeline | {"blocks": out}
+    looks = timeline.get("looks")
+    if isinstance(looks, dict):
+        filled = {}
+        for lane, segments in looks.items():
+            if lane not in LOOK_SETTINGS or not isinstance(segments, list):
+                filled[lane] = segments
+                continue
+            filled[lane] = []
+            for seg in segments:
+                preset = BORDER_PRESETS.get(seg.get("style"), {}) if lane == "border" and isinstance(seg, dict) else {}
+                filled[lane].append(_filled(seg, LOOK_SETTINGS[lane], preset) if isinstance(seg, dict) else seg)
+        timeline = timeline | {"looks": filled}
+    return _filled(show, {}) | {key: show.get(key, value) for key, value in _PLAYBACK.items()} | {"timeline": timeline}
+
+
+def open_file(data) -> dict:
+    """A show file (see showfile.py) as one of this version, {"version", "ledColor", "show"}, with the show
+    completed (see complete()). ledColor is None if the file has none."""
+    file = migrate(data)
+    color = file.get("ledColor")
+    return {"version": file["version"], "ledColor": color if isinstance(color, str) else None, "show": complete(file["show"])}
+

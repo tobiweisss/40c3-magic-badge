@@ -29,6 +29,14 @@ def test_malformed_shows_are_explained(client, show):
     assert answer.status_code == 400 and answer.json()["detail"]
 
 
+def test_files_open_as_the_server_plays_them(client):
+    opened = client.post("/api/open", json={"file": {"show": {"timeline": {"blocks": [{"type": "pong"}]}}}}).json()
+    [pong] = opened["show"]["timeline"]["blocks"]
+    assert (opened["version"], pong["every"], pong["seed"]) == (1, 1, "")
+    assert client.post("/api/open", json={"file": {"version": 99, "show": {"timeline": {"blocks": []}}}}).status_code == 400
+    assert "not a Badge Magic show file" in client.post("/api/open", json={"file": {"timeline": {"blocks": []}}}).json()["detail"]
+
+
 def test_text_image(client):
     assert len(client.post("/api/text-image", json={"text": "HI"}).json()["rows"]) == 11
     assert client.post("/api/text-image", json={"text": "HI", "raise": "high"}).status_code == 400

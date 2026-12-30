@@ -10,7 +10,7 @@
 export let INFO = null;
 export let W = 44, H = 11;
 
-const VERSION = 5, LED_COLOR = '#ff3b30'; // the format of saved projects, and the LED color they start with
+const LED_COLOR = '#ff3b30'; // the LED color a new project starts with
 
 /** Call once with the server's /api/info before using anything else. */
 export function init(info) {
@@ -120,7 +120,7 @@ export function newShow(blocks, speed = 4) {
   return {speed, brightness: 100, messages: 'auto', timeline: {blocks, looks: Object.fromEntries(Object.keys(INFO.lanes).map(l => [l, []]))}};
 }
 export function newProject() {
-  return {version: VERSION, ledColor: LED_COLOR, show: newShow([newBlock('text')])};
+  return {ledColor: LED_COLOR, show: newShow([newBlock('text')])};
 }
 
 /** The edge of its block that an end of a look is attached to. */
@@ -385,10 +385,9 @@ export function blockToJSON(b) {
   if (b.type === 'life') j.grid = toRows(b.grid);
   return j;
 }
+/** A block of a show as the server opens it (all its settings written; see projectFrom). */
 export function blockFromJSON(b) {
-  const former = INFO.formerTypes[b?.type];
-  if (former) b = {...former, ...b, type: former.type}; // of an older show
-  if (!b || !INFO.blockInfo[b.type]) return null;
+  if (!b || !INFO.blockInfo[b?.type]) return null;
   const block = Object.assign(newBlock(b.type), b, {id: b.id || uid()});
   if (b.type === 'drawing') {
     block.frames = (b.frames || []).map(fromRows).filter(g => validGrid(g));
@@ -433,18 +432,15 @@ export function showFromJSON(o = {}) {
   }
   return s;
 }
+/** The show file of a project (see showfile.py): what the editor saves, exports and the command line plays. */
 export function serialize(p) {
-  return JSON.stringify({version: VERSION, ledColor: p.ledColor, show: showToJSON(p.show)});
+  return JSON.stringify({version: INFO.fileVersion, ledColor: p.ledColor, show: showToJSON(p.show)}, null, 1);
 }
-/** A saved project, a show exported for the command line, or a bare timeline. */
-export function deserialize(text) {
-  const raw = JSON.parse(text);
-  let s;
-  if (raw?.show?.timeline?.blocks) s = showFromJSON(raw.show);
-  else if (raw?.timeline?.blocks) s = showFromJSON(raw);
-  else if (Array.isArray(raw?.blocks)) s = showFromJSON({timeline: raw});
-  else throw new Error('not a Badge Studio project of this version');
-  return {version: VERSION, ledColor: raw.ledColor || LED_COLOR, show: s};
+/** A project from a show file as the server opens it ({version, ledColor, show}, see api.openFile): the server
+ * brings older files up to date and writes every setting the show leaves out with the value that a missing
+ * setting means, so the editor plays a file exactly as the command line does. */
+export function projectFrom(opened) {
+  return {ledColor: opened.ledColor || LED_COLOR, show: showFromJSON(opened.show)};
 }
 
 /* ================================================================ moving through the frames */

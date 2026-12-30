@@ -7,7 +7,8 @@ every option has a label, so the two cannot drift apart.
 
 import itertools
 
-from .looks import BORDER_DIRECTIONS, BORDER_PRESETS, BORDER_SIDES, BORDERS, INVERSIONS, LANES, LOOK_DEFAULTS
+from . import showfile
+from .settings import BORDER_DIRECTIONS, BORDER_PRESETS, BORDER_SIDES, BORDERS, INVERSIONS, LANES, look_defaults
 from .font import FONTS
 from .games import ENDINGS, LOSERS
 from .generators import GENERATOR_OPTIONS, GENERATORS
@@ -17,7 +18,7 @@ from .protocol import (
     ANIMATION_FPS, BRIGHTNESS, FRAME_W, H, MAX_ANIMATION_FRAMES, MAX_BYTES, MAX_MESSAGES, W, animation_frames_that_fit,
 )  # fmt: skip
 from .settings import (
-    BLOCK_TYPES, CHANGES, CONTENT_TYPES, FORMER_TYPES, OUTLINES, LIFE_STARTS, MAX_BLOCKS, MAX_TEXT, RANGES, SECOND_TEXTS, TEXT_MOTIONS,
+    BLOCK_TYPES, CHANGES, CONTENT_TYPES, OUTLINES, LIFE_STARTS, MAX_BLOCKS, MAX_TEXT, RANGES, SECOND_TEXTS, TEXT_MOTIONS,
     TEXT_OPTIONS, TRANSITION_OPTIONS, TRANSITIONS, AUTO_NUMBERS, editor_defaults,
 )  # fmt: skip
 from .transitions import MATERIALS
@@ -191,13 +192,7 @@ NEEDS_WHEN = {
     | {"grains": [{"way": "falls"}], "hold": [{"show": "previous"}], "life": [{"start": "previous"}]},
     "next": {kind: [{}] for kind in CHANGES} | {"grains": [{"way": "rises"}], "hold": [{"show": "next"}]},
 }
-# Settings of a new look segment, by lane (without from and to: the whole show).
-_BORDER_KEYS = ("border_dash", "border_gap", "border_speed", "border_direction", "border_blink", "border_sides")
-LANE_DEFAULTS = {
-    "border": {"style": "ants"} | {k: LOOK_DEFAULTS[k] for k in _BORDER_KEYS},
-    "invert": {"style": "solid", "invert_blink": LOOK_DEFAULTS["invert_blink"], "invert_sweep": LOOK_DEFAULTS["invert_sweep"]},
-    "blink": {"blink_every": LOOK_DEFAULTS["blink_every"]},
-}
+LANE_DEFAULTS = look_defaults()  # settings of a new look segment, by lane (without its ends: the whole show)
 
 
 def _gun_rows() -> list[str]:
@@ -251,7 +246,7 @@ def info() -> dict:
         "transitionOptions": TRANSITION_OPTIONS,
         "changes": CHANGES,
         "picker": [[title, [picker_entry(*entry) for entry in entries]] for title, entries in PICKER],
-        "formerTypes": FORMER_TYPES,
+        "fileVersion": showfile.VERSION,  # the format version of the show files the editor writes
         "optionWhen": OPTION_WHEN,
         "needsWhen": NEEDS_WHEN,
         "randomWhen": RANDOM_WHEN,

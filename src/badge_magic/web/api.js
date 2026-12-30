@@ -30,6 +30,8 @@ export const randomPicture = (density, seed) => call('/api/random-picture', {den
 export const textImage = text => call('/api/text-image', {text});
 /** The ready-made shows: [{name, description, show, frames}]. */
 export const readyMade = () => call('/api/ready-made');
+/** A show file (its JSON) as the editor opens it: {version, ledColor, show}. */
+export const openFile = file => call('/api/open', {file});
 /** Badges in reach: {usb, bluetooth: [{address, name, rssi}], bluetoothError}. */
 export const scan = () => call('/api/scan');
 

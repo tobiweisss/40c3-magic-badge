@@ -15,7 +15,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from . import catalogue, samples, uploader
+from . import catalogue, samples, settings, uploader
 from .picture import to_rows
 from .show import compile_show
 from .timeline import TooLong, text_picture
@@ -52,6 +52,16 @@ def random_picture(body: dict):
     try:
         return catalogue.random_picture(body.get("density", 0.25), body.get("seed", ""))
     except (TypeError, ValueError) as e:
+        raise HTTPException(400, str(e)) from e
+
+
+@app.post("/api/open")
+def open_file(body: dict):
+    """A show file as the editor opens it: {"file": its JSON} -> {"version", "ledColor", "show"}, of this format
+    version, with every setting the show leaves out written (see settings.complete)."""
+    try:
+        return settings.open_file(body.get("file"))
+    except ValueError as e:
         raise HTTPException(400, str(e)) from e
 
 

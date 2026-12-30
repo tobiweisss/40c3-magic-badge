@@ -11,12 +11,20 @@ def no_badge(monkeypatch):
     monkeypatch.setattr(uploader.usb, "find", lambda: None)
 
 
-@pytest.mark.parametrize("data", [{"version": 4, "ledColor": "#ff3b30", "show": SHOW}, SHOW, SHOW["timeline"]])
-def test_shows_every_export_of_the_web_app(data, tmp_path, capsys):
+@pytest.mark.parametrize("data", [{"version": 1, "ledColor": "#ff3b30", "show": SHOW}, {"show": SHOW}])
+def test_shows_a_show_file_as_the_web_app_exports_it(data, tmp_path, capsys):
     file = tmp_path / "show.json"
     file.write_text(json.dumps(data))
     cli.main(["show", str(file), "--dry-run"])
     assert "7 frames" in (out := capsys.readouterr().out) and "1 badge message," in out
+
+
+@pytest.mark.parametrize("data", [SHOW, SHOW["timeline"], {"version": 2, "show": SHOW}])
+def test_other_files_are_explained(data, tmp_path):
+    file = tmp_path / "show.json"
+    file.write_text(json.dumps(data))
+    with pytest.raises(SystemExit, match="Cannot read"):
+        cli.main(["show", str(file), "--dry-run"])
 
 
 @pytest.mark.parametrize(

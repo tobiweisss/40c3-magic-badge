@@ -7,43 +7,10 @@ Animated looks run on smoothly as long as consecutive frames have the same look,
 from typing import NamedTuple
 
 from .picture import H, W, Grid, Pixels, blank
-from .settings import RANGES, choice, number
+from .settings import BORDER_PRESETS, BORDER_SIDES, BORDERS, INVERSIONS, LANES  # noqa: F401  (the vocabulary of looks)
 
 
 # ---------------------------------------------------------------- styles
-
-
-BORDERS = ("solid", "dashes", "blink")
-
-
-# Names for certain moving dashes; settings of the look take precedence.
-BORDER_PRESETS = {
-    "ants": {"border_dash": 2, "border_gap": 2, "border_speed": 1},
-    "chase": {"border_dash": 16, "border_gap": 37, "border_speed": 3.25},
-}
-
-
-BORDER_SIDES = ("top", "bottom", "left", "right")  # that solid and blinking borders can have
-
-
-BORDER_DIRECTIONS = ("clockwise", "counterclockwise")
-
-
-INVERSIONS = ("solid", "blink", "wipe")
-
-
-# Settings of look segments: lengths in pixels, border_speed in pixels per frame, the rest in frames per blink or sweep.
-LOOK_DEFAULTS = {"border_dash": 2, "border_gap": 2, "border_speed": 1, "border_direction": "clockwise", "border_blink": 8,
-                 "border_sides": list(BORDER_SIDES),
-                 "invert_blink": 8, "invert_sweep": 32, "blink_every": 8}  # fmt: skip
-
-
-LANES = ("border", "invert", "blink")
-
-
-EDGES = ("start", "end")  # where an end of a look segment is attached to its block
-
-
 class Border(NamedTuple):
     """A line around the display. Settings that its style does not use are 0, so equal borders look the same."""
 
@@ -70,35 +37,26 @@ Look = tuple[Border | None, Inversion | None, Blink | None]  # one per lane
 Phase = tuple[int, int]  # a frame's number in a run of frames with the same style, and the length of this run
 
 
+# The styles take look segments as settings.parse_looks() returns them.
 def border_style(seg: dict) -> Border | None:
     """The border a look segment draws."""
-    style = choice(seg, "style", (*BORDERS, *BORDER_PRESETS))
-    seg = LOOK_DEFAULTS | BORDER_PRESETS.get(style, {}) | seg
+    style, sides = seg["style"], seg["border_sides"]
     if style == "dashes" or style in BORDER_PRESETS:
-        direction = choice(seg, "border_direction", BORDER_DIRECTIONS)
-        speed = number(seg, "border_speed", 1, *RANGES["border_speed"], integer=False)
-        dash, gap = (number(seg, k, LOOK_DEFAULTS[k], *RANGES[k]) for k in ("border_dash", "border_gap"))
-        return Border("dashes", dash, gap, -speed if direction == "counterclockwise" else speed, sides=_border_sides(seg))
+        speed = seg["border_speed"]
+        return Border("dashes", seg["border_dash"], seg["border_gap"], -speed if seg["border_direction"] == "counterclockwise" else speed, sides=sides)
     if style == "blink":
-        return Border(style, blink=number(seg, "border_blink", 8, *RANGES["border_blink"]), sides=_border_sides(seg))
-    return Border(style, sides=_border_sides(seg)) if style else None
-
-
-def _border_sides(seg: dict) -> tuple[str, ...]:
-    sides = seg["border_sides"]
-    if not isinstance(sides, list) or any(side not in BORDER_SIDES for side in sides):
-        raise ValueError(f"border_sides must be a list of {', '.join(BORDER_SIDES)}")
-    return tuple(side for side in BORDER_SIDES if side in sides)
+        return Border(style, blink=seg["border_blink"], sides=sides)
+    return Border(style, sides=sides) if style else None
 
 
 def inversion_style(seg: dict) -> Inversion | None:
-    style = choice(seg, "style", INVERSIONS)
+    style = seg["style"]
     period = {"blink": "invert_blink", "wipe": "invert_sweep"}.get(style)
-    return Inversion(style, number(seg, period, LOOK_DEFAULTS[period], *RANGES[period]) if period else 0) if style else None
+    return Inversion(style, seg[period] if period else 0) if style else None
 
 
 def blink_style(seg: dict) -> Blink:
-    return Blink(number(seg, "blink_every", 8, *RANGES["blink_every"]))
+    return Blink(seg["blink_every"])
 
 
 LANE_STYLES = {"border": border_style, "invert": inversion_style, "blink": blink_style}
@@ -109,30 +67,16 @@ LANE_STYLES = {"border": border_style, "invert": inversion_style, "blink": blink
 
 def _anchor(seg: dict, key: str, spans: list[tuple[int, int]], total: int) -> int:
     """The frame at which a segment begins ("from") or ends ("to", exclusive): an edge of a block, shifted."""
-    where = seg.get(key)
+    where = seg[key]
     if where is None:
         return 0 if key == "from" else total
-    if not isinstance(where, dict):
-        raise ValueError(f"a look segment's {key} must be an object")
-    i = number(where, "block", -1, -1, len(spans))
-    if not 0 <= i < len(spans):  # the editor leaves such an end out when it opens the show
-        raise ValueError(f"a look segment's {key} must name one of the {len(spans)} blocks")
-    start, length = spans[i]
-    edge = choice(where, "edge", EDGES) if "edge" in where else ("start" if key == "from" else "end")
-    return max(0, min(total, (start if edge == "start" else start + length) + number(where, "offset", 0, *RANGES["offset"])))
+    start, length = spans[where["block"]]
+    return max(0, min(total, (start if where["edge"] == "start" else start + length) + where["offset"]))
 
 
-def read_lanes(lanes) -> dict[str, list[tuple[dict, object]]]:
-    """The segments of each lane with the look they draw, checked."""
-    if not isinstance(lanes, dict) or set(lanes) - set(LANES):
-        raise ValueError(f"looks must have the lanes {', '.join(LANES)}")
-    out: dict[str, list[tuple[dict, object]]] = {}
-    for lane in LANES:
-        segments = lanes.get(lane) or []
-        if not isinstance(segments, list) or not all(isinstance(seg, dict) for seg in segments):
-            raise ValueError(f"the {lane} lane must be a list of segments")
-        out[lane] = [(seg, LANE_STYLES[lane](seg)) for seg in segments]
-    return out
+def read_lanes(lanes: dict) -> dict[str, list[tuple[dict, object]]]:
+    """The segments of each lane (as settings.parse_looks() returns them) with the look they draw."""
+    return {lane: [(seg, LANE_STYLES[lane](seg)) for seg in lanes[lane]] for lane in LANES}
 
 
 def frame_looks(lanes: dict, spans: list[tuple[int, int]], total: int, taking: list[bool]) -> list[Look]:

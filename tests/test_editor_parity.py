@@ -2,7 +2,8 @@
 also test_lengths.py). These tests check them against what the server really does:
 
 - on which frames a look is shown (lookSpan in web/model.js), to draw the look lanes;
-- which blocks wait for each other in a circle (conflicts), to offer ways out.
+- which blocks wait for each other in a circle (conflicts), to offer ways out;
+- that a file plays the same after the editor opened and saved it, as the command line plays it.
 """
 
 import itertools
@@ -15,7 +16,9 @@ from pathlib import Path
 import pytest
 from badge_magic import catalogue
 from badge_magic.looks import frame_looks, read_lanes
+from badge_magic.settings import open_file, parse_looks
 from badge_magic.show import compile_show
+from golden import SHOWS
 
 BLOCKS = [
     {"type": "text", "text": "AB", "hold": 4},
@@ -56,7 +59,7 @@ def test_the_editor_knows_where_a_look_is_shown(tmp_path):
     wrong = []
     for seg, guess in zip(segments, guesses, strict=True):
         server = {k: for_server(v) for k, v in seg.items() if v is not None}
-        lanes = read_lanes({"border": [server | {"style": "solid"}]})
+        lanes = read_lanes(parse_looks({"border": [server | {"style": "solid"}]}, len(BLOCKS)))
         shown = [f for f, look in enumerate(frame_looks(lanes, spans, len(compiled.frames), [False] * len(spans))) if look[0]]
         if guess["length"] != len(shown) or (shown and guess["start"] != shown[0]):
             wrong.append((seg, guess, (shown[0], len(shown)) if shown else None))
@@ -86,3 +89,25 @@ def test_the_editor_knows_which_blocks_wait_for_each_other(tmp_path):
         if bool(conflicts) != circle:
             wrong.append(([b["type"] + "/" + str(b.get("way") or b.get("show") or b.get("start") or "") for b in blocks], conflicts, circle))
     assert len(shows) > 500 and not wrong, wrong[:5]
+
+
+# Files that leave settings out: the editor used to fill them in with the settings of a new block, and seeds at random.
+SPARSE = [
+    {"speed": 5, "timeline": {"blocks": [{"type": "text", "text": "Hi", "motion": "scroll_in"}, {"type": "hold"}, {"type": "wipe"},
+                                         {"type": "pong", "length": 20}, {"type": "life", "generations": 5}, {"type": "text"}]}},
+    {"timeline": {"blocks": [{"type": "snake"}, {"type": "generator", "effect": "fireworks"}, {"type": "grains"}, {"type": "text", "text": "A"}],
+                  "looks": {"border": [{"style": "chase", "from": {"block": 1}}], "invert": [{"style": "blink"}], "blink": [{}]}}},
+    {"timeline": {"blocks": [{"type": "grains", "way": "rises"}, {"type": "text", "text": "Up"}, {"type": "dissolve"}]}},
+]  # fmt: skip
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
+def test_a_file_plays_the_same_after_the_editor_opened_and_saved_it(tmp_path):
+    shows = SPARSE + [json.loads(line)["show"] for line in SHOWS.read_text().splitlines()]
+    opened = [open_file({"show": show}) for show in shows]
+    saved = editor(tmp_path, "opened", files=opened)
+    differ = [i for i, (o, s) in enumerate(zip(opened, saved)) if compile_show(s).frames != compile_show(o["show"]).frames]
+    assert not differ, f"shows {differ[:10]} play differently after the editor saved them"
+    for show, o in zip(SPARSE, opened):  # and as the show itself plays
+        assert compile_show(o["show"]).frames == compile_show(show).frames
+

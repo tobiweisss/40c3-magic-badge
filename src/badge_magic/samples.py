@@ -5,6 +5,7 @@ from functools import lru_cache
 from .catalogue import BLOCK_DEFAULTS, PICKER, random_picture
 from .patterns import GOSPER_GUN, SCENES
 from .picture import H, W, Grid, from_rows, to_rows
+from .settings import complete
 from .show import compile_show
 from .settings import CHANGES
 
@@ -70,7 +71,7 @@ def ready_made() -> list[dict]:
     out = []
     for name, description, speed, blocks, looks in READY_MADE:
         blocks = [BLOCK_DEFAULTS[b["type"]] | b for b in (blocks() if callable(blocks) else blocks)]
-        show = {"speed": speed, "messages": "auto", "timeline": {"blocks": blocks, "looks": looks}}
+        show = complete({"speed": speed, "messages": "auto", "timeline": {"blocks": blocks, "looks": looks}})
         out.append({"name": name, "description": description, "show": show, "frames": _rows(compile_show(show).frames)})
     return out
 
