@@ -11,14 +11,14 @@ from .effects import BORDER_DIRECTIONS, BORDER_PRESETS, BORDER_SIDES, BORDERS, I
 from .font import FONTS
 from .games import ENDINGS, LOSERS
 from .generators import GENERATOR_OPTIONS, GENERATORS
-from .patterns import GOSPER_GUN, SCENES, lively_seed, random_grid
+from .patterns import GOSPER_GUN, SCENES, random_start
 from .picture import to_rows
 from .protocol import (
     ANIMATION_FPS, BRIGHTNESS, FRAME_W, H, MAX_ANIMATION_FRAMES, MAX_BYTES, MAX_MESSAGES, W, animation_frames_that_fit,
 )  # fmt: skip
 from .settings import (
     BLOCK_TYPES, CHANGES, CONTENT_TYPES, FORMER_TYPES, LIFE_STARTS, MAX_BLOCKS, MAX_TEXT, RANGES, SECOND_TEXTS, TEXT_MOTIONS,
-    TEXT_OPTIONS, TRANSITION_OPTIONS, TRANSITIONS, editor_defaults,
+    TEXT_OPTIONS, TRANSITION_OPTIONS, TRANSITIONS, AUTO_NUMBERS, editor_defaults,
 )  # fmt: skip
 from .timeline import LANES, LOOK_DEFAULTS
 
@@ -243,7 +243,8 @@ def info() -> dict:
         "maxShowFrames": animation_frames_that_fit(),
         "maxBlocks": MAX_BLOCKS,
         "maxText": MAX_TEXT,
-        "ranges": {k: list(v) for k, v in RANGES.items()},
+        "ranges": {k: list(v) for k, v in RANGES.items()},  # of every number setting
+        "autoNumbers": AUTO_NUMBERS,
         "animationFps": ANIMATION_FPS,
         "brightness": sorted(BRIGHTNESS),
         "transitions": TRANSITIONS,
@@ -287,9 +288,8 @@ def random_picture(density: float, seed: str = "") -> dict:
     """A random start picture for the Game of Life and its seed: the one that was typed, or else a lively new one."""
     lo, hi = RANGES["density"]
     density = max(lo, min(hi, float(density)))
-    if not str(seed).strip():
-        seed = lively_seed(density)
-    return {"rows": to_rows(random_grid(density, seed)), "seed": str(seed).strip()}
+    grid, seed = random_start(density, seed)
+    return {"rows": to_rows(grid), "seed": str(seed).strip()}
 
 
 def check() -> list[str]:

@@ -82,6 +82,13 @@ def random_grid(density: float, seed) -> Grid:
     return [[int(rng.random() < density) for _ in range(W)] for _ in range(H)]
 
 
+def random_start(density: float, seed=None) -> tuple[Grid, object]:
+    """A random start picture and its seed: the one given, or else a lively new one."""
+    if seed is None or not str(seed).strip():
+        seed = lively_seed(density)
+    return random_grid(density, seed), seed
+
+
 def lively_seed(density: float) -> int:
     """A new seed: the one out of 30 whose start picture lives longest."""
 

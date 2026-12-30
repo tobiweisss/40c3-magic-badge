@@ -69,7 +69,7 @@ from .patterns import SCENES, life_step, scene
 from .picture import H, W, Grid, Pixels, blank, from_rows, shifted, to_grid, to_rows
 from .seeds import rng as seeded
 from .settings import (
-    CHANGES, MADE, MAX_TOTAL_FRAMES, RANGES, TRANSITION_OPTIONS, TRANSITIONS, choice, number, parse_block, parse_show,
+    CHANGES, MAX_TOTAL_FRAMES, RANGES, TRANSITION_OPTIONS, TRANSITIONS, choice, number, parse_block, parse_show,
 )  # fmt: skip
 
 # Settings of look segments: lengths in pixels, border_speed in pixels per frame, the rest in frames per blink or sweep.
@@ -210,24 +210,6 @@ def _life_block(c: dict, previous: Grid | None) -> list[Grid]:
     return frames + frames[-2::-1] if c["backwards"] and len(frames) > 1 else frames
 
 
-# ---------------------------------------------------------------- games and generators
-def _made_block(c: dict, margin: int) -> list[Grid]:
-    """A game that plays itself or a generator, in its playing field. Fast if its settings have not changed,
-    since every edit compiles the whole show again. The frames must not be modified."""
-    game = {k: v for k, v in c.items() if k not in ("margin", "new_message")}  # the margin is the cache's inset
-    return list(_remembered_block(json.dumps(game, sort_keys=True), margin))
-
-
-@lru_cache(maxsize=64)
-def _remembered_block(settings: str, inset: int) -> list[Grid]:
-    c = json.loads(settings)
-    if c["type"] == "generator":
-        return generators.generate(c, c["length"], inset)
-    if c["type"] == "pong":
-        return games.pong(c, c["length"], c["every"], inset, paddle=c["paddle"], net=c["net"])
-    return games.snake(c, c["length"], c["every"], inset, start_length=c["start_length"])
-
-
 # ---------------------------------------------------------------- transitions
 def _ease(t: float) -> float:
     return t * t * (3 - 2 * t)
@@ -285,16 +267,6 @@ def transition(t: dict, a: Grid, b: Grid, inset: int = 0) -> list[Grid]:
     if kind == "iris":
         return _iris(a, b, ts, options["shape"], options["motion"] == "close")
     return _flash(a, b, n, options["flashes"])
-
-
-@lru_cache(maxsize=500)
-def _remembered(t: str, a: tuple, b: tuple, inset: int) -> list[Grid]:
-    return transition(json.loads(t), [list(row) for row in a], [list(row) for row in b], inset)
-
-
-def _transition(t: dict, a: Grid, b: Grid, inset: int) -> list[Grid]:
-    """Like transition(), but fast if nothing has changed. The frames must not be modified."""
-    return list(_remembered(json.dumps(t, sort_keys=True), tuple(map(tuple, a)), tuple(map(tuple, b)), inset))
 
 
 def _mix(a: Grid, b: Grid, new: Callable[[int, int], bool]) -> Grid:
@@ -550,6 +522,40 @@ def _dressed(picture: Grid, look: Look, phases: tuple[Phase, Phase, Phase]) -> G
     return picture
 
 
+# ---------------------------------------------------------------- the frames of one block
+def render(b: dict, a: Grid | None, z: Grid | None) -> list[Grid]:
+    """The frames of a block as settings.parse_block() returns it, without looks. `a` is the end of the block
+    before and `z` the start of the block after, if the block takes them (see needs()).
+
+    Every edit compiles the whole show again, so a block whose settings and neighbouring pictures have not
+    changed is remembered. The frames must not be modified."""
+    if b["type"] == "hold":
+        return [a if a is not None else z] * b["frames"]
+    if b["type"] == "drawing":
+        return [from_rows(f) for f in b["frames"]]
+    settings = json.dumps({k: v for k, v in b.items() if k != "new_message"}, sort_keys=True)
+    return list(_remembered(settings, *(None if g is None else tuple(map(tuple, g)) for g in (a, z))))
+
+
+@lru_cache(maxsize=256)
+def _remembered(settings: str, a: tuple | None, z: tuple | None) -> list[Grid]:
+    b = json.loads(settings)
+    a, z = (None if g is None else [list(row) for row in g] for g in (a, z))
+    kind, margin = b["type"], b.get("margin", 0)
+    if kind == "text":
+        return _text_block(b, margin)
+    if kind == "life":
+        return _life_block(b, a)
+    if kind == "generator":
+        return generators.generate(b, b["length"], margin)
+    if kind == "pong":
+        return games.pong(b, b["length"], b["every"], margin, paddle=b["paddle"], net=b["net"])
+    if kind == "snake":
+        return games.snake(b, b["length"], b["every"], margin, start_length=b["start_length"])
+    # A collapse leaves its own pile behind, a rise begins with its own pile.
+    return transition(b, a if a is not None else blank(), z if z is not None else blank(), margin) or [a or z]
+
+
 # ---------------------------------------------------------------- compile
 class _Circle(Exception):
     """A block waits for itself through its bindings."""
@@ -588,7 +594,6 @@ class _Compiler:
             if not isinstance(segments, list) or not all(isinstance(seg, dict) for seg in segments):
                 raise ValueError(f"the {lane} lane must be a list of segments")
             self.lanes[lane] = [(seg, LANE_STYLES[lane](seg)) for seg in segments]
-        self.bodies: dict = {}
 
     def takes_looks(self, i: int) -> bool:
         b = self.blocks[i]
@@ -614,7 +619,7 @@ class _Compiler:
             previous, following = needs(self.blocks[i])
             a = self.neighbour(i, -1) if previous else None
             z = self.neighbour(i, 1) if following else None
-            self.done[i] = self.body(i, a, z)
+            self.done[i] = render(self.blocks[i], a, z)
         finally:
             self.waiting.discard(i)
         return self.done[i]
@@ -636,28 +641,6 @@ class _Compiler:
             at = (start - 1 if step < 0 else start + length) % len(looks)
             picture = _dressed(picture, looks[at][:2] + (None,), phases[at])
         return picture
-
-    def body(self, i: int, a: Grid | None, z: Grid | None) -> list[Grid]:
-        b = self.blocks[i]
-        key = i, str(a), str(z)
-        if key in self.bodies:
-            return self.bodies[key]
-        kind, margin = b["type"], b.get("margin", 0)
-        if kind == "text":
-            out = _text_block(b, margin)
-        elif kind == "life":
-            out = _life_block(b, a)
-        elif kind in MADE:
-            out = _made_block(b, margin)
-        elif kind == "hold":
-            out = [a if a is not None else z] * b["frames"]
-        elif kind in TRANSITIONS:
-            # A collapse leaves its own pile behind, a rise begins with its own pile.
-            out = _transition(b, a if a is not None else blank(), z if z is not None else blank(), margin) or [a or z]
-        else:
-            out = [from_rows(f) for f in b["frames"]]
-        self.bodies[key] = out
-        return out
 
     def looks(self, spans: list[tuple[int, int]], total: int) -> list[Look]:
         """The look of each frame: what the lanes draw there."""

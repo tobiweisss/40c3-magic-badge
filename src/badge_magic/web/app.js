@@ -1539,10 +1539,6 @@ function setupEditor() {
 const num = (v, lo, hi, d) => Math.max(lo, Math.min(hi, Number.isFinite(Number(v)) && v !== '' ? Number(v) : d));
 const secs = n => `≈ ${(n / fps()).toFixed(1)} s`;
 const duration = n => `<span class="time">${secs(n)}</span>`;
-const NUMERIC_KEYS = ['every', 'raise', 'step', 'hold', 'move', 'generations', 'skip', 'frames', 'swap', 'outline_blink',
-  'border_dash', 'border_gap', 'border_speed', 'border_blink', 'invert_blink', 'invert_sweep', 'blink_every',
-  'length', 'paddle', 'start_length', 'margin', 'wave_length', 'wave_every', 'glitch_every'];
-const AUTO_KEYS = ['gap', 'wave_height']; // numbers that are chosen automatically if the field is empty
 
 const options = (names, value) => Object.entries(names).map(([k, v]) => `<option value="${k}" ${String(value) === k ? 'selected' : ''}>${v}</option>`).join('');
 /** One line of the inspector: name, control, and what follows it (a unit, a duration or a button). */
@@ -1667,7 +1663,7 @@ function transitionFields(t) {
 }
 
 /* ---------- what every block has, below its own settings */
-const hasPlayingField = b => ['pong', 'snake', 'generator', 'grains', 'juggle'].includes(b.type) || (b.type === 'text' && b.second !== 'line');
+const hasPlayingField = b => 'margin' in INFO.blockDefaults[b.type] && !(b.type === 'text' && b.second === 'line');
 /** How long the selected blocks last: one number, or '' if they differ or are still being computed. */
 function chosenLength() {
   const all = blockLengths(), [n, ...rest] = all ? selIndices().map(i => all[i]) : [];
@@ -1919,9 +1915,8 @@ function setupInspector() {
     const lo = el.min === '' ? -Infinity : Number(el.min), hi = el.max === '' ? Infinity : Number(el.max);
     c[k] = el.type === 'checkbox' ? el.checked
       : k === 'wrap' ? el.value === '1'
-      : NUMERIC_KEYS.includes(k) ? num(el.value, lo, hi, c[k])
-      : AUTO_KEYS.includes(k) ? (el.value === '' ? '' : num(el.value, ...RANGES[k], ''))
-      : k === 'density' ? num(el.value, 0.05, 0.8, 0.25)
+      : INFO.autoNumbers.includes(k) ? (el.value === '' ? '' : num(el.value, ...RANGES[k], '')) // empty: automatic
+      : k in RANGES ? num(el.value, lo, hi, c[k]) // every number setting has a range
       : el.value;
     if (k === 'second' && c.second === 'alternate') c.hold = Math.max(c.hold, 2 * c.swap); // long enough to see both
     if (k.startsWith('border_') && $('#dashHint')) $('#dashHint').textContent = dashHint(c);

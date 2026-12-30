@@ -21,13 +21,15 @@ def _look(first: int, last: int, **settings) -> dict:
     return {"from": {"block": first, "edge": "start"}, "to": {"block": last, "edge": "end"}} | settings
 
 
-def _scene(name: str) -> list[dict]:
-    return [{"type": "life", "start": name, "generations": SCENES[name][1]}]
+def scene_block(name: str) -> dict:
+    """Gliders in formation, for one loop (see patterns.SCENES)."""
+    return {"type": "life", "start": name, "generations": SCENES[name][1]}
 
 
-def _gun() -> list[dict]:
+def gun_block() -> dict:
+    """The glider gun, from the moment the first gliders have left the display, for one loop."""
     grid = ["".join("1" if (x - 1, y) in GOSPER_GUN else "0" for x in range(W)) for y in range(H)]
-    return [{"type": "life", "start": "own", "grid": grid, "generations": 30, "wrap": False, "skip": 120}]
+    return {"type": "life", "start": "own", "grid": grid, "generations": 30, "wrap": False, "skip": 120}
 
 
 def _life() -> list[dict]:
@@ -53,10 +55,10 @@ READY_MADE = [
      [{"type": "pong", "length": 50, "every": 2, "seed": "1"}, {"type": "snake", "length": 50, "every": 1, "seed": "1"},
       _text("Game", second="line", text2="over", hold=16)], {}),
     ("Game of Life", "Starts from a random picture, another one each time.", 5, _life, {}),
-    ("Glider gun", "The famous pattern that never stops firing gliders.", 3, _gun, {}),
-    ("Glider squadron", "Gliders in formation that never collide.", 7, _scene("squadron"), {}),
-    ("Crossing gliders", "Two streams of gliders cross without touching.", 7, _scene("crossing"), {}),
-    ("Opposing gliders", "Streams of gliders fly past each other.", 7, _scene("opposing"), {}),
+    ("Glider gun", "The famous pattern that never stops firing gliders.", 3, [gun_block()], {}),
+    ("Glider squadron", "Gliders in formation that never collide.", 7, [scene_block("squadron")], {}),
+    ("Crossing gliders", "Two streams of gliders cross without touching.", 7, [scene_block("crossing")], {}),
+    ("Opposing gliders", "Streams of gliders fly past each other.", 7, [scene_block("opposing")], {}),
 ]  # fmt: skip
 
 

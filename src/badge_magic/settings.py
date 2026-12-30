@@ -250,6 +250,7 @@ def _options(known: dict[str, tuple[str, tuple[str, ...]]]) -> dict[str, Choice]
 # ---------------------------------------------------------------- the settings of every kind of block
 _ALL = {"new_message": Flag(False, new=OMIT)}  # with "messages": "manual", a new badge message starts here
 _FIELD = {"margin": Number(0, "margin")}  # the playing field: the display minus this margin
+IN_FIELD = ("grains", "juggle")  # the transitions that play in a playing field
 
 SETTINGS: dict[str, dict] = {
     "text": {
@@ -283,11 +284,14 @@ SETTINGS: dict[str, dict] = {
 } | {
     kind: {
         "frames": Number(DEFAULT_TRANSITION_FRAMES[kind], "transition_frames"), "direction": Choice(DIRECTIONS, "left"),
-        "seed": Seed(new=1), **_FIELD, "take_looks": Flag(False), **_options(TRANSITION_OPTIONS.get(kind, {})),
+        "seed": Seed(new=1), **(_FIELD if kind in IN_FIELD else {}), "take_looks": Flag(False),
+        **_options(TRANSITION_OPTIONS.get(kind, {})),
     }
     for kind in TRANSITIONS
 }  # fmt: skip
 EFFECT_SETTINGS = {effect: _options(options) for effect, options in GENERATOR_OPTIONS.items()}
+# Numbers that are chosen automatically unless they are set; the editor writes "" for them.
+AUTO_NUMBERS = sorted({key for known in SETTINGS.values() for key, s in known.items() if isinstance(s, Number) and s.default is None})
 
 
 def settings_of(b: dict) -> dict:

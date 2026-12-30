@@ -6,11 +6,11 @@ import json
 import os
 import sys
 
-from . import settings
+from . import samples, settings
 from .effects import BORDER_DIRECTIONS, BORDER_PRESETS, BORDER_SIDES, BORDERS, INVERSIONS, MATERIALS, OUTLINES
 from .font import FONTS
-from .patterns import GOSPER_GUN, SCENES, lively_seed, random_grid
-from .picture import H, W, Grid, to_rows
+from .patterns import SCENES, random_start
+from .picture import Grid, to_rows
 from .protocol import BRIGHTNESS
 from .show import compile_show
 from .uploader import CONNECTIONS, UploadError, upload_to_badge
@@ -45,21 +45,16 @@ def text_show(args) -> dict:
 
 
 def life_show(args) -> dict:
-    clip = {"type": "life", "start": args.start, "every": args.every, "backwards": args.backwards}
-    frames = 40
     if args.start in SCENES:
-        frames = SCENES[args.start][1]
+        clip = samples.scene_block(args.start)
     elif args.start == "gun":
-        grid = [[int((x - 1, y) in GOSPER_GUN) for x in range(W)] for y in range(H)]
-        clip |= {"wrap": False, "skip": 120}  # until the first gliders have left the display
-        frames = 30
+        clip = samples.gun_block()
     else:
-        seed = lively_seed(args.density) if args.seed is None else args.seed
+        grid, seed = random_start(args.density, args.seed)
         print(f"Random start: --seed {seed} --density {args.density} shows it again")
-        grid = random_grid(args.density, seed)
-    if args.start not in SCENES:
-        clip |= {"start": "own", "grid": to_rows(grid)}
-    return {"timeline": {"blocks": [clip | {"generations": args.frames or frames}]}}
+        clip = {"type": "life", "start": "own", "grid": to_rows(grid), "generations": 40}
+    clip |= {"every": args.every, "backwards": args.backwards}
+    return {"timeline": {"blocks": [clip | ({"generations": args.frames} if args.frames else {})]}}
 
 
 def file_show(args) -> dict:
