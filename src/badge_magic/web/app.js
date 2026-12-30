@@ -6,7 +6,7 @@ import {
   INFO, W, H, init, blank, clone, gw, toRows, fromRows, gridKey, uid, randSeed, isRandom, patternFromRows, flipH, flipV,
   centerInto, rotateCW, isTransition, blockName, newBlock, newSegment, newProject,
   showToJSON as showJSON, serialize as serializeProject, deserialize, History, fpsAt, stepFrame, stepSegment,
-  segmentBounds, edgeOf, removeBlock, optionMatters, flashFrames, lookSpan, endAtFrame, freeFrames, withLength,
+  segmentBounds, coveredBlocks, edgeOf, removeBlock, optionMatters, flashFrames, lookSpan, endAtFrame, endMoved, freeFrames, withLength,
   removeBlocks, moveBlocks, copyBlocks, pasteBlocks, canSplit, splitBlock, conflicts, conflictFixes, applyFix, shortened, showFromJSON,
 } from './model.js';
 import {closeMenu, openMenu} from './menu.js';
@@ -42,6 +42,7 @@ const state = {
   picker: null,                 // {at, pick}: the block picker inserts a block at that place; pick: the entry pointed at
   drawFrame: 0,
   tool: 'pen', stamp: null, stampLabel: '',
+  lookByFrames: null,           // the id of a look for which the user chose to set single frames
   onion: true, playing: true, pausedFrame: null, rehearse: false, // rehearse: play only the selected part
   clipboard: null,              // {picture} or {blocks, looks}
   inEditor: false,              // whether the user was last busy in the pixel editor
@@ -134,7 +135,7 @@ function scheduleCompile(delay = 120) {
     }, delay);
     const finish = () => {
       rebuildPlaylist();
-      renderTimeline(); updateMemory(); updatePreviewInfo();
+      renderTimeline(); updateLength(); updateMemory(); updatePreviewInfo();
       if (state.sel.kind === 'block' && blockSeg(state.sel.index)?.issue !== undefined) renderInspector(); // show the problem
       pv.lastKey = '';
       pending.waiting.splice(0).forEach(done => done());
@@ -366,12 +367,19 @@ function blockSeg(i) {
 const spans = () => (blocks().length && blocks().every((_, i) => blockSeg(i)) ? plan.segments : null);
 /** The frames of a look segment; null while unknown. */
 const lookFrames = seg => (seg && spans() ? lookSpan(seg, blocks(), spans()) : null);
+/** An end of a look at a frame, attached to the block edge that the user has chosen. */
+const attached = ({id, edge}, side, frame) => endMoved({id, edge, keep: true}, side, blocks(), spans(), frame);
+/** In words: the block edge that an end of a look moves with. */
+function edgeText(end, side) {
+  const i = blocks().findIndex(b => b.id === end.id);
+  return `the ${edgeOf(end, side)} of block ${i + 1} (${blockName(blocks()[i])})`;
+}
 /** In words: where an end of a look is attached. */
 function endText(end, side) {
   if (!end) return side === 'from' ? 'the start of the show' : 'the end of the show';
-  const i = blocks().findIndex(b => b.id === end.id), by = Math.abs(end.offset || 0);
+  const by = Math.abs(end.offset || 0);
   const shift = by ? `${by} frame${by === 1 ? '' : 's'} ${end.offset > 0 ? 'after' : 'before'} ` : '';
-  return `${shift}the ${edgeOf(end, side)} of block ${i + 1} (${blockName(blocks()[i])})`;
+  return shift + edgeText(end, side);
 }
 
 function blockLabel(b) {
@@ -379,19 +387,25 @@ function blockLabel(b) {
   if (b.type === 'text') return `“${b.text || ' '}”`;
   if (b.type === 'hold') return `Pause (${b.show === 'next' ? 'next start' : 'previous end'})`;
   if (b.type === 'life') return SCENE_FRAMES[b.start] ? LIFE_STARTS[b.start] : `Life${b.start === 'previous' ? ' (goes on)' : ''}`;
+  if (b.effect === 'eyes' && b.type === 'generator') return `Eyes: ${INFO.generatorOptionLabels.eyes[1][b.eyes]}`;
+  if (b.effect === 'animals' && b.type === 'generator') return INFO.generatorOptionLabels.animal[1][b.animal];
   return blockName(b);
 }
-/** The sides of the display that a solid or blinking border has, in the usual order. */
+/** Blocks that lead from one block to another: transitions and pauses. */
+const isBetween = b => INFO.changes.includes(b.type) || b.type === 'hold';
+/** The sides of the display that a border has, in the usual order. */
 const sidesOf = seg => Object.keys(BORDER_SIDES).filter(side => seg.border_sides.includes(side));
 function lookLabel(lane, seg) {
   if (lane === 'border') {
-    const sides = seg.style === 'dashes' ? [] : sidesOf(seg), all = Object.keys(BORDER_SIDES).length;
-    const which = seg.style === 'dashes' || sides.length === all ? '' : `: ${sides.map(s => BORDER_SIDES[s].toLowerCase()).join(', ') || 'no side'}`;
+    const sides = sidesOf(seg), all = Object.keys(BORDER_SIDES).length;
+    const which = sides.length === all ? '' : `: ${sides.map(s => BORDER_SIDES[s].toLowerCase()).join(', ') || 'no side chosen'}`;
     return `${BORDERS[seg.style] || seg.style} border${which}`;
   }
   if (lane === 'invert') return `Inverted: ${INVERSIONS[seg.style] || seg.style}`;
   return `Blinks every ${seg.blink_every} frames`;
 }
+/** Why nothing is to be seen of a look, if so. */
+const invisible = (lane, seg) => (lane === 'border' && !sidesOf(seg).length ? 'No side is chosen for this border, so there is nothing to see.' : '');
 const NEEDS_TEXT = {previous: 'the end of the block before', next: 'the start of the block after'};
 const issueText = seg => `It cannot get ${NEEDS_TEXT[seg.issue]}: the blocks wait for each other in a circle. Put a block with a picture of its own between them, or change what one of them shows.`;
 
@@ -501,7 +515,7 @@ function blockElement(b, i, box) {
   const issue = seg?.issue ? ` Problem: ${issueText(seg)}` : '';
   const del = `<button class="block-del" data-del="${i}" title="Delete this block (Del)" aria-label="Delete block ${i + 1}">×</button>`;
   const look = state.sel.kind === 'look' && lookFrames(selSegment()), covered = look && seg && overlaps(look, seg);
-  const classes = ['block', isTransition(b) && 'trans', selected && 'selected', covered && 'covered', seg?.issue && 'issue', sizeClass(box)].filter(Boolean).join(' ');
+  const classes = ['block', isBetween(b) && 'trans', selected && 'selected', covered && 'covered', seg?.issue && 'issue', sizeClass(box)].filter(Boolean).join(' ');
   return `<div class="${classes}" data-block="${i}" data-type="${b.type}" draggable="true" style="${placeCss(box)};--block-color:${BLOCK_INFO[b.type].color}"
       title="${esc(blockLabel(b))}, ${meta}.${takes}${issue} Drag it to move it, or its right end to change its length.">${pins}
     <span class="block-label"><span class="block-name">${seg?.issue ? '! ' : ''}${esc(blockLabel(b))}</span><span class="block-meta">${meta}</span></span>${del}</div>`;
@@ -533,11 +547,40 @@ function lookElement(lane, seg, at) {
   const box = lookBox(seg, at);
   if (!box || !Number.isFinite(box.left + box.right)) return '';
   const selected = state.sel.kind === 'look' && state.sel.id === seg.id, label = lookLabel(lane, seg);
-  const shift = (end, cls) => (end?.offset ? `<span class="shift ${cls}">${end.offset > 0 ? '+' : '−'}${Math.abs(end.offset)}</span>` : '');
+  const problem = invisible(lane, seg), shift = (end, cls) => (end?.offset && !problem ? `<span class="shift ${cls}">${end.offset > 0 ? '+' : '−'}${Math.abs(end.offset)}</span>` : '');
   const del = box.right - box.left > 44 ? `<button class="look-del" data-look-del="${seg.id}" title="Delete this look (Del)" aria-label="Delete this look">×</button>` : '';
-  return `<div class="look ${selected ? 'selected' : ''}" data-lane="${lane}" data-style="${esc(seg.style || '')}" data-seg="${seg.id}" ${place(box)}
-      title="${esc(label)}: from ${esc(endText(seg.from, 'from'))} to ${esc(endText(seg.to, 'to'))}. Drag it to move it, or its ends to make it longer or shorter.">
-    <span class="handle start" data-side="from"></span>${shift(seg.from, 'start')}<span class="look-name">${esc(label)}</span><span class="fill"></span>${shift(seg.to, 'end')}${del}<span class="handle end" data-side="to"></span></div>`;
+  return `<div class="look ${selected ? 'selected' : ''} ${problem ? 'issue' : ''}" data-lane="${lane}" data-style="${esc(seg.style || '')}" data-seg="${seg.id}" ${place(box)}
+      title="${problem ? `${problem} ` : ''}${esc(label)}: from ${esc(endText(seg.from, 'from'))} to ${esc(endText(seg.to, 'to'))}. Drag it to move it, or its ends to make it longer or shorter.">
+    <span class="handle start" data-side="from"></span>${shift(seg.from, 'start')}<span class="look-name">${problem ? '! No side chosen' : esc(label)}</span><span class="fill"></span>${shift(seg.to, 'end')}${del}<span class="handle end" data-side="to"></span></div>`;
+}
+
+/** Pins at the block edges that the ends of a look move with, each with a line to its end. `box`: where the look is. */
+const PIN_INSET = 8;
+function pinX(at, end, side) {
+  const i = blocks().findIndex(b => b.id === end.id), {left, right} = at.blocks[i], inset = Math.min(PIN_INSET, (right - left) / 3);
+  return edgeOf(end, side) === 'start' ? left + inset : right - inset;
+}
+function pins(lane, ends, box, at) {
+  const both = ends.from && ends.to && ends.from.id === ends.to.id && edgeOf(ends.from, 'from') === edgeOf(ends.to, 'to');
+  const down = Object.keys(LANES).indexOf(lane) * ($('.lane[data-lane=invert]').offsetTop - $('.lane[data-lane=border]').offsetTop) + 14; // to the upper side of the look
+  return ['from', 'to'].filter(side => ends[side] && at.blocks[blocks().findIndex(b => b.id === ends[side].id)]).map(side => {
+    const end = ends[side], x = pinX(at, end, side) + (both && side === 'to' ? (edgeOf(end, side) === 'start' ? 13 : -13) : 0), tip = side === 'from' ? box.left + 2 : box.right - 2;
+    const what = `The ${side === 'from' ? 'beginning' : 'end'} of this look moves with the ${edgeOf(end, side)} of block ${blocks().findIndex(b => b.id === end.id) + 1}`;
+    return `<span class="pin-line ${x <= tip ? 'right' : 'left'}" style="left:${Math.min(x, tip)}px;width:${Math.abs(tip - x)}px;height:${down}px"></span>
+      <span class="look-pin" data-pin="${side}" style="left:${x}px" title="${what}. Drag the pin to another block edge to change that."></span>`;
+  }).join('');
+}
+/** Draw the pins of the selected look, or of one that is being dragged. */
+function drawPins(lane = null, ends = null, box = null) {
+  const seg = selSegment();
+  $('#pins')?.remove();
+  if (!lane && (!seg || !spans())) return;
+  box = box || lookBox(seg, view.layout);
+  if (!box) return;
+  const el = document.createElement('div');
+  el.id = 'pins';
+  el.innerHTML = pins(lane || state.sel.lane, ends || seg, box, view.layout);
+  $('#laneStrip').append(el);
 }
 
 function renderTimeline() {
@@ -557,6 +600,8 @@ function renderTimeline() {
         <button class="lane-add ghost small" data-lane-add="${lane}" title="${list.length ? `Add a ${name.toLowerCase()} look over the selected block` : 'Add a block first: looks lie on blocks'}" ${list.length ? '' : 'disabled'} aria-label="Add a ${name.toLowerCase()} look">+</button></div>
       ${segments.length || !list.length ? '' : `<span class="lane-hint" style="left:${GUTTER + 8}px">${LANE_HINTS[lane]}</span>`}${segments.map(seg => lookElement(lane, seg, at)).join('')}</div>`;
   }).join('');
+
+  drawPins();
 
   // budget: frames of the whole show and badge messages
   const n = frames.length, max = plan?.maxFrames || INFO.maxAnimationFrames, probs = problems();
@@ -591,8 +636,7 @@ function renderTimeline() {
     }
   }
   film.replaceChildren(...tiles);
-  const where = $('#lookWhere');
-  if (where) where.textContent = whereText(selSegment());
+  refreshWhere();
   if (view.showGhost && at.ghost) { // it may be out of sight
     const scroller = $('#trackScroll');
     view.showGhost = false;
@@ -650,10 +694,10 @@ function goToFrame(i) {
 
 /** The frames of the other looks in a lane. */
 const otherLooks = (lane, seg = null) => looks()[lane].filter(other => other !== seg).map(lookFrames).filter(Boolean);
-/** A new look over frames a to b (exclusive). */
-function addLook(lane, a, b) {
+/** A new look over frames a to b (exclusive), or over the whole show, whatever is added to it. */
+function addLook(lane, a = null, b = null) {
   const seg = newSegment(lane), list = blocks(), at = spans();
-  Object.assign(seg, {from: endAtFrame(list, at, a, 'from'), to: endAtFrame(list, at, b, 'to')});
+  if (a !== null) Object.assign(seg, {from: endAtFrame(list, at, a, 'from'), to: endAtFrame(list, at, b, 'to')});
   edit(() => { looks()[lane].push(seg); state.sel = {kind: 'look', lane, id: seg.id}; state.picker = null; });
   seekSelection();
 }
@@ -688,6 +732,7 @@ const drag = {now: null, done: false, end: () => {}};
 function stretcher(i, at) {
   const edge = at.blocks[i].right, track = $('#track'), width = track.offsetWidth;
   const items = $$('#messageBar > *, #blockStrip > *, #filmstrip > *, #laneStrip .look').map(el => ({el, left: el.offsetLeft, right: el.offsetLeft + el.offsetWidth}));
+  $('#pins')?.remove();
   return dx => {
     track.style.width = `${width + dx}px`;
     for (const {el, left, right} of items) {
@@ -706,7 +751,7 @@ function setupTimeline() {
     scroller.scrollLeft += edge * 12;
     requestAnimationFrame(scrollAtEdge);
   };
-  document.addEventListener('pointerdown', e => { redraw.pressed = !!e.target.closest('button, select, .block, .film, .lane, .grip, .msg, #playhead') && e.button === 0; }, true);
+  document.addEventListener('pointerdown', e => { redraw.pressed = !!e.target.closest('button, select, .block, .film, .lane, .grip, .msg, .look-pin, #playhead') && e.button === 0; }, true);
   window.addEventListener('pointerup', () => setTimeout(releaseRedraw)); // after the click
   window.addEventListener('pointercancel', () => { if (dragFrom === null) releaseRedraw(); }); // also comes when a drag starts
   document.addEventListener('change', e => { // the list of a select may swallow the pointerup
@@ -819,6 +864,23 @@ function setupTimeline() {
         },
       };
     },
+    /** The pin of a look: let its end move with another block edge. The look itself stays where it is. */
+    e => {
+      const side = e.target.closest('.look-pin')?.dataset.pin, seg = side && selSegment(), span = seg && lookFrames(seg);
+      if (!span) return null;
+      const at = view.layout, {lane} = state.sel, frame = side === 'from' ? span.start : span.start + span.length;
+      const edges = blocks().flatMap((b, i) => (blockSeg(i)?.length ? ['start', 'end'].map(edge => ({id: b.id, edge})) : []));
+      let now = null;
+      return {
+        move: x => {
+          const away = end => Math.abs(pinX(at, end, side) - x);
+          now = attached(edges.reduce((best, end) => (away(end) < away(best) ? end : best)), side, frame);
+          drawPins(lane, {...seg, [side]: now}, lookBox(seg, at));
+          showTip(pinX(at, now, side), `Moves with ${edgeText(now, side)}`);
+        },
+        drop: () => { if (now.id === seg[side]?.id && now.edge === edgeOf(seg[side], side)) renderTimeline(); else edit(() => { seg[side] = now; }); },
+      };
+    },
     /** A look or one of its ends. */
     e => {
       const el = e.target.closest('.look'), seg = el && findSegment(el.dataset.seg);
@@ -840,15 +902,17 @@ function setupTimeline() {
           }
           el.setAttribute('style', boxCss(at, ...now));
           markCovered(...now);
-          const text = k => endText(endAtFrame(list, where, now[k], k ? 'to' : 'from'), k ? 'to' : 'from');
+          const ended = ['from', 'to'].map((s, k) => (now[k] === old[k] ? seg[s] : endMoved(seg[s], s, list, where, now[k])));
+          drawPins(lane, {from: ended[0], to: ended[1]}, spanBox(at, ...now));
+          const text = k => endText(ended[k], k ? 'to' : 'from');
           const ends = side ? `${side === 'from' ? 'From' : 'To'} ${text(side === 'from' ? 0 : 1)}` : `From ${text(0)} to ${text(1)}`;
           showTip(side === 'to' ? frameX(at, now[1], true) : frameX(at, now[0]), `${ends} · ${lengthText(now[1] - now[0])}`);
         },
         drop: () => {
           if (now[0] === old[0] && now[1] === old[1]) return renderTimeline();
           edit(() => {
-            if (now[0] !== old[0]) seg.from = endAtFrame(list, where, now[0], 'from');
-            if (now[1] !== old[1]) seg.to = endAtFrame(list, where, now[1], 'to');
+            if (now[0] !== old[0]) seg.from = endMoved(seg.from, 'from', list, where, now[0]);
+            if (now[1] !== old[1]) seg.to = endMoved(seg.to, 'to', list, where, now[1]);
             state.sel = {kind: 'look', lane, id: seg.id};
           });
         },
@@ -997,7 +1061,7 @@ function lookMenu(frame) {
   const under = where.filter(s => overlaps(s, r)), first = Math.max(lo, under[0]?.start ?? 0), last = Math.min(hi, under.length ? under.at(-1).start + under.at(-1).length : total);
   return [
     {label: 'Cover whole blocks', disabled: first === r.start && last === end, run: () => put(first, last)},
-    {label: 'Cover the whole show', disabled: lo > 0 || hi < total || r.length === total, hint: lo > 0 || hi < total ? 'There are other looks in this lane' : '', run: () => put(0, total)},
+    {label: 'Cover the whole show', disabled: lo > 0 || hi < total || r.length === total, hint: lo > 0 || hi < total ? 'There are other looks in this lane' : '', run: () => edit(() => Object.assign(seg, {from: null, to: null}))},
     {label: `Split before frame ${frame + 1}`, disabled: frame <= r.start || frame >= end, run: () => edit(() => {
       const copy = {...structuredClone(seg), id: uid(), from: endAtFrame(blocks(), where, frame, 'from')};
       seg.to = endAtFrame(blocks(), where, frame, 'to');
@@ -1013,7 +1077,7 @@ function laneMenu(lane, frame) {
   const what = {border: 'a border', invert: 'an inversion', blink: 'blinking'}[lane], i = spans().findIndex(s => frame >= s.start && frame < s.start + s.length);
   return [
     {label: `Add ${what} over this block`, run: () => addLookOver(lane, [i], frame)},
-    {label: `Add ${what} over the whole show`, disabled: looks()[lane].length > 0, hint: looks()[lane].length ? 'There are other looks in this lane' : '', run: () => addLook(lane, 0, plan.frames.length)},
+    {label: `Add ${what} over the whole show`, disabled: looks()[lane].length > 0, hint: looks()[lane].length ? 'There are other looks in this lane' : '', run: () => addLook(lane)},
   ];
 }
 function setupContextMenus() {
@@ -1527,10 +1591,9 @@ function blockFields(b) {
         scrolls || b.motion === 'run' ? selectField('Enter from', 'from', {right: 'Right', left: 'Left'}, b.from) : '',
         scrolls ? numberField('Scroll by', 'step', b.step, 'pixels per frame') : '',
         MOVES.includes(b.motion) ? framesField('Move for', 'move', b.move) : '',
-        b.motion !== 'scroll_through' ? framesField({still: 'Show for', glitch: 'Show for', run: 'Stay for', jump: 'First stand for', pixels: 'First stand for', wave: 'First stand for'}[b.motion] || 'Then hold for', 'hold', b.hold, ['still', 'glitch'].includes(b.motion) ? 1 : undefined) : '',
+        !['scroll_through', 'still', 'glitch'].includes(b.motion) ? framesField({run: 'Stay for', jump: 'First stand for', pixels: 'First stand for', wave: 'First stand for'}[b.motion] || 'Then hold for', 'hold', b.hold) : '',
         motionFields(b), seedField(b),
-        scrolls ? '<p class="hint">Long texts need many frames: a show holds about ' + INFO.maxShowFrames + ' frames in all.</p>' : '',
-        marginField(b));
+        scrolls ? '<p class="hint">Long texts need many frames: a show holds about ' + INFO.maxShowFrames + ' frames in all.</p>' : '');
   }
   if (b.type === 'drawing') return `<p class="hint">Draw the ${b.frames.length === 1 ? 'frame' : `${b.frames.length} frames`} of this block in the editor below the timeline.</p>`;
   if (b.type === 'life') {
@@ -1541,18 +1604,17 @@ function blockFields(b) {
         + '<button data-act="randomize" title="The same seed and density always give the same picture">Fill start picture from the seed</button>' : '',
       scene ? `<p class="hint">Gliders that never collide. It repeats seamlessly after ${scene} generations.</p>` : '',
       numberField('Skip the first', 'skip', b.skip, 'generations'))
-      + group('Course', framesField('Show for', 'generations', b.generations), numberField('Pace', 'every', b.every, 'generations per frame'),
+      + group('Course', numberField('Pace', 'every', b.every, 'generations per frame'),
         scene ? '' : selectField('Edges', 'wrap', {1: 'Wrap around (torus)', 0: 'Open (patterns fly away)'}, b.wrap ? '1' : '0'),
         checkField('stop_on_repeat', b.stop_on_repeat, 'Stop when it repeats'), checkField('backwards', b.backwards, 'Then play it backwards'));
   }
   if (b.type === 'pong' || b.type === 'snake') {
     const pong = b.type === 'pong';
-    return group('Game', framesField('Play for', 'length', b.length),
+    return group('Game',
       numberField('Pace', 'every', b.every, pong ? 'steps of the ball per frame' : 'steps of the snake per frame'),
       pong ? numberField('Paddles', 'paddle', b.paddle, 'pixels high') + checkField('net', b.net, 'Net in the middle')
         : numberField('Snake starts with', 'start_length', b.start_length, 'pixels'),
-      seedField(b),
-      marginField(b))
+      seedField(b))
       + group('Ending', selectField('At the end', 'ending', INFO.gameEndings[b.type], b.ending),
         pong && b.ending === 'fails' ? selectField('Who misses', 'loser', INFO.losers, b.loser) : '',
         `<p class="hint">${b.ending === 'fails'
@@ -1561,17 +1623,17 @@ function blockFields(b) {
           : 'The game simply stops when the block is over. A snake that gets stuck starts again.'}</p>`);
   }
   if (b.type === 'generator') {
-    const kinds = Object.fromEntries(Object.entries(INFO.generators).map(([k, [name]]) => [k, name]));
     const settings = Object.entries(INFO.generatorOptions[b.effect]).map(([k, [standard]]) => {
       const [label, names] = INFO.generatorOptionLabels[k];
       return selectField(label, k, names, b[k] ?? standard);
     });
-    return group('Effect', selectField('Effect', 'effect', kinds, b.effect), `<p class="hint">${INFO.generators[b.effect][1]}</p>`,
-      framesField('Play for', 'length', b.length), ...settings,
-      seedField(b),
-      marginField(b), '<p class="hint">It loops without a jump: the last frame leads smoothly into the first.</p>');
+    const [name, description] = INFO.generators[b.effect];
+    return group(name, `<p class="hint">${description}</p>`,
+      ...settings, seedField(b), `<p class="hint">${b.begin === 'dark' && b.effect === 'fireworks'
+        ? 'The first frame is dark, then the first rocket goes up. All sparks are gone in the end; if the block is too short for that, the last ones are cut off.'
+        : 'It loops without a jump: the last frame leads smoothly into the first.'}</p>`);
   }
-  return group('Pause', framesField('Pause for', 'frames', b.frames), selectField('Show', 'show', PAUSE_SHOWS, b.show),
+  return group('Pause', selectField('Show', 'show', PAUSE_SHOWS, b.show),
     `<p class="hint">${b.show === 'next' ? 'Shows the first picture of the next block, for example the pile that it rises from. After the last block comes the first one.'
       : 'Freezes the last picture of the block before, for example the pile after a collapse.'}</p>`);
 }
@@ -1595,12 +1657,52 @@ function transitionFields(t) {
   const types = kinds.length ? `<div class="type-grid">${kinds.map(k =>
     `<button class="${t.type === k ? 'active' : 'ghost'}" data-trans-type="${k}" title="${esc(BLOCK_INFO[k].description)}">${BLOCK_INFO[k].name}</button>`).join('')}</div>` : '';
   return group(kinds.length ? 'Transition' : info.name, types, `<p class="hint">${info.description}</p>`,
-    framesField('Length', 'frames', t.frames, flashFrames(t), RANGES.transition_frames[1]) + (t.material === 'sand' ? '<p class="hint">At most: it ends when every grain has landed.</p>' : ''),
     ['wipe', 'push'].includes(t.type) ? selectField('Direction', 'direction', {left: 'Left', right: 'Right', up: 'Up', down: 'Down'}, t.direction) : '',
     transitionOptionFields(t),
-    seedField(t),
-    marginField(t),
-    checkField('take_looks', t.take_looks, 'Take the looks along (a border falls with the sand)'));
+    seedField(t));
+}
+
+/* ---------- what every block has, below its own settings */
+const hasPlayingField = b => ['pong', 'snake', 'generator', 'grains', 'juggle'].includes(b.type) || (b.type === 'text' && b.second !== 'line');
+/** How long the selected blocks last: one number, or '' if they differ or are still being computed. */
+function chosenLength() {
+  const all = blockLengths(), [n, ...rest] = all ? selIndices().map(i => all[i]) : [];
+  return rest.every(x => x === n) ? n ?? '' : '';
+}
+/** Why the selected block does not get longer or shorter, if so. */
+function lengthHint() {
+  const b = selBlock(), n = chosenLength();
+  if (!b || state.sel.also || !n) return '';
+  const longer = withLength(b, n, n + 1), shorter = withLength(b, n, n - 1);
+  if (longer.frames <= n && !longer.about) return `${longer.note || 'It cannot last longer'}.`;
+  return n > 1 && shorter.frames >= n && !shorter.about ? `${shorter.note || 'It cannot be shorter'}.` : '';
+}
+/** Settings that all blocks have in common, or all of the selected ones. */
+function commonFields(many) {
+  const list = many.map(i => blocks()[i]), b = selBlock(), several = many.length > 1, n = chosenLength();
+  return group(several ? 'All of them' : 'General',
+    field('Length', `<input type="number" data-each min="1" max="${INFO.maxShowFrames}" value="${n}" placeholder="${blockLengths() ? 'mixed' : '…'}">`, `frames${several ? ' each' : ''} <span class="time">${n ? secs(n) : ''}</span>`),
+    `<p class="hint" id="lengthHint">${lengthHint()}</p>`,
+    list.every(hasPlayingField) ? marginField(b) : '',
+    list.every(isTransition) ? checkField('take_looks', b.take_looks, 'Take the looks along (a border falls with the sand)') : '',
+    !several && show().messages === 'manual' && many[0] > 0 ? `<label class="check new-msg"><input type="checkbox" data-k="new_message" ${b.new_message ? 'checked' : ''}> Start a new badge message here</label>` : '');
+}
+/** Show the computed length, unless the user is typing one. */
+function updateLength() {
+  const el = $('#selBody [data-each]');
+  if (!el || el.dataset.typing) return;
+  const n = chosenLength();
+  el.value = n;
+  el.placeholder = blockLengths() ? 'mixed' : '…';
+  $('.time', el.closest('.field')).textContent = n ? secs(n) : '';
+  $('#lengthHint').textContent = lengthHint();
+}
+/** Let these blocks last for so many frames, as far as they can. */
+function setLengths(ids, target) {
+  const lengths = blockLengths();
+  if (!lengths) return;
+  blocks().forEach((b, i) => { if (ids.includes(b.id)) Object.assign(b, withLength(b, lengths[i], target).changes); });
+  changed();
 }
 
 /** Where a block gets its pictures from, in words. */
@@ -1619,7 +1721,7 @@ const dashHint = c => (c.border_speed * 2 >= Number(c.border_dash) + Number(c.bo
 function sidesField(seg) {
   const chosen = sidesOf(seg), button = ([side, name]) => `<button class="small ${chosen.includes(side) ? 'active' : ''}" data-border-side="${side}" aria-pressed="${chosen.includes(side)}">${name}</button>`;
   return `<div class="field"><span class="name">Sides</span><span class="control sides" role="group" aria-label="Sides of the border">${Object.entries(BORDER_SIDES).map(button).join('')}</span></div>${
-    chosen.length ? '' : '<p class="hint">No side is chosen, so there is no border to see.</p>'}`;
+    chosen.length ? '' : `<div class="info-box warn"><p>${invisible('border', seg)}</p><button class="ghost small" data-act="allSides">Show all sides</button></div>`}`;
 }
 function lookSettings(lane, seg) {
   if (lane === 'blink') return framesField('Blink every', 'blink_every', seg.blink_every);
@@ -1628,31 +1730,102 @@ function lookSettings(lane, seg) {
   if (seg.style !== 'dashes') return sidesField(seg) + (seg.style === 'blink' ? framesField('Blink every', 'border_blink', seg.border_blink) : '');
   return `<div class="field"><span class="name">Presets</span><span class="control">${Object.entries(BORDER_PRESETS).map(([k, p]) => `<button class="ghost small" data-preset="${k}">${p.name}</button>`).join('')}</span></div>${
     numberField('Dash', 'border_dash', seg.border_dash, 'pixels')}${numberField('Gap', 'border_gap', seg.border_gap, 'pixels')}${
-    selectField('Direction', 'border_direction', BORDER_DIRECTIONS, seg.border_direction)}${
+    sidesField(seg)}${selectField('Direction', 'border_direction', BORDER_DIRECTIONS, seg.border_direction)}${
     numberField('Speed', 'border_speed', seg.border_speed, 'pixels per frame', 'step="0.25"')}<p class="hint" id="dashHint">${dashHint(seg)}</p>`;
 }
-/** Where a look begins or ends: the start or end of a block, and frames before or after it. */
-function endFields(seg, side) {
-  const list = blocks(), names = {'': side === 'from' ? 'Start of the show' : 'End of the show'};
-  list.forEach((b, k) => { names[b.id] = `Block ${k + 1}: ${blockName(b)}`; });
-  const at = seg[side];
-  return field(side === 'from' ? 'From' : 'To', `<select data-end="${side}">${options(names, at?.id ?? '')}</select>`)
-    + (at ? field('Edge', `<select data-edge="${side}">${options({start: 'Start of the block', end: 'End of the block'}, edgeOf(at, side))}</select>`)
-      + numberField('Shift by', 'offset', at.offset || 0, 'frames (negative: earlier)', `data-offset="${side}"`) : '');
+/* ---------- where a look is shown: on the whole show, on whole blocks, or on any frames */
+const frameCount = n => `${n} frame${n === 1 ? '' : 's'}`;
+/** The frames that a look may cover: up to the other looks in its lane, as [first, end). */
+function roomFor(lane, seg) {
+  const total = plan.frames.length, r = lookFrames(seg);
+  return freeFrames(Math.min(r.start, total - 1), otherLooks(lane, seg), total) || [r.start, r.start + r.length];
 }
-/** Which frames a look covers, in words. */
+/** The blocks that a look can cover as a whole, as numbers. */
+function blocksFor(lane, seg) {
+  const [lo, hi] = roomFor(lane, seg);
+  return spans().flatMap((s, i) => (s.length && s.start >= lo && s.start + s.length <= hi ? [i] : []));
+}
+/** How the panel shows a look: "show", "blocks" or "frames". */
+function lookMode(seg) {
+  if (state.lookByFrames === seg.id) return 'frames';
+  if (!seg.from && !seg.to) return 'show';
+  const whole = (end, side) => !end || (!end.offset && edgeOf(end, side) === (side === 'from' ? 'start' : 'end'));
+  return whole(seg.from, 'from') && whole(seg.to, 'to') && coveredBlocks(seg, blocks()) ? 'blocks' : 'frames';
+}
+/** Which frames a look covers and what it stays attached to, in words. */
 function whereText(seg) {
   const r = lookFrames(seg);
   if (!r) return '';
-  return r.length ? `Now on frames ${r.start + 1} to ${r.start + r.length}: ${r.length} frame${r.length === 1 ? '' : 's'}, ${secs(r.length)}.`
-    : 'Nothing is left of it: its end is not after its start. Move one of them.';
+  if (!r.length) return 'Nothing is left of it, since its blocks have changed. Choose anew where it is shown.';
+  const many = `${frameCount(r.length)}, ${secs(r.length)}`, mode = lookMode(seg);
+  if (mode === 'show') return `Always there (${many}), also on blocks that you add later.`;
+  if (mode === 'blocks') return `That is frame ${r.start + 1} to ${r.start + r.length} (${many}). It stays on these blocks when you move them or change their length.`;
+  return `That is ${many}. When blocks move or change their length, each end keeps its distance to the block edge it moves with. A pin in the timeline shows it; drag it to choose another one.`;
+}
+/** Which block edge an end of a look moves with: the nearest one, or one that the user has chosen. */
+function edgeField(seg, side) {
+  const end = seg[side], chosen = end?.keep ? `${end.id} ${edgeOf(end, side)}` : '';
+  const nearest = !end ? `${side === 'from' ? 'start' : 'end'} of show` : end.keep ? '' : `${edgeOf(end, side)} of ${blocks().findIndex(b => b.id === end.id) + 1}`;
+  const names = {'': nearest ? `Nearest: ${nearest}` : 'Nearest block edge'};
+  blocks().forEach((b, i) => { for (const edge of ['start', 'end']) names[`${b.id} ${edge}`] = `${edge === 'start' ? 'Start' : 'End'} of ${i + 1}: ${esc(blockLabel(b))}`; });
+  return field('Moves with', `<select data-look-edge="${side}">${options(names, chosen)}</select>`);
+}
+function whereFields(lane, seg) {
+  if (!lookFrames(seg)) return '';
+  const mode = lookMode(seg), r = lookFrames(seg), total = plan.frames.length, [lo, hi] = roomFor(lane, seg), fits = blocksFor(lane, seg);
+  const button = (key, name, why) => `<button class="small ${mode === key ? 'active' : ''}" data-look-on="${key}" aria-pressed="${mode === key}" ${why && mode !== key ? `disabled title="${why}"` : ''}>${name}</button>`;
+  const others = 'Another look in this lane is in the way';
+  const modes = `<div class="modes" role="group" aria-label="Where it is shown">${button('show', 'Whole show', lo > 0 || hi < total ? others : '')}${button('blocks', 'Some blocks', fits.length ? '' : others)}${button('frames', 'Some frames')}</div>`;
+  let fields = '';
+  if (mode === 'blocks') {
+    const {first, last} = coveredBlocks(seg, blocks());
+    const pick = (label, side, chosen) => field(label, `<select data-look-block="${side}">${blocks().map((b, i) => `<option value="${i}" ${i === chosen ? 'selected' : ''} ${fits.includes(i) || i === chosen ? '' : 'disabled'}>${i + 1}: ${esc(blockLabel(b))}</option>`).join('')}</select>`);
+    fields = pick('First block', 'from', first) + pick('Last block', 'to', last);
+  } else if (mode === 'frames') {
+    const pick = (label, side, value) => field(label, `<input type="number" data-look-frame="${side}" min="${lo + 1}" max="${hi}" value="${value}">`, side === 'from' ? '' : `of ${total}`);
+    fields = pick('First frame', 'from', r.start + 1) + edgeField(seg, 'from') + pick('Last frame', 'to', r.start + r.length) + edgeField(seg, 'to');
+  }
+  return `${modes}${fields}<p class="hint" id="lookWhere">${esc(whereText(seg))}</p>`;
+}
+/** After the show was computed: the frames may be other ones. A field in use stays as it is. */
+function refreshWhere() {
+  const box = $('#lookOn'), seg = selSegment();
+  if (!box || !seg) return;
+  if (!box.matches(':focus-within')) box.innerHTML = whereFields(state.sel.lane, seg);
+  else if ($('#lookWhere')) $('#lookWhere').textContent = whereText(seg);
+}
+/** Switch between the whole show, whole blocks and frames. The look stays where it is as far as possible. */
+function setLookMode(lane, seg, mode) {
+  const r = lookFrames(seg), fits = blocksFor(lane, seg), where = spans();
+  state.lookByFrames = mode === 'frames' ? seg.id : null;
+  if (mode === 'frames') return renderInspector();
+  if (mode === 'show') return edit(() => Object.assign(seg, {from: null, to: null}));
+  let under = fits.filter(i => overlaps(where[i], r));
+  if (!under.length) under = fits.slice(0, 1);
+  return edit(() => coverBlocks(seg, under[0], under.at(-1)));
+}
+const coverBlocks = (seg, first, last) => Object.assign(seg, {from: {id: blocks()[first].id, edge: 'start', offset: 0}, to: {id: blocks()[last].id, edge: 'end', offset: 0}});
+/** A field of whereFields() was changed. */
+function setWhere(lane, seg, el) {
+  const r = lookFrames(seg);
+  if (!r) return;
+  if (el.dataset.lookBlock) {
+    const {first, last} = coveredBlocks(seg, blocks()), k = Number(el.value);
+    return el.dataset.lookBlock === 'from' ? coverBlocks(seg, k, Math.max(k, last)) : coverBlocks(seg, Math.min(first, k), k);
+  }
+  const [lo, hi] = roomFor(lane, seg), end = r.start + r.length;
+  state.lookByFrames = seg.id;
+  if (el.dataset.lookEdge) {
+    const side = el.dataset.lookEdge, frame = side === 'from' ? r.start : end, [id, edge] = el.value.split(' ');
+    seg[side] = el.value ? attached({id, edge}, side, frame) : endAtFrame(blocks(), spans(), frame, side);
+    return;
+  }
+  if (el.dataset.lookFrame === 'from') seg.from = endMoved(seg.from, 'from', blocks(), spans(), num(el.value, lo + 1, Math.max(lo + 1, end), r.start + 1) - 1);
+  else seg.to = endMoved(seg.to, 'to', blocks(), spans(), num(el.value, Math.min(hi, r.start + 1), hi, end));
 }
 function lookFields(lane, seg) {
   const style = lane === 'blink' ? '' : selectField('Style', 'style', lookOptions(lane), seg.style);
-  return group(LANES[lane], style, lookSettings(lane, seg))
-    + group('Where', endFields(seg, 'from'), endFields(seg, 'to'),
-      `<p class="hint" id="lookWhere">${whereText(seg)}</p>`,
-      '<p class="hint">In the lane, drag the look or its ends to any frame. Each end stays with the block edge that it is attached to when blocks are moved or change their length.</p>');
+  return group('Appearance', style, lookSettings(lane, seg)) + group('Shown on', `<div id="lookOn">${whereFields(lane, seg)}</div>`);
 }
 
 /** What the inspector shows. A field that disappears while it has the focus still reports its value afterwards;
@@ -1667,7 +1840,7 @@ function pickerHtml() {
   const card = pick => `<button class="pick" data-thumb data-add="${PICKS.indexOf(pick)}" style="--block-color:${pick.color}" title="${esc(pick.description)}" aria-label="${esc(`${pick.name}. ${pick.description}`)}"><canvas width="132" height="33"></canvas><b>${pick.name}</b></button>`;
   return `<p class="hint">The new block goes ${where} (see the dashed one in the timeline). Transitions take their pictures from the blocks next to them.</p>
     ${INFO.picker.map(([title, entries]) => `<div class="group"><h3>${title}</h3><div class="pick-grid">${entries.map(card).join('')}</div></div>`).join('')}
-    <button class="ghost" data-act="closePicker">Cancel</button>`;
+    <button class="ghost cancel-pick" data-act="closePicker">Cancel</button>`;
 }
 
 /** The problem of a block, with buttons that repair it. */
@@ -1677,14 +1850,6 @@ function issueBox(seg, i) {
   offered = all.length ? circleFixes(all.includes(k) ? k : all[0]) : [];
   return `<div class="info-box warn"><p>${issueText(seg)}</p>${offered.map((fix, f) => `<button class="ghost small" data-fix="${f}">${esc(fix.label)}</button>`).join('')}</div>`;
 }
-/** What several blocks have in common. */
-function severalFields(indices, same) {
-  const lengths = indices.map(i => blockSeg(i)?.length);
-  const all = lengths.every(n => n === lengths[0]) ? lengths[0] : '';
-  return `${group('All of them', field('Last for', `<input type="number" data-each min="1" max="${INFO.maxShowFrames}" value="${all ?? ''}" placeholder="mixed">`, 'frames each'))}
-    <p class="hint">${same ? `The settings below are those of block ${state.sel.index + 1}. What you change there changes in all of them.` : 'These are different kinds of blocks, so they have no other settings in common.'}</p>`;
-}
-
 function renderInspector() {
   if (postponed(renderInspector)) return;
   inspected = ''; // until the new fields are there
@@ -1705,7 +1870,7 @@ function renderInspector() {
     loadPreviews();
   } else if (state.sel.kind === 'look') {
     const seg = selSegment();
-    $('#selTitle').textContent = `Look: ${LANES[state.sel.lane]}`;
+    $('#selTitle').textContent = LANES[state.sel.lane];
     body.innerHTML = lookFields(state.sel.lane, seg);
   } else if (!blocks().length) {
     $('#selTitle').textContent = 'No blocks';
@@ -1714,12 +1879,11 @@ function renderInspector() {
   } else {
     const i = state.sel.index, b = blocks()[i], seg = blockSeg(i);
     $('#selTitle').textContent = `Block ${i + 1}: ${blockName(b)}`;
-    const many = selIndices(), same = many.every(k => blocks()[k].type === b.type);
+    const many = selIndices(), same = many.every(k => blocks()[k].type === b.type && blocks()[k].effect === b.effect);
     const issue = seg?.issue ? issueBox(seg, i) : '';
-    const message = show().messages === 'manual' && i > 0
-      ? `<label class="check new-msg"><input type="checkbox" data-k="new_message" ${b.new_message ? 'checked' : ''}> Start a new badge message here</label>` : '';
-    if (many.length > 1) $('#selTitle').textContent = `${many.length} blocks${same ? `: ${BLOCK_INFO[b.type].name}` : ''}`;
-    body.innerHTML = `${many.length > 1 ? severalFields(many, same) : issue + bindingText(b, i)}${many.length > 1 && !same ? '' : isTransition(b) ? transitionFields(b) : blockFields(b)}${many.length > 1 ? '' : message}`;
+    const hint = many.length < 2 ? '' : `<p class="hint">${same ? `These are the settings of block ${i + 1}. What you change here changes in all of them.` : 'These are different kinds of blocks, so they have few settings in common.'}</p>`;
+    if (many.length > 1) $('#selTitle').textContent = `${many.length} blocks${same ? `: ${b.type === 'generator' ? blockName(b) : BLOCK_INFO[b.type].name}` : ''}`;
+    body.innerHTML = `${hint || issue + bindingText(b, i)}${!same ? '' : isTransition(b) ? transitionFields(b) : blockFields(b)}${commonFields(many)}`;
   }
   inspected = inspectedNow();
 }
@@ -1737,17 +1901,8 @@ function setupInspector() {
     if (inspected !== inspectedNow()) return;
     const c = target();
     if (!c) return;
-    if (el.dataset.end || el.dataset.edge) { // where a look begins or ends
-      const side = el.dataset.end || el.dataset.edge, seg = c;
-      if (el.dataset.end) seg[side] = el.value ? {id: el.value, edge: edgeOf(seg[side], side), offset: 0} : null;
-      else seg[side] = {...seg[side], edge: el.value};
-      const {from, to} = segmentBounds(seg, blocks()); // keep it the right way round
-      if (from > to) [seg.from, seg.to] = [seg.to, seg.from];
-      return changed({inspector: !live});
-    }
-    if (el.dataset.offset) {
-      const end = c[el.dataset.offset];
-      if (end) end.offset = Math.round(num(el.value, RANGES.offset[0], RANGES.offset[1], 0));
+    if (el.dataset.lookBlock || el.dataset.lookFrame || el.dataset.lookEdge) {
+      setWhere(state.sel.lane, c, el);
       return changed({inspector: !live});
     }
     const k = el.dataset.k;
@@ -1768,11 +1923,14 @@ function setupInspector() {
     if (k.startsWith('border_') && $('#dashHint')) $('#dashHint').textContent = dashHint(c);
     if (k === 'start' && SCENE_FRAMES[c.start]) Object.assign(c, {generations: SCENE_FRAMES[c.start], every: 1}); // one loop
     if (k === 'flashes') c.frames = Math.max(c.frames, flashFrames(c));
+    if (k === 'edge' && el.value === 'pacman') c.frames = Math.max(c.frames, 16); // time to eat
+    if (k === 'edge' && ['arrow', 'chevron'].includes(el.value)) Object.assign(c, {front: c.front === 'hidden' ? 'solid' : c.front, frames: Math.max(c.frames, 10)}); // so that one sees it
     if (k === 'material') c.frames = INFO.blockDefaults.grains.frames;
   };
   body.addEventListener('input', e => {
     if (!e.target.matches('input[type=text], input[type=number]') || inspected !== inspectedNow()) return;
     beforeTyping(e.target);
+    if (e.target.hasAttribute('data-each')) e.target.dataset.typing = 'yes';
     apply(e, true);
     const time = $('.time', e.target.closest('.field') || body);
     if (time) time.textContent = secs(Number(e.target.value)); // the fields are only redrawn after typing
@@ -1783,15 +1941,17 @@ function setupInspector() {
     if (!el.matches('input[type=text], input[type=number]')) { pushUndo(); return apply(e, false); }
     beforeTyping(el);
     if (el.hasAttribute('data-each')) {
-      if (!spans() || !(Number(el.value) >= 1)) return;
-      const where = spans();
-      selIndices().forEach(i => Object.assign(blocks()[i], withLength(blocks()[i], where[i].length, Number(el.value)).changes));
-      return changed();
+      const ids = selIndices().map(k => blocks()[k].id), length = Number(el.value);
+      delete el.dataset.typing;
+      if (length >= 1) pending.promise.then(() => setLengths(ids, length)); // it depends on how long they are now
+      else updateLength();
+      return;
     }
     apply(e, true);
     const c = target();
     if (!c) return;
-    el.value = el.dataset.offset ? c[el.dataset.offset]?.offset ?? 0 : c[el.dataset.k]; // as it was clamped
+    if (el.dataset.lookFrame) { const r = lookFrames(c); if (r) el.value = el.dataset.lookFrame === 'from' ? r.start + 1 : r.start + r.length; }
+    else el.value = c[el.dataset.k]; // as it was clamped
     const time = $('.time', el.closest('.field'));
     if (time) time.textContent = secs(Number(el.value));
   });
@@ -1801,6 +1961,7 @@ function setupInspector() {
     if (b.dataset.add) return addBlock(PICKS[b.dataset.add], state.picker?.at ?? null);
     if (b.dataset.transType) return edit(() => selIndices().forEach(k => setTransitionType(blocks()[k], b.dataset.transType)));
     if (b.dataset.fix) return offered[b.dataset.fix].run();
+    if (b.dataset.lookOn) return setLookMode(state.sel.lane, selSegment(), b.dataset.lookOn);
     if (b.dataset.borderSide) {
       const side = b.dataset.borderSide, seg = selSegment(), sides = sidesOf(seg);
       return edit(() => { seg.border_sides = sides.includes(side) ? sides.filter(s => s !== side) : [...sides, side]; });
@@ -1810,6 +1971,7 @@ function setupInspector() {
     if (act === 'closePicker') closePicker();
     else if (act === 'addBlock') openPicker(0);
     else if (act === 'readyMade') openReadyMade();
+    else if (act === 'allSides') edit(() => { selSegment().border_sides = Object.keys(BORDER_SIDES); });
     else if (act === 'reseed') edit(() => all.forEach(k => { blocks()[k].seed = String(randSeed()); }));
     else if (act === 'newStart') randomizeLife(selBlock());
     else if (act === 'randomize') randomizeLife(selBlock(), String(selBlock().seed));

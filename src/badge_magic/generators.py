@@ -1,9 +1,12 @@
-"""Clips that make their pictures by themselves: Matrix rain, a starfield, fireworks and an equalizer.
+"""Clips that make their pictures by themselves: Matrix rain, a starfield, fireworks and an equalizer,
+and the eyes and animals of creatures.py.
 
 Every clip loops without a jump. Drops, stars and rockets appear at random moments on a circle of
 `length` frames: what a particle shows only depends on its age, counted around that circle, so one
 that is still on its way at the end of the clip carries on at its start. The bars of the equalizer
 move with waves that fit a whole number of times into the clip.
+
+Fireworks can also begin and end on a dark display: then no rocket goes past the end.
 
 The same seed always makes the same pictures.
 """
@@ -13,19 +16,25 @@ import random
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
+from .creatures import CREATURE_OPTIONS, CREATURES
 from .protocol import H, W, Grid
 
 Cell = tuple[int, int]
 
-GENERATORS = ("matrix", "starfield", "fireworks", "equalizer")
+GENERATORS = ("matrix", "starfield", "fireworks", "equalizer", *CREATURES)
 _AMOUNTS = ("few", "medium", "many")
 _TEMPOS = ("slow", "medium", "fast")
+# Sizes of the bursts of fireworks: each rocket takes one of them
+_BURSTS = {"small": ("small",), "medium": ("medium",), "large": ("large",), "small_medium": ("small", "medium"),
+           "medium_large": ("medium", "large"), "mixed": ("small", "medium", "large")}  # fmt: skip
 # Settings by kind of generator: name -> (default, choices)
 GENERATOR_OPTIONS = {
     "matrix": {"amount": ("medium", _AMOUNTS), "tempo": ("medium", _TEMPOS), "trail": ("medium", ("short", "medium", "long"))},
     "starfield": {"motion": ("warp", ("warp", "left", "right")), "amount": ("medium", _AMOUNTS), "tempo": ("medium", _TEMPOS)},
-    "fireworks": {"amount": ("medium", _AMOUNTS), "tempo": ("medium", _TEMPOS), "size": ("medium", ("small", "medium", "large"))},
+    "fireworks": {"amount": ("medium", _AMOUNTS), "tempo": ("medium", _TEMPOS), "size": ("medium", tuple(_BURSTS)),
+                  "begin": ("running", ("running", "dark"))},
     "equalizer": {"bars": ("2", ("1", "2", "3", "4")), "tempo": ("medium", _TEMPOS), "peaks": ("on", ("on", "off"))},
+    **CREATURE_OPTIONS,
 }  # fmt: skip
 _AMOUNT = {"few": 0.5, "medium": 1.0, "many": 2.0}
 _TEMPO = {"slow": 0.5, "medium": 1.0, "fast": 2.0}
@@ -50,15 +59,16 @@ class _Particle:
     data: dict = field(default_factory=dict)
 
 
-def _around(n: int, particles: list[_Particle]) -> list[set[Cell]]:
-    """The pixels of each frame; a particle whose life goes past the end of the clip carries on at its start."""
+def _around(n: int, particles: list[_Particle], wrap: bool = True) -> list[set[Cell]]:
+    """The pixels of each frame; a particle whose life goes past the end of the clip carries on at its start,
+    or is cut off if `wrap` is off."""
     frames: list[set[Cell]] = [set() for _ in range(n)]
     for p in particles:
         for t in range(n):
-            age = (t - p.start) % n
-            while age < p.life:
+            age = (t - p.start) % n if wrap else t - p.start
+            while 0 <= age < p.life:
                 p.draw(age, frames[t])
-                age += n
+                age += n if wrap else p.life
     return frames
 
 
@@ -124,12 +134,14 @@ def _starfield(n: int, w: int, h: int, rng: random.Random, o: dict) -> list[set[
 
 def _fireworks(n: int, w: int, h: int, rng: random.Random, o: dict) -> list[set[Cell]]:
     tempo = _TEMPO[o["tempo"]]
-    sparks, (slow, fast) = {"small": (8, (0.4, 0.7)), "medium": (12, (0.6, 1.1)), "large": (18, (0.9, 1.5))}[o["size"]]
+    sizes = _BURSTS[o["size"]]
     gravity = 0.07 * tempo * tempo
     particles = []
     for _ in range(_count(n, _AMOUNT[o["amount"]] * tempo / 6)):
         x0, top = rng.randint(min(3, w - 1), max(0, w - 4)), rng.randint(min(1, h - 1), max(1, h // 3))
         rise = max(1.0, (h - 1 - top) / tempo)  # frames until it bursts
+        size = rng.choice(sizes) if len(sizes) > 1 else sizes[0]
+        sparks, (slow, fast) = {"small": (8, (0.4, 0.7)), "medium": (12, (0.6, 1.1)), "large": (18, (0.9, 1.5))}[size]
         burst = []
         for _ in range(sparks):
             angle, speed = rng.uniform(0, 2 * math.pi), rng.uniform(slow, fast) * tempo
@@ -147,7 +159,12 @@ def _fireworks(n: int, w: int, h: int, rng: random.Random, o: dict) -> list[set[
                         cells.add((x, y))
 
         particles.append(_Particle(rng.uniform(0, n), rise + max(d for *_, d in burst), draw))
-    return _around(n, particles)
+    if o["begin"] == "dark":
+        for p in particles:  # all burnt out before the last frame, unless the clip is too short for that
+            p.start = 1 + p.start / n * max(n - 2 - p.life, n / 3)
+        first = min(particles, key=lambda p: p.start)
+        first.start = 1.0  # do not wait for it
+    return _around(n, particles, wrap=o["begin"] == "running")
 
 
 def _equalizer(n: int, w: int, h: int, rng: random.Random, o: dict) -> list[set[Cell]]:
@@ -188,7 +205,7 @@ def _equalizer(n: int, w: int, h: int, rng: random.Random, o: dict) -> list[set[
     return frames
 
 
-_MAKE = {"matrix": _matrix, "starfield": _starfield, "fireworks": _fireworks, "equalizer": _equalizer}
+_MAKE = {"matrix": _matrix, "starfield": _starfield, "fireworks": _fireworks, "equalizer": _equalizer, **CREATURES}
 
 
 def generate(c: dict, length: int, inset: int) -> list[Grid]:

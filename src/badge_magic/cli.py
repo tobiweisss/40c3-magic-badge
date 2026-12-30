@@ -149,7 +149,7 @@ def parser() -> argparse.ArgumentParser:
     g.add_argument("--border-direction", choices=BORDER_DIRECTIONS, help="where the dashes move")
     look("border_blink", int, "frames per blink of the border (default: 8)")
     g.add_argument("--border-sides", type=border_sides, metavar="SIDE,...",
-                   help="sides of a solid or blinking border: top, bottom, left, right (default: all)")  # fmt: skip
+                   help="sides of the border: top, bottom, left, right (default: all)")  # fmt: skip
     look("invert_blink", int, "frames per blink of the inversion (default: 8)")
     look("invert_sweep", int, "frames per sweep of the inverted band (default: 32)")
     g.add_argument("--blink", type=number(*tl.RANGES["blink_every"]), metavar="FRAMES",

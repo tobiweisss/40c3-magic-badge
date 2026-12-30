@@ -419,3 +419,20 @@ test('looks of the former style "none" are left out', () => {
   const show = M.showFromJSON({timeline: {blocks: [{type: 'text'}], looks}});
   assert.deepEqual([show.timeline.looks.border.map(s => s.style), show.timeline.looks.invert], [['solid'], []]);
 });
+
+test('an end of a look stays on the block edge that the user has chosen', () => {
+  const blocks = ['text', 'wipe', 'text'].map(t => M.newBlock(t)), spans = spansOf(10, 5, 10), [a, b] = blocks;
+  const chosen = {id: a.id, edge: 'start', offset: 12, keep: true};
+  assert.deepEqual(M.endMoved(chosen, 'from', blocks, spans, 16), {...chosen, offset: 16}); // not to the nearest edge
+  assert.equal(M.anchorFrame({id: b.id, edge: 'end'}, 'from', blocks, spans), 15);
+  const nearest = {id: a.id, edge: 'start', offset: 12};
+  assert.deepEqual(M.endMoved(nearest, 'to', blocks, spans, 16), {id: b.id, edge: 'end', offset: 1});
+  assert.deepEqual(M.endMoved({...chosen, id: 'gone'}, 'to', blocks, spans, 16), {id: b.id, edge: 'end', offset: 1});
+  assert.deepEqual(M.endMoved(null, 'to', blocks, spans, 25), {id: blocks[2].id, edge: 'end', offset: 0});
+
+  const show = M.newShow(blocks);
+  show.timeline.looks.border.push({...M.newSegment('border'), from: chosen, to: nearest});
+  const saved = M.showToJSON(show).timeline.looks.border[0], loaded = M.showFromJSON(M.showToJSON(show)).timeline.looks.border[0];
+  assert.deepEqual([saved.from, saved.to], [{block: 0, edge: 'start', offset: 12, keep: true}, {block: 0, edge: 'start', offset: 12}]);
+  assert.deepEqual([loaded.from.keep, 'keep' in loaded.to], [true, false]);
+});

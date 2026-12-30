@@ -27,21 +27,25 @@ Open <http://127.0.0.1:8000>. You build one **show**: a row of **blocks**, with 
 - **Content blocks**
   - *Text:* four fonts, letter gap, outline (solid, marching ants, blinking). It stands still, scrolls, is typed, the letters run in and out or jump one after the other, single pixels jump out of them, the letters bob in a wave, or glitch now and then. A second text can take turns with the first, or be a second line (in the small font). Long scrolling texts need many frames; the badge's own scrolling is not used.
   - *Drawing:* your own frames
-  - *Effects:* Matrix rain, fireworks, a starfield (warp or sideways), or an equalizer. Each loops without a jump; amount, tempo and a few more settings are yours to choose.
-  - *Pause:* holds how the block before ended, or how the block after begins.
+  - *Effects:* Matrix rain, fireworks, a starfield (warp or sideways), or an equalizer. Each loops without a jump; amount, tempo and a few more settings are yours to choose. Fireworks can mix bursts of different sizes, and begin and end on a dark display.
+  - *Eyes* that look around and blink: human, cute, a cat's, a robot's, hearts, angry or sleepy.
+  - *Nyan cat* and other *animals:* a cat, dog, bunny, duck, fish, bird or snail. They cross the display, or stay in the middle while the world moves past.
 - **Simulations**
   - *Game of Life:* from your own or a random start picture, from the last picture of the block before, or one of three streams of gliders that never collide. It can show several generations per frame and play backwards.
   - *Pong* and *Snake:* games that play themselves. Optionally the player fails shortly before the end of the block (a paddle misses, the snake crashes) and the loser blinks. The same seed always plays the same game.
   - *Sand and snow:* the picture before collapses into a pile, or the next picture rises from its pile. It is made of fast sand, slow sand or snow. You choose what falls or appears first, how much snow stays, and whether wind blows it to one side.
-- **Transition blocks**, like sand and snow, take their pictures from the blocks next to them (the marks < and > on the block show which), so transitions can follow each other directly, as long as there is a picture to go to. Text, sand collapse, juggle, sand rise and back to the text needs no pauses in between. If blocks wait for each other in a circle (for example a wipe straight into a collapse), the block is marked and the upload is blocked.
-  - Wipe, push, dissolve, morph, juggle (the pixels hop to their new places), blinds, iris, flash, glitch, letter rain (the new letters fall from above into their places). Most have settings, e.g. the edge of a wipe, the shape of an iris, the path of morphing pixels, or how high, in which order and how often juggled pixels hop and bounce.
+- **Between blocks**
+  - *Pause:* holds how the block before ended, or how the block after begins.
+  - *Transition:* add one, then choose its kind: wipe, push, dissolve, morph, juggle (the pixels hop to their new places), blinds, iris, flash, glitch, or letter rain (the new letters fall from above into their places). Most have settings, e.g. the shape of an iris, the path of morphing pixels, or how high, in which order and how often juggled pixels hop and bounce. A wipe can have a straight, diagonal, jagged or soft edge, or be an arrow, a chevron or Pac-Man, who eats the old picture; all of them face the direction of the wipe. The edge can be invisible, a line or solid, with a gap of your choice around it. Up and down there are four Pac-Men, which can also take turns in going up and down.
+
+  Transitions, like sand and snow, take their pictures from the blocks next to them (the marks < and > on the block show which), so transitions can follow each other directly, as long as there is a picture to go to. Text, sand collapse, juggle, sand rise and back to the text needs no pauses in between. If blocks wait for each other in a circle (for example a wipe straight into a collapse), the block is marked and the upload is blocked.
 - **Playing field:** texts, games, effects, sand and snow, and juggling can keep 0 to 3 pixels away from the edge, for example to leave room for a border.
-- **Look lanes:** a border (solid, moving dashes, blinking), inversion (always, blinking, sweeping band) and blinking of the whole display. A look can begin and end at any frame; each end stays attached to the nearest start or end of a block. The look runs on smoothly across the blocks. You choose the length, gap, direction and speed of the dashes (marching ants and chasing lines are presets), on which sides a solid or blinking border appears (e.g. only top and bottom, around a scrolling text), and how fast things blink and sweep. A transition can *take the looks along*, so a border falls with the sand.
+- **Look lanes:** a border (solid, moving dashes, blinking), inversion (always, blinking, sweeping band) and blinking of the whole display. A look is shown on the whole show, on some blocks, or on some frames; it stays with its blocks when they move or change their length. For a look on some frames, two pins in the timeline show which block edge each end moves with: the nearest one, or another one that you drag the pin to. The look runs on smoothly across the blocks. You choose the length, gap, direction and speed of the dashes (marching ants and chasing lines are presets), on which sides the border appears (e.g. only top and bottom, around a scrolling text), and how fast things blink and sweep. A transition can *take the looks along*, so a border falls with the sand.
 - **Seeds:** whatever is random in a block (games, effects, glitches, falling grains, ...) is decided by its seed, which you can see and edit. The same seed and settings always give the same animation, so note it down to get a certain one again; *Shuffle* takes a new one.
 - **Whole show:** speed, brightness
 - **Preview speed:** the published frame rates are rough. If your badge plays faster or slower, open *Preview faster or slower than the badge?* below the timeline and tap along with the badge; the preview then uses the measured speed.
 
-The timeline shows the blocks, each with its frames, below the badge messages that they are stored in, and the look lanes below the frames. Drag blocks to rearrange them (or press Ctrl+Shift+Left or Right), or the right end of a block to change how long it lasts. Click + between two blocks (or press A) and pick a block in the panel on the right; a dashed block shows where it will go. Drag across a lane to add a look on those frames, or click to cover one block. Drag a look to move it, or its ends to any frame; hold Shift to cover whole blocks. Drag the handle of the playhead to move through the show, or click a frame to stop there. Space plays and pauses, the arrow keys step through the frames, with Ctrl through the blocks, and Del deletes the selected blocks or look. Settings of the whole show are below the timeline.
+The timeline shows the blocks, each with its frames, below the badge messages that they are stored in, and the look lanes below the frames. Drag blocks to rearrange them (or press Ctrl+Shift+Left or Right), or the right end of a block to change how long it lasts (or type its length in the panel on the right). Click + between two blocks (or press A) and pick a block in the panel on the right; a dashed block shows where it will go. Drag across a lane to add a look on those frames, or click to cover one block. Drag a look to move it, or its ends to any frame; hold Shift to cover whole blocks. Drag the handle of the playhead to move through the show, or click a frame to stop there. Space plays and pauses, the arrow keys step through the frames, with Ctrl through the blocks, and Del deletes the selected blocks or look. Settings of the whole show are below the timeline.
 
 - **Several blocks:** Ctrl+click adds a block to the selection, Shift+click selects all up to it, Ctrl+A selects every block. You can then move, copy (Ctrl+C, Ctrl+V), duplicate (Ctrl+D), loop or delete them together, or give them all the same length; blocks of the same kind can also share their other settings. Looks that lie on copied blocks come along.
 - **Right-click** a block, a look or an empty spot in a lane (or press Shift+F10) for everything else, such as splitting a block at a frame or a look over the whole show.
@@ -79,7 +83,7 @@ uv run badge text "Hello" --dry-run             # preview in the terminal, no up
 | `-B`, `--border` | solid, dashes, blink, or the presets ants and chase | none |
 | `--border-dash`, `--border-gap` | pixels, 1 to 50 | 2 |
 | `--border-speed` | pixels per frame, 0 to 8 | 1 |
-| `--border-sides` | top, bottom, left, right, separated by commas; for solid and blink | all |
+| `--border-sides` | top, bottom, left, right, separated by commas | all |
 | `--border-direction` | clockwise, counterclockwise | clockwise |
 | `-I`, `--invert` | solid, blink, wipe | none |
 | `--border-blink`, `--invert-blink`, `--invert-sweep` | frames per blink or sweep | 8, 8, 32 |
@@ -118,6 +122,7 @@ src/badge_magic/
   patterns.py   Game of Life, glider scenes
   games.py      Pong and Snake that play themselves
   generators.py Matrix rain, starfield, fireworks, equalizer
+  creatures.py  eyes, the Nyan cat and other animals
   timeline.py   blocks and look lanes -> frames
   show.py       a show -> frames, badge messages and the exact payload
   uploader.py   getting a payload onto the badge: USB or Bluetooth, waiting, retries

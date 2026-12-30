@@ -1,3 +1,4 @@
+import itertools
 import json
 
 import pytest
@@ -22,12 +23,18 @@ def test_info_is_json_and_knows_the_limits():
     assert set(info["blockDefaults"]) == set(info["blockInfo"]) and set(info["laneDefaults"]) == set(info["lanes"])
 
 
-def test_simulations_have_their_own_group():
-    info = catalogue.info()
-    names = {title: [entry["name"] for entry in entries] for title, entries in info["picker"]}
-    assert names["Simulations"] == ["Game of Life", "Pong", "Snake", "Sand and snow"]
-    assert names["Content"] == ["Drawing", "Text", "Matrix rain", "Fireworks", "Starfield", "Equalizer", "Pause"]
-    assert [entry["type"] for entry in dict(info["picker"])["Transitions"]] == list(tl.CHANGES)
+def test_the_picker_has_three_groups_with_one_color_each():
+    picker = dict(catalogue.info()["picker"])
+    names = {title: [entry["name"] for entry in entries] for title, entries in picker.items()}
+    assert names == {
+        "Content": ["Drawing", "Text", "Matrix rain", "Fireworks", "Starfield", "Equalizer", "Eyes", "Nyan cat", "Animals"],
+        "Simulations": ["Game of Life", "Pong", "Snake", "Sand and snow"],
+        "Between blocks": ["Transition", "Pause"],
+    }
+    colors = [{entry["color"] for entry in entries} for entries in picker.values()]
+    assert [len(c) for c in colors] == [1, 1, 1] and len(set.union(*colors)) == 3
+    for kind in tl.CHANGES:  # also those that have no entry of their own
+        assert catalogue.BLOCK_INFO[kind]["color"] == picker["Between blocks"][0]["color"]
 
 
 def test_every_entry_of_the_picker_makes_a_block():
@@ -47,12 +54,13 @@ def _matters(kind, key, settings):
 def test_the_editor_hides_settings_that_do_nothing(kind):
     options = tl.TRANSITION_OPTIONS[kind]
     a, b = (compile_show({"timeline": {"blocks": [{"type": "text", "text": t}]}}).frames[0] for t in ("HELLO", "BADGE"))
+    choices = {key: values for key, (_, values) in options.items()} | {"direction": tl.DIRECTIONS}
     for key, cases in catalogue.OPTION_WHEN[kind].items():
-        for other in {k for when in cases for k in when}:
-            for value in options[other][1]:
-                settings = {k: default for k, (default, _) in options.items()} | {other: value}
-                looks = {str(tl.transition({"type": kind, "frames": 20} | settings | {key: v}, a, b)) for v in options[key][1]}
-                assert (len(looks) > 1) == _matters(kind, key, settings), (key, value)
+        others = sorted({k for when in cases for k in when})
+        for values in itertools.product(*(choices[other] for other in others)):
+            settings = {k: default for k, (default, _) in options.items()} | {"direction": "left"} | dict(zip(others, values))
+            looks = {str(tl.transition({"type": kind, "frames": 20} | settings | {key: v}, a, b)) for v in options[key][1]}
+            assert (len(looks) > 1) == _matters(kind, key, settings), (key, values)
 
 
 def _variants(kind):
@@ -60,12 +68,13 @@ def _variants(kind):
     if kind == "text":
         options = {"motion": tl.TEXT_MOTIONS, "second": ("none", *tl.SECOND_TEXTS)}
     elif kind == "generator":
-        options = {"effect": GENERATORS}
+        options = {"effect": GENERATORS, "scenery": ("off",)}
     elif kind in ("pong", "snake"):
         options = {"ending": ENDINGS}
     else:
         options = {key: choices for key, (_, choices) in tl.TRANSITION_OPTIONS.get(kind, {}).items()}
-    return [{}] + [{key: choice} for key, choices in options.items() for choice in choices]
+    alone = {"effect": "animals"} if kind == "generator" else {}
+    return [{}] + [(alone if key != "effect" else {}) | {key: choice} for key, choices in options.items() for choice in choices]
 
 
 @pytest.mark.parametrize("kind", [k for k in tl.BLOCK_TYPES if k != "life"])
@@ -77,7 +86,7 @@ def test_the_editor_shows_the_seed_exactly_when_it_matters(kind):
 
     for settings in _variants(kind):
         runs = [frames(seed, settings) for seed in ("1", "1", "2", "some text", "4")]
-        shown = any(when.items() <= settings.items() for when in catalogue.RANDOM_WHEN.get(kind, []))
+        shown = any(when.items() <= (catalogue.BLOCK_DEFAULTS[kind] | settings).items() for when in catalogue.RANDOM_WHEN.get(kind, []))
         assert runs[0] == runs[1]  # reproducible
         assert any(run != runs[0] for run in runs) == shown, settings
 

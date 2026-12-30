@@ -288,6 +288,18 @@ def test_borders_can_leave_out_sides(sides):
     assert states == ({0, 1} if sides else set())
 
 
+@pytest.mark.parametrize("sides", [["top"], ["left", "bottom"], []])
+def test_moving_dashes_can_leave_out_sides(sides):
+    dashes = {"style": "dashes", "border_dash": 5, "border_gap": 3}
+    bare, every, some = (plan(text(hold=20), looks=looks).frames for looks in (
+        None, whole("border", **dashes), whole("border", **dashes, border_sides=sides)))  # fmt: skip
+    on = {"top": lambda x, y: y == 0, "bottom": lambda x, y: y == H - 1, "left": lambda x, y: x == 0, "right": lambda x, y: x == W - 1}
+    for frame, full, part in zip(bare, every, some, strict=True):
+        for y in range(H):
+            for x in range(W):
+                assert part[y][x] == (full if any(on[side](x, y) for side in sides) else frame)[y][x]
+
+
 def test_a_border_has_all_sides_by_default():
     every = ["left", "right", "top", "bottom"]
     assert plan(text(), looks=whole("border", style="solid")).frames == plan(text(), looks=whole("border", style="solid", border_sides=every)).frames
@@ -493,6 +505,7 @@ def middle(frame):
 def test_every_setting_of_a_transition_has_an_effect(kind, key, value):
     a, b = picture("HELLO"), picture("BADGE")
     others = {"material": "snow"} if key in ("start", "stays") and kind == "grains" else {}  # it has all settings
+    others |= {"edge": "pacman", "direction": "up"} if key in ("lanes", "clearance") else {}
     default = tl.TRANSITION_OPTIONS[kind][key][0]
     frames = change(kind, a, b, **others | {key: value})
     assert (frames == change(kind, a, b, **others)) == (value == default or (default, value) == ("auto", "top"))
