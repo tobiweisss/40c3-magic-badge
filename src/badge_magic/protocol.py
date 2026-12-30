@@ -1,15 +1,10 @@
-"""Badge wire format and BLE upload.
+"""The badge's data format: the payload of messages that USB (usb.py) and Bluetooth (ble.py) send alike.
 
-Verified on hardware: animation mode needs 48 px wide frames, of which the first 44
-columns are visible, and BLE writes must be paced ~120 ms per 16-byte chunk or the badge drops data.
+Verified on hardware: animation mode needs 48 px wide frames, of which the first 44 columns are visible.
 """
 
-import asyncio
-import logging
 from dataclasses import dataclass
 from datetime import datetime
-
-from bleak import BleakClient, BleakScanner
 
 from .picture import H, W, Grid
 
@@ -18,14 +13,9 @@ MAX_BYTES = 8192
 MAX_MESSAGES = 8
 # Longer animations made the badge misbehave (blinking, no playback) in practice.
 MAX_ANIMATION_FRAMES = 42
-CHUNK = 16
-CHUNK_DELAY = 0.12
 HEADER_BYTES = 64
 PAD_TO = 64  # proven on hardware; 16-byte padding made uploads unreliable
 FRAME_BYTES = FRAME_W // 8 * 11  # one animation frame in the bitmap
-
-SERVICE_UUID = "0000fee0-0000-1000-8000-00805f9b34fb"
-CHAR_UUID = "0000fee1-0000-1000-8000-00805f9b34fb"
 
 ANIMATION_MODE = 5  # the badge plays the frames of a message one after the other
 
@@ -34,9 +24,6 @@ BRIGHTNESS = {25: 0x30, 50: 0x20, 75: 0x10, 100: 0x00}
 
 # Approximate animation fps per speed 1..8 for 48 px frames (lednamebadge docs).
 ANIMATION_FPS = (1.2, 1.3, 2.0, 2.4, 2.8, 4.5, 7.5, 15.0)
-
-log = logging.getLogger("badge")
-
 
 def grid_to_bitmap(grid: Grid) -> bytes:
     """Arbitrary-width 11-row image -> 8 px column blocks, MSB = leftmost pixel."""
@@ -113,54 +100,3 @@ def build_payload(messages: list[Message], brightness: int = 100) -> bytes:
     if len(buf) > MAX_BYTES:
         raise ValueError(f"payload {len(buf)} B exceeds {MAX_BYTES} B")
     return buf
-
-
-def is_badge(device, advertisement) -> bool:
-    """Whether a Bluetooth device is a badge. Never match "LED_BLE…": those are other people's devices."""
-    return (device.name or "").upper().startswith("LSLED") or SERVICE_UUID in advertisement.service_uuids
-
-
-async def find_badge(timeout: float = 15, address: str | None = None):
-    """Wait until the badge advertises (it only does so briefly after a button press)."""
-    if address:
-        return await BleakScanner.find_device_by_address(address, timeout=timeout)
-    return await BleakScanner.find_device_by_filter(is_badge, timeout=timeout)
-
-
-async def upload(payload: bytes, target, progress=None) -> None:
-    """Upload once. A link that drops after all real data went out counts as success: the badge drops it as soon
-    as it has everything. Trying again after a drop is up to the caller (see uploader.py)."""
-    sent = [0]
-
-    def track(done: int, total: int):
-        sent[0] = done
-        if progress:
-            progress(done, total)
-
-    try:
-        await _upload_once(payload, target, track)
-    except Exception as e:
-        if sent[0] < data_length(payload):
-            log.warning("upload failed after %d/%d bytes: %s", sent[0], len(payload), e)
-            raise
-        log.info("link dropped after all data was sent (%s); treating as success", e)
-
-
-async def _upload_once(payload: bytes, target, progress=None) -> None:
-    """Write payload in paced 16-byte chunks. target: BLEDevice or address."""
-    async with BleakClient(target) as client:
-        await asyncio.sleep(0.3)  # the official app also waits before writing
-        for i in range(0, len(payload), CHUNK):
-            padding_only = i >= data_length(payload)
-            for attempt in range(3):
-                try:
-                    await client.write_gatt_char(CHAR_UUID, payload[i : i + CHUNK], response=True)
-                    break
-                except Exception as e:
-                    if padding_only or attempt == 2:
-                        raise RuntimeError(f"write failed at byte {i}/{len(payload)}: {e}") from e
-                    await asyncio.sleep(0.2)
-            if progress:
-                progress(min(i + CHUNK, len(payload)), len(payload))
-            await asyncio.sleep(CHUNK_DELAY)
-        await asyncio.sleep(0.3)

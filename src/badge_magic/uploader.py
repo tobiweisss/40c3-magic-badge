@@ -8,14 +8,17 @@ the web app and the CLI only show its events. The badge is reached through a tra
   link drops it leaves Bluetooth mode, so every retry round waits for a fresh button press
   instead of reconnecting blindly.
 
-Events are dicts that the web app receives as they are:
+Events are dicts that the web app receives as they are. All of them are made by the functions below:
 
     {"type": "waiting", "seconds": 30, "reason": None | str, "round": 1, "rounds": 3}
     {"type": "connecting", "via": "usb" | "ble", "address": str | None}
     {"type": "progress", "sent": 320, "total": 2048, "secondsLeft": 14}
+    {"type": "done", "bytes": 2048}  the last one: the badge has the show
+    {"type": "cancelled"}            the last one
+    {"type": "error", "message": str}  the last one, with a message for people
 
-The upload ends normally when it is done, raises UploadError with a message for people, and
-raises asyncio.CancelledError when cancelled.
+upload_to_badge() sends the first three. It ends normally when it is done, raises UploadError with a
+message for people, and raises asyncio.CancelledError when cancelled; its caller reports that.
 """
 
 import asyncio
@@ -26,10 +29,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, Protocol
 
-from bleak import BleakScanner
-
-from . import usb
-from .protocol import CHUNK, CHUNK_DELAY, find_badge, is_badge, upload
+from . import ble, usb
 
 log = logging.getLogger("badge")
 
@@ -39,6 +39,31 @@ CONNECTIONS = ("auto", "usb", "ble")
 
 class UploadError(Exception):
     """The upload failed; the message says what to do."""
+
+
+# ---------------------------------------------------------------- events
+def waiting(seconds: float, reason: str | None, round: int, rounds: int) -> Event:
+    return {"type": "waiting", "seconds": seconds, "reason": reason, "round": round, "rounds": rounds}
+
+
+def connecting(via: str, address: str | None) -> Event:
+    return {"type": "connecting", "via": via, "address": address}
+
+
+def progress(sent: int, total: int, seconds_left: int) -> Event:
+    return {"type": "progress", "sent": sent, "total": total, "secondsLeft": seconds_left}
+
+
+def done(size: int) -> Event:
+    return {"type": "done", "bytes": size}
+
+
+def cancelled() -> Event:
+    return {"type": "cancelled"}
+
+
+def failed(message: str) -> Event:
+    return {"type": "error", "message": message}
 
 
 class Transport(Protocol):
@@ -81,29 +106,23 @@ class UsbTransport:
 
 class BleTransport:
     via = "ble"
-    seconds_per_byte = (CHUNK_DELAY + 0.01) / CHUNK  # pacing plus the time of a write
+    seconds_per_byte = (ble.CHUNK_DELAY + 0.01) / ble.CHUNK  # pacing plus the time of a write
 
     async def find(self, timeout: float, address: str | None):
-        return await find_badge(timeout=timeout, address=address)
+        return await ble.find_badge(timeout=timeout, address=address)
 
     async def send(self, device, payload: bytes, progress) -> None:
-        await upload(payload, device, progress)
+        await ble.upload(payload, device, progress)
 
 
 async def find_badges(timeout: float = 6.0) -> dict:
     """Badges in reach: whether one is connected by USB, and those that are visible over Bluetooth."""
     result = {"usb": await UsbTransport().find() is not None, "bluetooth": [], "bluetoothError": None}
     try:
-        found = await BleakScanner.discover(timeout=min(timeout, 20), return_adv=True)
+        return result | {"bluetooth": await ble.visible_badges(min(timeout, 20))}
     except Exception as e:
         log.warning("scan failed: %s", e)
         return result | {"bluetoothError": f"Bluetooth is not available ({e}). Is it switched on?"}
-    devices = [
-        {"address": d.address, "name": d.name or ad.local_name, "rssi": ad.rssi}
-        for d, ad in found.values()
-        if is_badge(d, ad)
-    ]
-    return result | {"bluetooth": sorted(devices, key=lambda d: -(d["rssi"] or -999))}
 
 
 @dataclass
@@ -137,7 +156,7 @@ async def upload_to_badge(
             device = await usb_t.find(0, None)
             if device is not None:
                 log.info("found the badge on USB")
-                on_event({"type": "connecting", "via": usb_t.via, "address": None})
+                on_event(connecting(usb_t.via, None))
                 try:
                     await usb_t.send(device, payload, _progress(on_event, usb_t))
                 except asyncio.CancelledError:
@@ -154,11 +173,10 @@ async def upload_to_badge(
 
 
 def _progress(on_event: Callable[[Event], None], transport: Transport) -> Callable[[int, int], None]:
-    def progress(sent: int, total: int):
-        left = math.ceil((total - sent) * transport.seconds_per_byte)
-        on_event({"type": "progress", "sent": sent, "total": total, "secondsLeft": left})
+    def report(sent: int, total: int):
+        on_event(progress(sent, total, math.ceil((total - sent) * transport.seconds_per_byte)))
 
-    return progress
+    return report
 
 
 async def _bluetooth(payload: bytes, address, on_event, transport: Transport, policy: Policy) -> None:
@@ -166,7 +184,7 @@ async def _bluetooth(payload: bytes, address, on_event, transport: Transport, po
     for rnd in range(1, policy.rounds + 1):
         if reason:
             await asyncio.sleep(policy.retry_pause)
-        on_event({"type": "waiting", "seconds": policy.wait_for_badge, "reason": reason, "round": rnd, "rounds": policy.rounds})
+        on_event(waiting(policy.wait_for_badge, reason, rnd, policy.rounds))
         log.info("round %d: waiting up to %d s for the badge", rnd, policy.wait_for_badge)
         try:
             device = await transport.find(policy.wait_for_badge, address)
@@ -182,7 +200,7 @@ async def _bluetooth(payload: bytes, address, on_event, transport: Transport, po
                 "until the Bluetooth symbol appears, then try again."
             )
         log.info("round %d: found %s, connecting", rnd, device.address)
-        on_event({"type": "connecting", "via": transport.via, "address": device.address})
+        on_event(connecting(transport.via, device.address))
         try:
             await transport.send(device, payload, _progress(on_event, transport))
         except asyncio.CancelledError:

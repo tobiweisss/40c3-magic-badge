@@ -30,7 +30,7 @@ def lit(frame):
 def frames_of(result, index):
     """The frames of block `index`."""
     seg = result.segments[index]
-    return result.frames[seg["start"] : seg["start"] + seg["length"]]
+    return result.frames[seg.start : seg.start + seg.length]
 
 
 def pause(show="previous", frames=2):
@@ -170,16 +170,16 @@ def test_a_pause_shows_the_previous_end_or_the_next_start():
 @pytest.mark.parametrize("follower", [pause(), fall("snow"), block("wipe"), block("life", start="previous")])
 def test_bindings_in_a_circle_are_reported(follower):
     result = plan(text("ABC"), pause("next"), follower)
-    assert result.segments[1]["issue"] == "next" and result.segments[2]["issue"] == "previous"
+    assert result.segments[1].issue == "next" and result.segments[2].issue == "previous"
     assert len(result.problems) == 2 and all("circle" in p for p in result.problems)
     alone = plan(pause())
-    assert alone.segments[0]["issue"] == "previous" and alone.frames == [BLANK] * 2
+    assert alone.segments[0].issue == "previous" and alone.frames == [BLANK] * 2
 
 
 def test_two_transitions_need_an_own_picture_between_them():
-    assert "issue" in plan(text("A"), block("morph"), block("wipe"), text("B")).segments[2]
+    assert plan(text("A"), block("morph"), block("wipe"), text("B")).segments[2].issue
     fine = plan(text("A"), fall(), block("morph"), rise(), text("B"))
-    assert not fine.problems and [s["needs"] for s in fine.segments] == [[], ["previous"], ["previous", "next"], ["next"], []]
+    assert not fine.problems and [list(s.needs) for s in fine.segments] == [[], ["previous"], ["previous", "next"], ["next"], []]
 
 
 def test_juggling_between_texts_and_in_place():
@@ -349,7 +349,7 @@ def test_blinking_and_sweeping_speeds(lane, options, key):
 
 def test_the_last_picture_of_a_block_has_no_looks():
     result = plan(text(), looks=whole("border", style="solid") | whole("invert", style="solid"))
-    assert result.segments[0]["last"] == ["".join(map(str, row)) for row in plan(text()).frames[0]]
+    assert result.segments[0].last == plan(text()).frames[0]
 
 
 @pytest.mark.parametrize("looks", [{"border": [{"style": "sparkles"}]}, {"invert": [{"style": "sparkles"}]},
@@ -654,7 +654,7 @@ def test_older_shows_still_play(former):
     now = settings.FORMER_TYPES[former]
     old = plan(text("ABC"), block(former, seed=5, wind="left"), text("XYZ"))
     assert old == plan(text("ABC"), now | {"seed": 5, "wind": "left"}, text("XYZ")) and not old.problems
-    assert old.segments[1]["needs"] == ["next" if former.startswith("rise") else "previous"]
+    assert old.segments[1].needs == ("next" if former.startswith("rise") else "previous",)
 
 
 def test_computing_a_show_again_gives_the_same_frames():

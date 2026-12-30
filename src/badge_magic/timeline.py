@@ -56,6 +56,7 @@ A show is a timeline plus playback settings; show.py compiles it into badge mess
 """
 
 import json
+from dataclasses import dataclass
 from functools import lru_cache
 
 from . import games, generators, looks, text, transitions
@@ -190,22 +191,35 @@ class _Compiler:
         return picture
 
 
-def _segments(compiler: _Compiler, bodies: list[list[Grid]], spans, issues: dict[int, str]) -> list[dict]:
+@dataclass(frozen=True)
+class Segment:
+    """Where the frames of a block are in the show, and what it takes from its neighbours."""
+
+    index: int  # of the block, from 0
+    type: str
+    start: int  # its first frame
+    length: int
+    needs: tuple[str, ...]  # "previous" if it takes the end of the block before, "next" the start of the block after
+    last: Grid  # its last picture, without looks
+    issue: str | None = None  # "previous" or "next": that binding goes round in a circle
+
+    def to_json(self) -> dict:
+        out = {"index": self.index, "type": self.type, "start": self.start, "length": self.length,
+               "needs": list(self.needs), "last": to_rows(self.last)}  # fmt: skip
+        return out | ({"issue": self.issue} if self.issue else {})
+
+
+def _segments(compiler: _Compiler, bodies: list[list[Grid]], spans, issues: dict[int, str]) -> list[Segment]:
     out = []
     for i, (frames, (start, length)) in enumerate(zip(bodies, spans)):
         previous, following = needs(compiler.blocks[i])
-        seg = {"index": i, "type": compiler.blocks[i]["type"], "start": start, "length": length,
-               "needs": [side for side, needed in (("previous", previous), ("next", following)) if needed],
-               "last": to_rows(frames[-1])}  # fmt: skip
-        if i in issues:
-            seg["issue"] = issues[i]
-        out.append(seg)
+        sides = tuple(side for side, needed in (("previous", previous), ("next", following)) if needed)
+        out.append(Segment(i, compiler.blocks[i]["type"], start, length, sides, frames[-1], issues.get(i)))
     return out
 
 
-def compile_timeline(show: dict) -> tuple[list[Grid], list[dict]]:
-    """Return (frames, segments). A segment tells where a block's frames are, which neighbours it takes
-    pictures from ("needs"), its last picture without looks, and an "issue" if a binding goes round in a circle.
+def compile_timeline(show: dict) -> tuple[list[Grid], list[Segment]]:
+    """Return the frames and a Segment for each block.
     Raises ValueError if the show is malformed (see settings.parse_show)."""
     compiler, known = _Compiler(parse_show(show)), None
     # Blocks that take looks along need the looks at their ends, which depend on where the blocks are,

@@ -15,7 +15,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from . import catalogue, samples
+from . import catalogue, samples, uploader
 from .picture import to_rows
 from .show import compile_show
 from .timeline import TooLong, text_picture
@@ -134,31 +134,30 @@ async def _handle_upload(ws: WebSocket, req: dict) -> None:
     loop = asyncio.get_running_loop()
     sending: list[asyncio.Task] = []
 
-    async def send(kind: str, **kw):
+    async def send(event: dict):
         try:
-            await ws.send_json({"type": kind, **kw})
+            await ws.send_json(event)
         except Exception:
             pass  # client is gone; the upload itself may still finish
 
     def forward(event: dict):
-        kind, rest = event["type"], {k: v for k, v in event.items() if k != "type"}
-        sending.append(loop.create_task(send(kind, **rest)))
+        sending.append(loop.create_task(send(event)))
 
-    async def finish(kind: str, **kw):
+    async def finish(event: dict):
         await asyncio.gather(*sending, return_exceptions=True)  # events first, in order
-        await send(kind, **kw)
+        await send(event)
 
     try:
         payload = make_payload(req.get("show"))
     except (ValueError, KeyError, TypeError) as e:
-        return await finish("error", message=str(e))
+        return await finish(uploader.failed(str(e)))
     try:
         await upload_to_badge(payload, req.get("connection", "auto"), req.get("address") or None, forward)
     except asyncio.CancelledError:
-        return await finish("cancelled")
+        return await finish(uploader.cancelled())
     except UploadError as e:
-        return await finish("error", message=str(e))
-    await finish("done", bytes=len(payload))
+        return await finish(uploader.failed(str(e)))
+    await finish(uploader.done(len(payload)))
 
 
 app.mount("/static", StaticFiles(directory=WEB_DIR), name="static")

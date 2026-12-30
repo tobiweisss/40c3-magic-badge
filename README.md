@@ -115,7 +115,8 @@ The commands replace the former `--pattern` option:
 
 ```
 src/badge_magic/
-  protocol.py   badge data format and paced BLE upload
+  protocol.py   badge data format: the payload of messages
+  ble.py        Bluetooth upload, paced
   usb.py        USB upload
   picture.py    the display, pictures and the playing field
   seeds.py      how a seed decides what is random

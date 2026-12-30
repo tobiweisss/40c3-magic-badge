@@ -21,7 +21,7 @@ from .protocol import (
     ANIMATION_FPS, MAX_ANIMATION_FRAMES, MAX_BYTES, MAX_MESSAGES, Grid, Message, build_payload, payload_size,
 )  # fmt: skip
 from .settings import parse_show
-from .timeline import compile_timeline
+from .timeline import Segment, compile_timeline
 
 
 @dataclass(frozen=True)
@@ -38,7 +38,7 @@ class Part:
 @dataclass
 class CompiledShow:
     frames: list[Grid]
-    segments: list[dict]  # frame ranges of the blocks, see timeline.compile_timeline
+    segments: list[Segment]  # where the blocks are
     parts: list[Part]  # one per badge message, in playback order
     messages: list[Message]
     brightness: int
@@ -72,7 +72,7 @@ class CompiledShow:
         """What the web app shows: frames as rows of '0'/'1', segments, badge messages, memory use and problems."""
         return {
             "frames": [to_rows(f) for f in self.frames],
-            "segments": self.segments,
+            "segments": [seg.to_json() for seg in self.segments],
             "parts": [p.to_json() for p in self.parts],
             "bytes": self.bytes,
             "problems": self.problems,
@@ -90,20 +90,20 @@ def _chunks(start: int, n: int) -> list[tuple[int, int]]:
     return out
 
 
-def _layout(show: dict, frames: list[Grid], segments: list[dict]) -> list[Part]:
+def _layout(show: dict, frames: list[Grid], segments: list[Segment]) -> list[Part]:
     if show["messages"] != "manual":
         return [Part(s, n) for s, n in _chunks(0, len(frames))] if frames else []
     blocks = show["timeline"]["blocks"]
-    cuts = sorted({0, len(frames)} | {seg["start"] for seg in segments if seg["index"] and blocks[seg["index"]]["new_message"]})
+    cuts = sorted({0, len(frames)} | {seg.start for seg in segments if seg.index and blocks[seg.index]["new_message"]})
     return [Part(a, b - a) for a, b in zip(cuts, cuts[1:]) if b > a]
 
 
-def _problems(parts: list[Part], size: int, segments: list[dict]) -> list[str]:
+def _problems(parts: list[Part], size: int, segments: list[Segment]) -> list[str]:
     problems = []
     for seg in segments:
-        if "issue" in seg:
-            side = "end of the block before" if seg["issue"] == "previous" else "start of the block after"
-            problems.append(f"Block {seg['index'] + 1} cannot show the {side}: the blocks wait for each other in a circle.")
+        if seg.issue:
+            side = "end of the block before" if seg.issue == "previous" else "start of the block after"
+            problems.append(f"Block {seg.index + 1} cannot show the {side}: the blocks wait for each other in a circle.")
     for n, p in enumerate(parts, 1):
         if p.length > MAX_ANIMATION_FRAMES:
             problems.append(f"Badge message {n} has {p.length} frames, the badge plays at most "

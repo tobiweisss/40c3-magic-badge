@@ -53,7 +53,7 @@ def test_falls_back_to_bluetooth(no_badge, monkeypatch):
     async def nothing(timeout, address):
         assert address == "AA:BB:CC:DD:EE:FF"
 
-    monkeypatch.setattr(uploader, "find_badge", nothing)
+    monkeypatch.setattr(uploader.ble, "find_badge", nothing)
     with pytest.raises(SystemExit, match="Upload failed: The badge did not show up"):
         cli.main(["text", "HI", "--address", "AA:BB:CC:DD:EE:FF"])
     with pytest.raises(SystemExit, match="on USB"):

@@ -38,7 +38,7 @@ def test_scan_without_bluetooth(client, monkeypatch):
     async def fail(**_):
         raise FileNotFoundError("no D-Bus")
 
-    monkeypatch.setattr(uploader.BleakScanner, "discover", fail)
+    monkeypatch.setattr(uploader.ble.BleakScanner, "discover", fail)
     monkeypatch.setattr(uploader.usb, "find", lambda: object())
     found = client.get("/api/scan").json()
     assert found["usb"] and found["bluetooth"] == [] and "no D-Bus" in found["bluetoothError"]
@@ -80,7 +80,7 @@ def test_auto_falls_back_to_bluetooth(client, monkeypatch):
         return None
 
     monkeypatch.setattr(uploader.usb, "find", lambda: None)
-    monkeypatch.setattr(uploader, "find_badge", nothing)
+    monkeypatch.setattr(uploader.ble, "find_badge", nothing)
     assert [m["type"] for m in upload(client, "auto")] == ["waiting", "error"]
     assert "USB" in upload(client, "usb")[0]["message"]
     monkeypatch.setattr(uploader.usb, "find", lambda: 1 / 0)  # must not matter for Bluetooth
