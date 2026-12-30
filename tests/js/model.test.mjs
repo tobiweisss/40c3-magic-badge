@@ -436,3 +436,23 @@ test('an end of a look stays on the block edge that the user has chosen', () => 
   assert.deepEqual([saved.from, saved.to], [{block: 0, edge: 'start', offset: 12, keep: true}, {block: 0, edge: 'start', offset: 12}]);
   assert.deepEqual([loaded.from.keep, 'keep' in loaded.to], [true, false]);
 });
+
+test('lines, rectangles and fills of the pixel editor', () => {
+  assert.deepEqual(M.linePoints([0, 0], [3, 1]), [[0, 0], [1, 0], [2, 1], [3, 1]]);
+  assert.deepEqual(M.linePoints([2, 2], [2, 2]), [[2, 2]]);
+  assert.deepEqual(M.linePoints([0, 3], [0, 0]), [[0, 3], [0, 2], [0, 1], [0, 0]]);
+  const outline = M.rectPoints([2, 1], [0, 3], false);
+  assert.equal(outline.length, 8);
+  assert.ok(!outline.some(([x, y]) => x === 1 && y === 2)); // the middle stays out
+  assert.equal(M.rectPoints([0, 0], [2, 2], true).length, 9);
+
+  const h = M.blank(5); // pictures of the editor are always as high as the display
+  h.forEach(r => { r[2] = 1; }); // a wall from top to bottom
+  M.floodFill(h, 0, 0, 1);
+  assert.ok(h.every(r => r.join('') === '11100'));
+  h[4][4] = 1;
+  M.floodFill(h, 4, 0, 1); // flows round the single lit pixel
+  assert.ok(h.every(r => r.join('') === '11111'));
+  M.floodFill(h, 0, 0, 1); // the same value again: nothing to do
+  assert.ok(h.every(r => r.join('') === '11111'));
+});

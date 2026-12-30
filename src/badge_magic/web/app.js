@@ -3,13 +3,18 @@
  * compiles it into frames and splits it into badge messages (/api/render, badge_magic/show.py). The show
  * model lives in model.js; everything about the badge, and all names and options, come from the server. */
 import {
-  INFO, W, H, init, blank, clone, gw, toRows, fromRows, gridKey, uid, randSeed, isRandom, patternFromRows, flipH, flipV,
+  INFO, W, H, init, blank, gw, toRows, fromRows, gridKey, uid, randSeed, isRandom,
   centerInto, rotateCW, isTransition, blockName, newBlock, newSegment, newProject,
   showToJSON as showJSON, serialize as serializeProject, deserialize, History, fpsAt, stepFrame, stepSegment,
   segmentBounds, coveredBlocks, edgeOf, removeBlock, optionMatters, flashFrames, lookSpan, endAtFrame, endMoved, freeFrames, withLength,
   removeBlocks, moveBlocks, copyBlocks, pasteBlocks, canSplit, splitBlock, conflicts, conflictFixes, applyFix, shortened, showFromJSON,
 } from './model.js';
+import * as api from './api.js';
+import {OPS, curGrid, editorTarget, pictureOp, renderEditor, renderEditorPanel, selectDrawFrame, setTool, setupEditor} from './editor.js';
 import {closeMenu, openMenu} from './menu.js';
+import {
+  ZOOMS, NORMAL_ZOOM, GUTTER, layout, boundaryX, frameX, spanBox, boundaryNear, frameUnder, placeCss, place, sizeClass,
+} from './track.js';
 import {play as playThumb} from './thumbs.js';
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -122,14 +127,13 @@ function scheduleCompile(delay = 120) {
       }
       $('#budgetText').textContent = 'Computing frames…';
       try {
-        const res = await fetch('/api/render', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({show: showToJSON()})});
-        const data = await res.json();
+        const data = await api.render(showToJSON());
         if (seq !== pending.seq) return;
-        plan = res.ok ? {...data, frames: data.frames.map(fromRows), lengths: null, error: null}
-          : {...(plan || emptyPlan()), lengths: data.lengths, error: typeof data.detail === 'string' ? data.detail : 'The show could not be computed.'};
+        plan = {...data, frames: data.frames.map(fromRows), lengths: null, error: null};
       } catch (err) {
         if (seq !== pending.seq) return;
-        plan = {...emptyPlan(), error: `Server not reachable: ${err.message}`};
+        plan = !(err instanceof api.ServerError) ? {...emptyPlan(), error: `Server not reachable: ${err.message}`}
+          : {...(plan || emptyPlan()), lengths: err.data.lengths, error: typeof err.data.detail === 'string' ? err.data.detail : 'The show could not be computed.'};
       }
       finish();
     }, delay);
@@ -423,31 +427,11 @@ function releaseRedraw() {
   waiting.forEach(render => render());
 }
 
-/* One track holds the badge messages, the blocks, the frames and the look lanes. All of them get their
- * places from the same layout, so every block encloses its own frames, and everything scrolls together. */
-const ZOOMS = [14, 26, 48, 70, 92], NORMAL_ZOOM = 48; // width of a frame; its picture is 4 pixels narrower
-const WAITING_W = 110, MESSAGE_GAP = 10; // WAITING_W: a block whose frames are not computed yet
-const GHOST_W = 120; // where a new block will go while the picker is open
-const GUTTER = 96; // room on the left for the names of the look lanes
+/* The track: its geometry comes from track.js. */
 const view = {zoom: NORMAL_ZOOM, layout: null, playhead: 0, holdUntil: 0, offset: 0, scrolled: 0, jumped: false, reveal: false};
 
 function layoutTimeline(fw) {
-  const starts = new Set((plan?.parts || []).map(p => p.start));
-  const at = {fw, frames: [], blocks: [], ghost: null, end: GUTTER};
-  const leaveRoom = i => { if (state.picker?.at === i) { at.ghost = {left: at.end, right: at.end + GHOST_W}; at.end += GHOST_W; } };
-  blocks().forEach((b, i) => {
-    leaveRoom(i);
-    const seg = blockSeg(i), left = at.end;
-    if (!seg?.length) { at.end += WAITING_W; at.blocks[i] = {left, right: at.end}; return; }
-    for (let f = seg.start; f < seg.start + seg.length; f++) {
-      if (at.end > GUTTER && starts.has(f)) at.end += MESSAGE_GAP;
-      at.frames[f] = at.end;
-      at.end += fw;
-    }
-    at.blocks[i] = {left: at.frames[seg.start], right: at.end};
-  });
-  leaveRoom(blocks().length);
-  return at;
+  return layout(fw, blocks().map((_, i) => blockSeg(i)), (plan?.parts || []).map(p => p.start), state.picker?.at);
 }
 /** Width of a frame at the chosen zoom; "fit" shows the whole show at once if possible. */
 function frameWidth() {
@@ -470,29 +454,6 @@ function zoomBy(step) {
   if (next) setZoom(next);
 }
 
-const placeCss = ({left, right}) => `left:${left + 1}px;width:${Math.max(2, right - left - 2)}px`;
-const place = box => `style="${placeCss(box)}"`;
-const sizeClass = ({left, right}) => (right - left < 34 ? 'tiny' : right - left < 84 ? 'narrow' : '');
-
-/** The place of boundary k on the track: the start of block k, or the end of the last block. */
-function boundaryX(at, k) {
-  const n = at.blocks.length;
-  return k < n ? at.blocks[k].left : at.blocks[n - 1].right;
-}
-/** Where frame boundary f is on the track: the left side of frame f, or with `right` the right side of the one before. */
-const frameX = (at, f, right = false) => ((right && f > 0) || at.frames[f] === undefined ? at.frames[f - 1] + at.fw : at.frames[f]);
-const spanBox = (at, a, b) => ({left: frameX(at, a), right: frameX(at, b, true)});
-/** The frame boundary nearest to a place on the track. */
-function boundaryNear(at, x) {
-  let best = 0;
-  for (let f = 1; f <= at.frames.length; f++) if (Math.abs(frameX(at, f) - x) < Math.abs(frameX(at, best) - x)) best = f;
-  return best;
-}
-/** The frame at a place on the track, or the nearest one. */
-function frameUnder(at, x) {
-  const next = at.frames.findIndex(left => left > x);
-  return Math.max(0, (next < 0 ? at.frames.length : next) - 1);
-}
 /** Where a look segment lies on the track: on its frames, or at its block edges while they are computed. */
 function lookBox(seg, at) {
   const r = lookFrames(seg);
@@ -1115,12 +1076,11 @@ const previews = {key: '', frames: null};
 async function loadPreviews() {
   const n = blocks().length, where = spans(), {at} = state.picker;
   const before = where?.[(at - 1 + n) % n], after = where?.[at % n];
-  const body = JSON.stringify(where ? {before: toRows(plan.frames[before.start + before.length - 1]), after: toRows(plan.frames[after.start])} : {});
-  if (body !== previews.key) {
+  const between = where ? {before: toRows(plan.frames[before.start + before.length - 1]), after: toRows(plan.frames[after.start])} : {};
+  const key = JSON.stringify(between);
+  if (key !== previews.key) {
     try {
-      const res = await fetch('/api/previews', {method: 'POST', headers: {'Content-Type': 'application/json'}, body});
-      if (!res.ok) return;
-      Object.assign(previews, {key: body, frames: (await res.json()).map(frames => frames.map(fromRows))});
+      Object.assign(previews, {key, frames: (await api.previews(between)).map(frames => frames.map(fromRows))});
     } catch { return; } // the names are enough
   }
   $$('#selBody [data-add]').forEach(card => playThumb($('canvas', card), previews.frames[card.dataset.add], (canvas, g) => drawThumb(canvas, g, 3)));
@@ -1214,9 +1174,7 @@ function addBlock({type, settings}, at = null) {
 /** A random start picture from the server: always the same for a seed, or without one a lively one with a new seed. */
 async function randomizeLife(b, seed = '') {
   try {
-    const res = await fetch('/api/random-picture', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({density: b.density, seed})});
-    if (!res.ok) throw new Error((await res.json()).detail);
-    const data = await res.json();
+    const data = await api.randomPicture(b.density, seed);
     const block = blocks().find(x => x.id === b.id); // the block object may have been replaced meanwhile
     if (block) edit(() => { block.grid = fromRows(data.rows); block.seed = data.seed; });
   } catch (err) { showStatus(`Could not make a random picture: ${err.message}`, 'error', 4000); }
@@ -1268,271 +1226,6 @@ function select(sel, keepPreview = false) {
   fixSelection();
   if (!keepPreview) seekSelection();
   renderTimeline(); renderEditorPanel(); renderInspector(); updatePreviewInfo();
-}
-
-/* ================================================================ editor */
-/** The picture the pixel editor works on, or null. */
-function editorTarget() {
-  const c = selBlock();
-  if (c?.type === 'drawing') return {get: () => c.frames[state.drawFrame], set: g => { c.frames[state.drawFrame] = g; }};
-  if (c?.type === 'life' && c.start === 'own') return {get: () => c.grid, set: g => { c.grid = g; }};
-  return null;
-}
-const curGrid = () => editorTarget()?.get();
-function setCurGrid(g) { editorTarget()?.set(g); }
-
-const ed = {cs: 16, drawing: false, value: 1, start: null, hover: null, lastCell: null, shift: false};
-
-function renderEditorPanel() {
-  const target = editorTarget(), c = selBlock();
-  $('#editorPanel').hidden = !target;
-  if (!target) return;
-  const drawing = c?.type === 'drawing';
-  $('#drawingFrames').hidden = !drawing;
-  $('#onionWrap').hidden = !drawing;
-  if (drawing) {
-    $('#editorTitle').textContent = 'Draw this block';
-    $('#editorHint').textContent = 'Each frame is one picture of the drawing.';
-  } else {
-    $('#editorTitle').textContent = 'Start picture for Game of Life';
-    $('#editorHint').textContent = 'Draw cells or place patterns from "Stamp…". The simulation starts from this picture.';
-  }
-  renderEditor();
-  if (drawing) renderDrawingFrames();
-}
-function cellSize(w) { return Math.max(8, Math.min(24, Math.floor(($('#canvasWrap').clientWidth - 4) / w))); }
-
-function renderEditor() {
-  const g = curGrid();
-  if (!g) return;
-  const w = gw(g), cs = (ed.cs = cellSize(w)), cv = $('#editorCanvas'), dpr = window.devicePixelRatio || 1;
-  cv.style.width = `${w * cs}px`; cv.style.height = `${H * cs}px`;
-  cv.width = Math.round(w * cs * dpr); cv.height = Math.round(H * cs * dpr);
-  const ctx = cv.getContext('2d');
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  ctx.fillStyle = '#08090b'; ctx.fillRect(0, 0, w * cs, H * cs);
-  const color = state.project.ledColor, c = selBlock();
-  const onion = state.onion && c?.type === 'drawing' && state.drawFrame > 0 ? c.frames[state.drawFrame - 1] : null;
-  const pad = Math.max(1, Math.round(cs * 0.08));
-  for (let y = 0; y < H; y++) for (let x = 0; x < w; x++) {
-    if (g[y][x]) { ctx.fillStyle = color; ctx.globalAlpha = 1; }
-    else if (onion && onion[y][x]) { ctx.fillStyle = color; ctx.globalAlpha = 0.22; }
-    else { ctx.fillStyle = '#1c1f26'; ctx.globalAlpha = 1; }
-    ctx.beginPath(); ctx.roundRect(x * cs + pad, y * cs + pad, cs - 2 * pad, cs - 2 * pad, cs * 0.22); ctx.fill();
-  }
-  ctx.globalAlpha = 0.55;
-  for (const [x, y, v] of overlayCells()) {
-    ctx.fillStyle = v ? '#fff' : '#000';
-    ctx.fillRect(x * cs + pad, y * cs + pad, cs - 2 * pad, cs - 2 * pad);
-  }
-  ctx.globalAlpha = 1;
-  if (w > W) {
-    ctx.strokeStyle = '#ffffff55'; ctx.setLineDash([4, 4]);
-    ctx.beginPath(); ctx.moveTo(W * cs + 0.5, 0); ctx.lineTo(W * cs + 0.5, H * cs); ctx.stroke(); ctx.setLineDash([]);
-  }
-  const on = g.reduce((a, r) => a + r.reduce((b, v) => b + v, 0), 0);
-  const pos = ed.hover ? `x ${ed.hover[0]}, y ${ed.hover[1]} · ` : '';
-  const stamp = state.tool === 'stamp' && state.stamp ? ` · placing ${state.stampLabel} (Q rotates, Esc cancels)` : '';
-  $('#editorFoot').textContent = `${pos}${on} LEDs on${stamp}`;
-}
-
-function renderDrawingFrames() {
-  const c = selBlock(), box = $('#frames');
-  box.textContent = '';
-  c.frames.forEach((g, i) => {
-    const el = document.createElement('div');
-    el.className = 'frame-thumb' + (i === state.drawFrame ? ' selected' : '');
-    el.dataset.i = i;
-    const cv = document.createElement('canvas');
-    drawThumb(cv, g);
-    el.append(cv, String(i + 1));
-    box.append(el);
-  });
-  $('#frameCounter').textContent = `Frame ${state.drawFrame + 1} / ${c.frames.length}`;
-}
-function selectDrawFrame(i) {
-  const c = selBlock();
-  if (c?.type !== 'drawing') return;
-  state.drawFrame = Math.max(0, Math.min(c.frames.length - 1, i));
-  renderEditor(); renderDrawingFrames();
-}
-
-function overlayCells() {
-  const cells = new Map(), g = curGrid();
-  if (!g) return [];
-  if (state.tool === 'stamp' && state.stamp && ed.hover) {
-    const [hx, hy] = ed.hover, p = state.stamp, ox = hx - Math.floor(gw(p) / 2), oy = hy - Math.floor(p.length / 2);
-    p.forEach((row, y) => row.forEach((v, x) => { if (v) cells.set(`${ox + x},${oy + y}`, 1); }));
-  } else if (ed.drawing && ed.start && ed.hover && (state.tool === 'line' || state.tool === 'rect')) {
-    (state.tool === 'line' ? linePoints(ed.start, ed.hover) : rectPoints(ed.start, ed.hover, ed.shift)).forEach(([x, y]) => cells.set(`${x},${y}`, ed.value));
-  }
-  return [...cells].map(([k, v]) => [...k.split(',').map(Number), v]).filter(([x, y]) => x >= 0 && y >= 0 && x < gw(g) && y < H);
-}
-function cellAt(ev) {
-  const r = $('#editorCanvas').getBoundingClientRect();
-  return [Math.floor((ev.clientX - r.left) / ed.cs), Math.floor((ev.clientY - r.top) / ed.cs)];
-}
-const inGrid = ([x, y]) => curGrid() && x >= 0 && y >= 0 && x < gw(curGrid()) && y < H;
-function linePoints([x0, y0], [x1, y1]) {
-  const pts = [], dx = Math.abs(x1 - x0), dy = -Math.abs(y1 - y0), sx = x0 < x1 ? 1 : -1, sy = y0 < y1 ? 1 : -1;
-  let err = dx + dy;
-  for (;;) {
-    pts.push([x0, y0]);
-    if (x0 === x1 && y0 === y1) break;
-    const e2 = 2 * err;
-    if (e2 >= dy) { err += dy; x0 += sx; }
-    if (e2 <= dx) { err += dx; y0 += sy; }
-  }
-  return pts;
-}
-function rectPoints([x0, y0], [x1, y1], filled) {
-  const pts = [], [ax, bx] = [Math.min(x0, x1), Math.max(x0, x1)], [ay, by] = [Math.min(y0, y1), Math.max(y0, y1)];
-  for (let y = ay; y <= by; y++) for (let x = ax; x <= bx; x++) if (filled || x === ax || x === bx || y === ay || y === by) pts.push([x, y]);
-  return pts;
-}
-function floodFill(g, x, y, val) {
-  const old = g[y][x];
-  if (old === val) return;
-  const stack = [[x, y]];
-  while (stack.length) {
-    const [cx, cy] = stack.pop();
-    if (cx < 0 || cy < 0 || cx >= gw(g) || cy >= H || g[cy][cx] !== old) continue;
-    g[cy][cx] = val;
-    stack.push([cx + 1, cy], [cx - 1, cy], [cx, cy + 1], [cx, cy - 1]);
-  }
-}
-function setCells(pts, v) { const g = curGrid(); for (const [x, y] of pts) if (inGrid([x, y])) g[y][x] = v; }
-function pictureChanged() {
-  renderEditor();
-  if (selBlock()?.type === 'drawing') {
-    const el = $(`.frame-thumb[data-i="${state.drawFrame}"] canvas`);
-    if (el) drawThumb(el, curGrid());
-  }
-  scheduleCompile(); scheduleSave(); updateMemory(); updateHistory(); pv.lastKey = '';
-}
-
-function onPointerDown(ev) {
-  ev.preventDefault();
-  const c = cellAt(ev);
-  if (!inGrid(c)) return;
-  const erase = ev.button === 2, g = curGrid();
-  if (state.tool === 'stamp' && state.stamp) {
-    const p = state.stamp, ox = c[0] - Math.floor(gw(p) / 2), oy = c[1] - Math.floor(p.length / 2);
-    pushUndo();
-    p.forEach((row, y) => row.forEach((v, x) => { if (v && inGrid([ox + x, oy + y])) g[oy + y][ox + x] = erase ? 0 : 1; }));
-    return pictureChanged();
-  }
-  if (state.tool === 'fill') { pushUndo(); floodFill(g, c[0], c[1], erase ? 0 : 1 - g[c[1]][c[0]]); return pictureChanged(); }
-  $('#editorCanvas').setPointerCapture(ev.pointerId);
-  pushUndo();
-  Object.assign(ed, {drawing: true, start: c, hover: c, shift: ev.shiftKey, value: state.tool === 'eraser' || erase ? 0 : 1});
-  if (state.tool === 'pen' || state.tool === 'eraser') {
-    if (state.tool === 'pen' && !erase && g[c[1]][c[0]]) ed.value = 0; // clicking a lit pixel toggles it off
-    setCells([c], ed.value);
-    ed.lastCell = c;
-    pictureChanged();
-  } else renderEditor();
-}
-function onPointerMove(ev) {
-  const c = cellAt(ev), moved = !ed.hover || c[0] !== ed.hover[0] || c[1] !== ed.hover[1];
-  ed.hover = inGrid(c) || ed.drawing ? c : null;
-  ed.shift = ev.shiftKey;
-  if (ed.drawing && (state.tool === 'pen' || state.tool === 'eraser')) {
-    if (moved && ed.lastCell) { setCells(linePoints(ed.lastCell, c), ed.value); ed.lastCell = c; pictureChanged(); }
-  } else if (moved) renderEditor();
-}
-function onPointerUp() {
-  if (!ed.drawing) return;
-  if ((state.tool === 'line' || state.tool === 'rect') && ed.start && ed.hover) {
-    setCells(state.tool === 'line' ? linePoints(ed.start, ed.hover) : rectPoints(ed.start, ed.hover, ed.shift), ed.value);
-  }
-  Object.assign(ed, {drawing: false, start: null, lastCell: null});
-  pictureChanged();
-}
-
-function setTool(t) {
-  if (t === 'stamp' && !state.stamp) return;
-  state.tool = t;
-  if (t !== 'stamp') $('#stampSelect').value = '';
-  $$('[data-tool]').forEach(b => b.classList.toggle('active', b.dataset.tool === t));
-  renderEditor();
-}
-function setStamp(grid, label) { state.stamp = grid; state.stampLabel = label; setTool('stamp'); }
-
-function pictureOp(fn) {
-  if (!editorTarget()) return;
-  pushUndo(); setCurGrid(fn(curGrid())); pictureChanged();
-}
-function framesOp(fn) {
-  const c = selBlock();
-  if (c?.type !== 'drawing') return;
-  edit(() => fn(c));
-}
-const OPS = {
-  shiftLeft: () => pictureOp(g => g.map(r => r.slice(1).concat(r[0]))),
-  shiftRight: () => pictureOp(g => g.map(r => [r[r.length - 1]].concat(r.slice(0, -1)))),
-  shiftUp: () => pictureOp(g => g.slice(1).concat([g[0]]).map(r => r.slice())),
-  shiftDown: () => pictureOp(g => [g[H - 1]].concat(g.slice(0, -1)).map(r => r.slice())),
-  flipH: () => pictureOp(flipH),
-  flipV: () => pictureOp(flipV),
-  invert: () => pictureOp(g => g.map(r => r.map(v => 1 - v))),
-  clear: () => pictureOp(g => blank(gw(g), H)),
-  undo, redo,
-  copy: () => { if (curGrid()) { state.clipboard = {picture: clone(curGrid())}; showStatus('Picture copied.', 'ok', 1200); } },
-  paste: () => {
-    const picture = state.clipboard?.picture;
-    if (picture && curGrid()) pictureOp(() => (gw(picture) === W ? clone(picture) : centerInto(picture)));
-  },
-  addFrame: () => framesOp(c => { c.frames.splice(state.drawFrame + 1, 0, blank()); state.drawFrame++; }),
-  dupFrame: () => framesOp(c => { c.frames.splice(state.drawFrame + 1, 0, clone(c.frames[state.drawFrame])); state.drawFrame++; }),
-  delFrame: () => framesOp(c => {
-    if (c.frames.length === 1) c.frames[0] = blank();
-    else { c.frames.splice(state.drawFrame, 1); state.drawFrame = Math.min(state.drawFrame, c.frames.length - 1); }
-  }),
-  delAllFrames: () => {
-    const c = selBlock();
-    if (c?.type !== 'drawing') return;
-    const n = c.frames.length;
-    framesOp(cl => { cl.frames = [blank()]; state.drawFrame = 0; });
-    showStatus(`Deleted ${n} frame${n > 1 ? 's' : ''}. Press Ctrl+Z to undo.`, 'ok', 5000);
-  },
-  moveFrameLeft: () => { if (state.drawFrame > 0) framesOp(c => { const f = c.frames, i = state.drawFrame; [f[i - 1], f[i]] = [f[i], f[i - 1]]; state.drawFrame--; }); },
-  moveFrameRight: () => {
-    const c = selBlock();
-    if (c?.type === 'drawing' && state.drawFrame < c.frames.length - 1) framesOp(cl => { const f = cl.frames, i = state.drawFrame; [f[i + 1], f[i]] = [f[i], f[i + 1]]; state.drawFrame++; });
-  },
-};
-
-function setupEditor() {
-  $$('[data-tool]').forEach(b => b.addEventListener('click', () => setTool(b.dataset.tool)));
-  $$('[data-op]').forEach(b => b.addEventListener('click', () => OPS[b.dataset.op]()));
-  $('#onionToggle').addEventListener('change', e => { state.onion = e.target.checked; renderEditor(); });
-  const sel = $('#stampSelect');
-  STAMPS.forEach((p, i) => sel.add(new Option(p.name, String(i))));
-  sel.add(new Option('Text…', 'text'));
-  sel.addEventListener('change', () => {
-    const v = sel.value;
-    if (v === '') return setTool('pen');
-    if (v === 'text') {
-      const t = prompt('Text to place:', 'Hi');
-      if (!t) { sel.value = ''; return; }
-      fetch('/api/text-image', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({text: t})})
-        .then(async r => { const d = await r.json(); if (!r.ok) throw new Error(d.detail || r.statusText); return d; })
-        .then(d => setStamp(fromRows(d.rows), `“${t}”`))
-        .catch(err => showStatus(`Could not make the text: ${err.message}`, 'error', 4000));
-      return;
-    }
-    const p = STAMPS[Number(v)];
-    setStamp(patternFromRows(p.rows), p.name);
-  });
-  const cv = $('#editorCanvas');
-  cv.addEventListener('pointerdown', onPointerDown);
-  cv.addEventListener('pointermove', onPointerMove);
-  cv.addEventListener('pointerup', onPointerUp);
-  cv.addEventListener('pointercancel', onPointerUp);
-  cv.addEventListener('pointerleave', () => { if (!ed.drawing) { ed.hover = null; renderEditor(); } });
-  cv.addEventListener('contextmenu', e => e.preventDefault());
-  $('#frames').addEventListener('click', e => { const t = e.target.closest('.frame-thumb'); if (t) selectDrawFrame(Number(t.dataset.i)); });
 }
 
 /* ================================================================ inspector */
@@ -2122,7 +1815,7 @@ async function openReadyMade() {
   const dialog = $('#readyMade'), list = $('#readyMadeList');
   list.textContent = 'Loading…';
   dialog.showModal();
-  try { readyMade = await (await fetch('/api/ready-made')).json(); } catch (err) { list.textContent = `They could not be loaded: ${err.message}`; return; }
+  try { readyMade = await api.readyMade(); } catch (err) { list.textContent = `They could not be loaded: ${err.message}`; return; }
   list.innerHTML = readyMade.map((r, i) => `<article class="ready" data-thumb><canvas width="132" height="33"></canvas><h3>${esc(r.name)}</h3><p>${esc(r.description)}</p>
     <div class="row"><button class="primary small" data-open="${i}">Open</button><button class="ghost small" data-append="${i}" title="Add its blocks at the end of your show">Add to my show</button></div></article>`).join('');
   $$('canvas', list).forEach((canvas, i) => playThumb(canvas, readyMade[i].frames.map(fromRows), (c, g) => drawThumb(c, g, 4)));
@@ -2291,9 +1984,7 @@ function setupDevice() {
     btn.disabled = true;
     showStatus('Searching for 6 s… For Bluetooth, press the button on the badge so it becomes visible.');
     try {
-      const res = await fetch('/api/scan');
-      if (!res.ok) throw new Error(res.statusText);
-      const found = await res.json(), n = found.bluetooth.length;
+      const found = await api.scan(), n = found.bluetooth.length;
       if (n && !savedAddress()) localStorage.setItem(ADDRESS_KEY, found.bluetooth[0].address);
       renderDevices(found.bluetooth);
       const parts = [];
@@ -2349,8 +2040,7 @@ async function upload() {
   $('#waitText').textContent = 'Looking for the badge…';
   uploadStep('wait');
 
-  const proto = location.protocol === 'https:' ? 'wss' : 'ws';
-  const ws = (up.ws = new WebSocket(`${proto}://${location.host}/api/ws`));
+  const ws = (up.ws = api.uploadSocket());
   ws.onopen = () => ws.send(JSON.stringify({type: 'upload', connection: connection(), address: savedAddress() || null, show: showToJSON()}));
   ws.onmessage = ev => {
     const m = JSON.parse(ev.data);
@@ -2409,6 +2099,10 @@ function changed({compile = true, inspector = true, timeline = true, delay = und
   pv.lastKey = '';
   scheduleSave();
 }
+/** After the pixel editor changed a picture. Lighter than changed(), so drawing stays smooth; the editor redraws itself. */
+function pictureEdited() {
+  scheduleCompile(); scheduleSave(); updateMemory(); updateHistory(); pv.lastKey = '';
+}
 function renderAll() {
   fixSelection();
   rebuildPlaylist();
@@ -2427,7 +2121,7 @@ function afterProjectLoad() {
 }
 
 async function boot() {
-  applyInfo(await (await fetch('/api/info')).json());
+  applyInfo(await api.info());
   $$('[data-info]').forEach(el => { el.textContent = INFO[el.dataset.info]; });
   [$('#showSpeed').min, $('#showSpeed').max] = RANGES.speed;
   let saved = null;
@@ -2437,7 +2131,12 @@ async function boot() {
   } catch { state.project = newProject(); }
   if (!saved) $('#explainer').open = true;
   plan = null;
-  setupTimeline(); setupEditor(); setupInspector(); setupExtras(); setupReadyMade(); setupContextMenus(); setupColor(); setupDevice(); setupUpload(); setupKeys();
+  setupTimeline();
+  setupEditor({
+    state, selBlock, pushUndo, edit, undo, redo, showStatus, drawThumb, stamps: STAMPS,
+    pictureChanged: pictureEdited,
+  });
+  setupInspector(); setupExtras(); setupReadyMade(); setupContextMenus(); setupColor(); setupDevice(); setupUpload(); setupKeys();
   $('#explainerReady').addEventListener('click', openReadyMade);
   $('#playBtn').addEventListener('click', () => togglePlay());
   $('#rehearseBtn').addEventListener('click', toggleRehearse);

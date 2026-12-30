@@ -139,9 +139,12 @@ src/badge_magic/
   server.py     `badge-web` backend (FastAPI)
   web/          Badge Studio frontend (plain HTML/CSS/JS modules, no build step)
     model.js    the show model without the page: blocks, looks, saving, undo, timing
+    api.js      every request to the server
+    track.js    where frames and blocks are on the timeline track
+    editor.js   the pixel editor
     menu.js     right-click menus and the menus of buttons
     thumbs.js   the small animations in the block picker and the ready-made shows
-    app.js      the page
+    app.js      the page: timeline, inspector, preview and upload, and how they work together
 tests/          run them with `uv run pytest` (also runs tests/js with node, if installed)
 udev/           USB access on Linux
 ```

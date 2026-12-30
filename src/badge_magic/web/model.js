@@ -46,6 +46,38 @@ export function rotateCW(p) {
   const h = p.length, w = gw(p);
   return Array.from({length: w}, (_, y) => Array.from({length: h}, (_, x) => p[h - 1 - x][y]));
 }
+/** The pixels of a straight line from one pixel to another (Bresenham), both included. */
+export function linePoints([x0, y0], [x1, y1]) {
+  const pts = [], dx = Math.abs(x1 - x0), dy = -Math.abs(y1 - y0), sx = x0 < x1 ? 1 : -1, sy = y0 < y1 ? 1 : -1;
+  let err = dx + dy;
+  for (;;) {
+    pts.push([x0, y0]);
+    if (x0 === x1 && y0 === y1) break;
+    const e2 = 2 * err;
+    if (e2 >= dy) { err += dy; x0 += sx; }
+    if (e2 <= dx) { err += dx; y0 += sy; }
+  }
+  return pts;
+}
+/** The pixels of a rectangle between two corners: its outline, or with `filled` all of it. */
+export function rectPoints([x0, y0], [x1, y1], filled) {
+  const pts = [], [ax, bx] = [Math.min(x0, x1), Math.max(x0, x1)], [ay, by] = [Math.min(y0, y1), Math.max(y0, y1)];
+  for (let y = ay; y <= by; y++) for (let x = ax; x <= bx; x++) if (filled || x === ax || x === bx || y === ay || y === by) pts.push([x, y]);
+  return pts;
+}
+/** Set the area of equal pixels around (x, y) in g to val, in place. */
+export function floodFill(g, x, y, val) {
+  const old = g[y][x];
+  if (old === val) return;
+  const stack = [[x, y]];
+  while (stack.length) {
+    const [cx, cy] = stack.pop();
+    if (cx < 0 || cy < 0 || cx >= gw(g) || cy >= H || g[cy][cx] !== old) continue;
+    g[cy][cx] = val;
+    stack.push([cx + 1, cy], [cx - 1, cy], [cx, cy + 1], [cx, cy - 1]);
+  }
+}
+
 export function validGrid(g, w = W) {
   return Array.isArray(g) && g.length === H && g[0]?.length > 0 && g.every(r => r.length === (w ?? g[0].length));
 }
