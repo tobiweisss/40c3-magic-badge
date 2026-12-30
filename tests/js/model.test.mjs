@@ -221,10 +221,6 @@ test('a look end at the edge of a deleted block keeps its place', () => {
 test('a new generator block has only the settings of its effect', () => {
   const own = b => Object.keys(b).filter(k => !(k in INFO.blockDefaults.generator) && !['id', 'type'].includes(k)).sort();
   assert.deepEqual(own(M.newBlock('generator', {effect: 'eyes'})), Object.keys(INFO.generatorOptions.eyes).sort());
-  const saved = {show: {timeline: {blocks: [{...M.newBlock('generator'), ...Object.assign({}, ...Object.values(INFO.effectDefaults)), effect: 'eyes'}]}}};
-  const [written] = M.asWrittenNow(saved).show.timeline.blocks;
-  assert.deepEqual(own(written), Object.keys(INFO.generatorOptions.eyes).sort());
-  assert.ok(!('id' in written)); // earlier editors saved the ids of blocks
 });
 
 test('opens a show as the server hands it over', () => {

@@ -434,17 +434,6 @@ export function showFromJSON(o = {}) {
   }
   return s;
 }
-/** A show file that an earlier editor saved in the browser, as the editor writes it now: its blocks had ids, and its
- * generator blocks the settings of every effect, which the server refuses as unknown. */
-export function asWrittenNow(file) {
-  for (const b of file?.show?.timeline?.blocks || []) if (b && typeof b === 'object') delete b.id;
-  for (const b of file?.show?.timeline?.blocks || []) {
-    const own = INFO.generatorOptions[b?.effect];
-    if (b?.type !== 'generator' || !own) continue;
-    for (const options of Object.values(INFO.generatorOptions)) for (const k of Object.keys(options)) if (!(k in own)) delete b[k];
-  }
-  return file;
-}
 /** The show file of a project (see showfile.py): what the editor saves, exports and the command line plays. */
 export function serialize(p) {
   return JSON.stringify({version: INFO.fileVersion, ledColor: p.ledColor, show: showToJSON(p.show)}, null, 1);

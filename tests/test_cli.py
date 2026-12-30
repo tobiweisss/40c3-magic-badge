@@ -69,8 +69,6 @@ def test_falls_back_to_bluetooth(no_badge, monkeypatch):
 
 
 def test_mistakes_are_explained(tmp_path):
-    with pytest.raises(SystemExit, match="badge life gun"):
-        cli.main(["--pattern", "gun"])
     with pytest.raises(SystemExit, match="400 frames|does not|bytes"):
         cli.main(["life", "--seed", "3", "-F", "200", "-r", "-n"])
     for content in ("[]", "{", '{"blocks": 3}', '{"blocks": ["x"]}'):

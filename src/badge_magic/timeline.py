@@ -25,7 +25,7 @@ the next block's start and leads into it; the transitions lead from the previous
 the previous end, or with "show": "next" the next start; Game of Life with "start": "previous" goes on
 from the previous end. The timeline loops, so the block after the last one is the first. Bindings may
 chain, but a chain that goes round in a circle cannot be resolved: such a block gets a blank picture
-and its segment an "issue".
+and its block span an "issue".
 
 Games, effects, sand and snow, juggling and jumping texts play in a playing field: the display
 minus "margin" pixels on each side.

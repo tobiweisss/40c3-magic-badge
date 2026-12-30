@@ -1,4 +1,4 @@
-"""Clips that make their pictures by themselves: Matrix rain, a starfield, fireworks and an equalizer,
+"""Blocks that make their pictures by themselves: Matrix rain, a starfield, fireworks and an equalizer,
 and the eyes and animals of creatures.py.
 
 Every block loops without a jump. Drops, stars and rockets appear at random moments on a circle of

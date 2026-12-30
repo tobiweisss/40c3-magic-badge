@@ -201,9 +201,6 @@ def parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> None:
     argv = sys.argv[1:] if argv is None else argv
-    if any(arg.startswith("--pattern") for arg in argv):
-        raise SystemExit("--pattern is gone. Use: badge life, badge life gun, badge text TEXT --collapse sand, "
-                         "or badge show FILE. See badge --help.")  # fmt: skip
     args = parser().parse_args(argv)
     show = args.show(args)
     show["speed"] = args.speed or show.get("speed") or SPEED.get(args.command, 4)

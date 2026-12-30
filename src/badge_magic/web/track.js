@@ -7,26 +7,26 @@ export const WAITING_W = 110, MESSAGE_GAP = 10; // WAITING_W: a block whose fram
 export const GHOST_W = 120; // where a new block will go while the picker is open
 export const GUTTER = 96; // room on the left for the names of the look lanes
 
-/** Places on the track. `segments`: for each block its compiled segment ({start, length}), or null while its
+/** Places on the track. `spans`: for each block its block span ({start, length}), or null while its
  * frames are not computed; `messageStarts`: the first frames of the badge messages, which get a gap before them;
  * `ghostAt`: the place where the block picker will insert a block, if it is open.
  * Returns {fw, frames: left side of each frame, blocks: {left, right} of each block, ghost: {left, right} | null, end}. */
-export function layout(fw, segments, messageStarts, ghostAt) {
+export function layout(fw, spans, messageStarts, ghostAt) {
   const starts = new Set(messageStarts);
   const at = {fw, frames: [], blocks: [], ghost: null, end: GUTTER};
   const leaveRoom = i => { if (ghostAt === i) { at.ghost = {left: at.end, right: at.end + GHOST_W}; at.end += GHOST_W; } };
-  segments.forEach((seg, i) => {
+  spans.forEach((span, i) => {
     leaveRoom(i);
     const left = at.end;
-    if (!seg?.length) { at.end += WAITING_W; at.blocks[i] = {left, right: at.end}; return; }
-    for (let f = seg.start; f < seg.start + seg.length; f++) {
+    if (!span?.length) { at.end += WAITING_W; at.blocks[i] = {left, right: at.end}; return; }
+    for (let f = span.start; f < span.start + span.length; f++) {
       if (at.end > GUTTER && starts.has(f)) at.end += MESSAGE_GAP;
       at.frames[f] = at.end;
       at.end += fw;
     }
-    at.blocks[i] = {left: at.frames[seg.start], right: at.end};
+    at.blocks[i] = {left: at.frames[span.start], right: at.end};
   });
-  leaveRoom(segments.length);
+  leaveRoom(spans.length);
   return at;
 }
 

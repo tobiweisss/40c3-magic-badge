@@ -92,18 +92,6 @@ uv run badge text "Hello" --dry-run             # preview in the terminal, no up
 | `--address` | Bluetooth address of your badge | `$BADGE_ADDRESS`, else the first one found |
 | `-n`, `--dry-run` | | |
 
-The commands replace the former `--pattern` option:
-
-| Before | Now |
-| --- | --- |
-| `badge --pattern random` | `badge life` |
-| `badge --pattern gun` | `badge life gun` |
-| `badge --pattern sand --text "Hello"` | `badge text "Hello" --collapse sand` |
-| `badge --pattern sand --text "Hello" --rewind` | `badge text "Hello" --collapse sand --rise sand` |
-| `badge --pattern timeline --timeline FILE` | `badge show FILE` |
-
-`--hold` now counts frames instead of seconds.
-
 ## Good to know
 
 - **Bluetooth mode is short.** The badge is only visible for a few seconds after you press its button.
