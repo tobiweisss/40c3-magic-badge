@@ -7,7 +7,8 @@ from badge_magic import timeline as tl
 from badge_magic.games import ENDINGS
 from badge_magic.generators import GENERATORS
 from badge_magic.patterns import GOSPER_GUN
-from badge_magic.protocol import H, MAX_BYTES, W
+from badge_magic.picture import H, W
+from badge_magic.protocol import MAX_BYTES
 from badge_magic.show import compile_show
 
 
@@ -115,13 +116,6 @@ def test_random_pictures():
     assert sum(r.count("1") for r in lively["rows"]) > 0
     assert catalogue.random_picture(0.25, lively["seed"]) == lively  # its seed makes it again
     assert catalogue.random_picture(0.3, "hello")["seed"] == "hello"
-
-
-def test_seeds():
-    assert catalogue.seed_from("42") == 42 and catalogue.seed_from("-1") == 2**32 - 1
-    assert catalogue.seed_from("abc") == catalogue.seed_from("abc") != catalogue.seed_from("abd")
-    for odd in ("--5", "²", "1.5", "♥", "9" * 5000):
-        assert 0 <= catalogue.seed_from(odd) < 2**32
 
 
 def test_stamps_are_rectangles():

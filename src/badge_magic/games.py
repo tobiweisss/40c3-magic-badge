@@ -12,7 +12,8 @@ The same seed always plays the same game.
 import random
 from collections import deque
 
-from .protocol import H, W, Grid
+from .picture import H, W, Grid, on_display
+from .seeds import rng as seeded
 
 Cell = tuple[int, int]
 
@@ -21,17 +22,9 @@ LOSERS = ("random", "left", "right")
 MIN_BLINK = 4  # frames in which the loser blinks, at least
 
 
-def _canvas(cells: list[Cell], inset: int) -> Grid:
-    grid = [[0] * W for _ in range(H)]
-    for x, y in cells:
-        if 0 <= x < W - 2 * inset and 0 <= y < H - 2 * inset:
-            grid[y + inset][x + inset] = 1
-    return grid
-
-
 def _blinking(still: list[Cell], loser: list[Cell], count: int, inset: int) -> list[Grid]:
     """`count` frames in which the loser blinks: first gone, then back, and so on."""
-    return [_canvas(still + ([] if k % 2 == 0 else loser), inset) for k in range(count)]
+    return [on_display(still + ([] if k % 2 == 0 else loser), inset) for k in range(count)]
 
 
 # ---------------------------------------------------------------- pong
@@ -41,7 +34,7 @@ class _Pong:
     def __init__(self, w: int, h: int, paddle: int, seed, fail: tuple[str, int] | None, start: int | None = None,
                  aims: tuple[int, ...] | None = None):  # fmt: skip
         self.w, self.h, self.p = w, h, paddle
-        self.rng = random.Random(f"pong {seed}")
+        self.rng = seeded(seed, "pong")
         self.fail = fail  # (side, number of the approach to that side that it misses)
         self.aims = aims  # where the paddles hit the ball, in turn; without, at random
         self.x, self.y = w // 2 if start is None else start, h // 2
@@ -163,11 +156,11 @@ def pong(c: dict, length: int, every: int, inset: int, *, paddle: int, net: bool
     fallback = (0, 0, w // 2, loser if loser != "random" else first.side(), 1)  # too short: the first approach misses
     for *_, start, loser, approach in [*sorted(misses, reverse=True), fallback]:
         game = _Pong(w, h, paddle, seed, (loser, approach), start)
-        frames = [_canvas(game.cells(net), inset)]
+        frames = [on_display(game.cells(net), inset)]
         while not game.gone():
             for _ in range(every):
                 game.step()
-            frames.append(_canvas(game.cells(net), inset))
+            frames.append(on_display(game.cells(net), inset))
         if game.clean:
             break
     still = [cell for cell in game.cells(net, ball=False) if cell not in game.paddle(loser)]
@@ -195,7 +188,7 @@ def _pong_cycle(w: int, h: int, paddle: int, aims: tuple[int, ...], every: int, 
 def _pong_loop(w: int, h: int, paddle: int, seed, length: int, every: int, inset: int, net: bool) -> list[Grid]:
     """A rally that never ends: a cycle repeated as often as it fits into `length`, so the clip loops seamlessly.
     The seed picks the pattern of hits; of the patterns tried, the one that fits `length` best."""
-    rng = random.Random(f"pong loop {seed}")
+    rng = seeded(seed, "pong loop")
     tries = [tuple(rng.randrange(paddle) for _ in range(rng.choice((1, 2, 3, 4)))) for _ in range(24)]
     found: dict[str, tuple[int, list[list[Cell]]]] = {}
     for aims in tries:
@@ -213,7 +206,7 @@ def _pong_loop(w: int, h: int, paddle: int, seed, length: int, every: int, inset
             for _ in range(every):
                 game.step()
         best = 0, pictures
-    return [_canvas(picture, inset) for picture in best[1]]
+    return [on_display(picture, inset) for picture in best[1]]
 
 
 # ---------------------------------------------------------------- snake
@@ -377,16 +370,16 @@ def snake(c: dict, length: int, every: int, inset: int, *, start_length: int) ->
 
     def play(give_up: tuple[int, tuple[int, int]] | None) -> list[Grid]:
         """Frames of the game. At step give_up[0], the snake turns to give_up[1] and goes straight on until it crashes."""
-        rng = random.Random(f"snake {seed}")
+        rng = seeded(seed, "snake")
         game = _Snake(w, h, start_length, rng)
-        frames, steps = [_canvas(game.cells(), inset)], 0
+        frames, steps = [on_display(game.cells(), inset)], 0
         while len(frames) < length or give_up is not None and not game.crashed:
             for _ in range(every):
                 game.step(None if give_up is None or steps < give_up[0] else give_up[1] if steps == give_up[0] else game.heading)
                 steps += 1
                 if game.crashed:
                     break
-            frames.append(_canvas(game.cells(), inset))
+            frames.append(on_display(game.cells(), inset))
             if game.crashed:
                 rest = length - len(frames)  # usually at least MIN_BLINK; less if the crash came a step late
                 blink = _blinking(game.cells(snake=False), list(game.body), rest if give_up is not None and rest >= 2 else MIN_BLINK, inset)
@@ -394,7 +387,7 @@ def snake(c: dict, length: int, every: int, inset: int, *, start_length: int) ->
                 if give_up is not None:
                     return frames
                 game = _Snake(w, h, start_length, rng)  # stuck by itself: a new game
-                frames.append(_canvas(game.cells(), inset))
+                frames.append(on_display(game.cells(), inset))
         return frames[:length]
 
     if not fails:
@@ -404,7 +397,7 @@ def snake(c: dict, length: int, every: int, inset: int, *, start_length: int) ->
     def fits(crash: int) -> bool:
         return (crash + every - 1) // every + 1 + MIN_BLINK <= length
 
-    rng = random.Random(f"snake {seed}")
+    rng = seeded(seed, "snake")
     game = _Snake(w, h, start_length, rng)
     heading = game.heading  # too short a clip: crash as soon as possible
     first = min(_MOVES, key=lambda m: _straight(game, m) if m != (-heading[0], -heading[1]) else W * H)

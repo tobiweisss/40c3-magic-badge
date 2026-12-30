@@ -4,7 +4,7 @@ import pytest
 from badge_magic import effects as fx
 from badge_magic import timeline as tl
 from badge_magic.font import FONTS, render_letters
-from badge_magic.protocol import H, W
+from badge_magic.picture import H, W
 from badge_magic.show import compile_show
 
 BLANK = [[0] * W for _ in range(H)]

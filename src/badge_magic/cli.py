@@ -10,7 +10,8 @@ from . import timeline as tl
 from .effects import BORDER_DIRECTIONS, BORDER_PRESETS, BORDER_SIDES, BORDERS, INVERSIONS, MATERIALS, OUTLINES
 from .font import FONTS
 from .patterns import GOSPER_GUN, SCENES, lively_seed, random_grid
-from .protocol import BRIGHTNESS, H, W, Grid
+from .picture import H, W, Grid, to_rows
+from .protocol import BRIGHTNESS
 from .show import compile_show
 from .uploader import CONNECTIONS, UploadError, upload_to_badge
 
@@ -57,7 +58,7 @@ def life_show(args) -> dict:
         print(f"Random start: --seed {seed} --density {args.density} shows it again")
         grid = random_grid(args.density, seed)
     if args.start not in SCENES:
-        clip |= {"start": "own", "grid": ["".join(map(str, row)) for row in grid]}
+        clip |= {"start": "own", "grid": to_rows(grid)}
     return {"timeline": {"blocks": [clip | {"generations": args.frames or frames}]}}
 
 

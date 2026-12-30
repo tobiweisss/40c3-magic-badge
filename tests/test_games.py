@@ -2,7 +2,7 @@ import random
 
 import pytest
 from badge_magic import games
-from badge_magic.protocol import H, W
+from badge_magic.picture import H, W
 from badge_magic.show import compile_show
 from badge_magic.timeline import compile_timeline
 

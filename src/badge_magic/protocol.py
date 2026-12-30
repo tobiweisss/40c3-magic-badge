@@ -11,7 +11,8 @@ from datetime import datetime
 
 from bleak import BleakClient, BleakScanner
 
-W, H = 44, 11
+from .picture import H, W, Grid
+
 FRAME_W = 48
 MAX_BYTES = 8192
 MAX_MESSAGES = 8
@@ -34,7 +35,6 @@ BRIGHTNESS = {25: 0x30, 50: 0x20, 75: 0x10, 100: 0x00}
 # Approximate animation fps per speed 1..8 for 48 px frames (lednamebadge docs).
 ANIMATION_FPS = (1.2, 1.3, 2.0, 2.4, 2.8, 4.5, 7.5, 15.0)
 
-Grid = list[list[int]]
 log = logging.getLogger("badge")
 
 

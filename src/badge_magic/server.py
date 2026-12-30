@@ -16,6 +16,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from . import catalogue, samples
+from .picture import to_rows
 from .show import compile_show
 from .timeline import TooLong, text_picture
 from .uploader import UploadError, find_badges, upload_to_badge
@@ -101,7 +102,7 @@ def text_image(body: dict):
         g = text_picture(body)
     except ValueError as e:
         raise HTTPException(400, str(e)) from e
-    return {"rows": ["".join(map(str, r)) for r in g]}
+    return {"rows": to_rows(g)}
 
 
 @app.websocket("/api/ws")

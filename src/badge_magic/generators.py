@@ -16,14 +16,15 @@ import random
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
-from .creatures import CREATURE_OPTIONS, CREATURES
-from .protocol import H, W, Grid
+from .creatures import CREATURE_OPTIONS, CREATURES, TEMPO
+from .picture import H, W, Grid, on_display
+from .seeds import rng as seeded
 
 Cell = tuple[int, int]
 
 GENERATORS = ("matrix", "starfield", "fireworks", "equalizer", *CREATURES)
 _AMOUNTS = ("few", "medium", "many")
-_TEMPOS = ("slow", "medium", "fast")
+_TEMPOS = tuple(TEMPO)
 # Sizes of the bursts of fireworks: each rocket takes one of them
 _BURSTS = {"small": ("small",), "medium": ("medium",), "large": ("large",), "small_medium": ("small", "medium"),
            "medium_large": ("medium", "large"), "mixed": ("small", "medium", "large")}  # fmt: skip
@@ -37,7 +38,7 @@ GENERATOR_OPTIONS = {
     **CREATURE_OPTIONS,
 }  # fmt: skip
 _AMOUNT = {"few": 0.5, "medium": 1.0, "many": 2.0}
-_TEMPO = {"slow": 0.5, "medium": 1.0, "fast": 2.0}
+_TEMPO = TEMPO
 
 
 def options(c: dict, kind: str) -> dict[str, str]:
@@ -214,11 +215,5 @@ def generate(c: dict, length: int, inset: int) -> list[Grid]:
     if kind not in GENERATORS:
         raise ValueError(f"unknown effect {kind!r}")
     w, h = W - 2 * inset, H - 2 * inset
-    rng = random.Random(f"{kind} {c.get('seed', '')}")
-    frames = []
-    for cells in _MAKE[kind](length, w, h, rng, options(c, kind)):
-        grid = [[0] * W for _ in range(H)]
-        for x, y in cells:
-            grid[y + inset][x + inset] = 1
-        frames.append(grid)
-    return frames
+    rng = seeded(c.get("seed"), kind)
+    return [on_display(cells, inset) for cells in _MAKE[kind](length, w, h, rng, options(c, kind))]

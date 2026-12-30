@@ -2,7 +2,7 @@ import random
 
 import pytest
 from badge_magic import patterns
-from badge_magic.protocol import H, W
+from badge_magic.picture import H, W
 from badge_magic.timeline import compile_timeline
 
 

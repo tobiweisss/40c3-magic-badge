@@ -4,9 +4,9 @@ from functools import lru_cache
 
 from .catalogue import BLOCK_DEFAULTS, PICKER, random_picture
 from .patterns import GOSPER_GUN, SCENES
-from .protocol import H, W, Grid
+from .picture import H, W, Grid, from_rows, to_rows
 from .show import compile_show
-from .timeline import CHANGES, _grid
+from .timeline import CHANGES
 
 
 def _text(text: str, **settings) -> dict:
@@ -61,7 +61,7 @@ READY_MADE = [
 
 
 def _rows(frames: list[Grid]) -> list[list[str]]:
-    return [["".join(map(str, row)) for row in f] for f in frames]
+    return [to_rows(f) for f in frames]
 
 
 def ready_made() -> list[dict]:
@@ -94,7 +94,7 @@ def _frames(*blocks: dict) -> list[Grid]:
 def previews(before=None, after=None) -> list[list[list[str]]]:
     """Frames of every entry of the picker between two pictures; without them, or if they are blank or
     the same, between two words."""
-    before, after = (tuple(p) if p and any("1" in "".join(map(str, row)) for row in _grid(p)) else None for p in (before, after))
+    before, after = (tuple(p) if p and any(map(any, from_rows(p))) else None for p in (before, after))
     return _previews(before, after if after != before else None)
 
 

@@ -63,12 +63,12 @@ from typing import NamedTuple
 
 from . import effects, games, generators
 from .effects import (
-    BORDER_DIRECTIONS, BORDER_PRESETS, BORDER_SIDES, BORDERS, INVERSIONS, MATERIALS, OUTLINES, Border, Inversion, Pixels, join,
-    shifted, to_grid,
+    BORDER_DIRECTIONS, BORDER_PRESETS, BORDER_SIDES, BORDERS, INVERSIONS, MATERIALS, OUTLINES, Border, Inversion, join,
 )  # fmt: skip
 from .font import FONTS, render_letters
 from .patterns import SCENES, life_step, scene
-from .protocol import H, W, Grid
+from .picture import H, W, Grid, Pixels, blank, from_rows, shifted, to_grid, to_rows
+from .seeds import rng as seeded
 
 MAX_BLOCKS = 60
 MAX_TOTAL_FRAMES = 400  # generous editing limit; the badge itself plays fewer
@@ -153,10 +153,6 @@ TRANSITION_OPTIONS = {
 }
 
 
-def blank() -> Grid:
-    return [[0] * W for _ in range(H)]
-
-
 def _int(d: dict, key: str, default: int, lo: int, hi: int) -> int:
     try:
         v = int(d.get(key, default))
@@ -183,23 +179,6 @@ def _float(d: dict, key: str, default: float, lo: float, hi: float) -> float:
     return max(lo, min(hi, v))
 
 
-def seed_from(text) -> int:
-    """A seed from what was typed: a number as it is, other text hashed."""
-    s = str(text).strip()
-    try:
-        return int(s) % 2**32
-    except ValueError:
-        h = 2166136261
-        for ch in s:
-            h = ((h ^ ord(ch)) * 16777619) % 2**32
-        return h
-
-
-def seed_of(d: dict) -> int:
-    seed = d.get("seed")
-    return 1 if seed is None or not str(seed).strip() else seed_from(seed)
-
-
 def _choice(d: dict, key: str, options: tuple[str, ...]) -> str | None:
     """One of the options, or None if it is not set."""
     value = d.get(key) or "none"
@@ -216,14 +195,6 @@ def _options(d: dict, known: dict[str, tuple[str, tuple[str, ...]]]) -> dict[str
         if options[key] not in choices:
             raise ValueError(f"unknown {key} {options[key]!r}")
     return options
-
-
-def _grid(rows) -> Grid:
-    if not isinstance(rows, list) or len(rows) != H or any(
-        not isinstance(r, str) or len(r) != W or set(r) - {"0", "1"} for r in rows
-    ):
-        raise ValueError(f"a frame must be {H} strings of {W} '0'/'1'")
-    return [[int(c) for c in r] for r in rows]
 
 
 # ---------------------------------------------------------------- text
@@ -315,7 +286,7 @@ def _text_block(c: dict, margin: int) -> list[Grid]:
                 high = None if c.get("wave_height") in (None, "") else _int(c, "wave_height", 2, *RANGES["wave_height"])
                 length, every = _int(c, "wave_length", 30, *RANGES["wave_length"]), _int(c, "wave_every", 12, *RANGES["wave_every"])
                 return effects.wave(ls, hold, move, inset, high, length, every, from_right)
-            return effects.pixels(ls, hold, move, inset, random.Random(seed_of(c)))
+            return effects.pixels(ls, hold, move, inset, seeded(c.get("seed")))
 
         both = [moved(ls) for ls in letters]
         pictures = [both[turn(i)][i] for i in range(hold + move)]
@@ -324,7 +295,7 @@ def _text_block(c: dict, margin: int) -> list[Grid]:
         pictures = [effects.outline(p, style, i, len(pictures), blink) for i, p in enumerate(pictures)]
     if motion == "glitch":
         changes = [i for i in range(1, len(pictures)) if turn(i) != turn(i - 1)]
-        pictures = effects.glitch(pictures, _int(c, "glitch_every", 10, *RANGES["glitch_every"]), options["glitch_strength"], random.Random(seed_of(c)), changes)
+        pictures = effects.glitch(pictures, _int(c, "glitch_every", 10, *RANGES["glitch_every"]), options["glitch_strength"], seeded(c.get("seed")), changes)
     return [to_grid(p) for p in pictures]
 
 
@@ -350,7 +321,7 @@ def _life_block(c: dict, previous: Grid | None) -> list[Grid]:
     if start in SCENES:
         grid, wrap = scene(start), True
     else:
-        grid = previous if from_previous else _grid(c.get("grid", ["0" * W] * H))
+        grid = previous if from_previous else from_rows(c.get("grid", ["0" * W] * H))
         if not wrap:
             p = 60  # hidden border so patterns can leave the view
             side, above = [0] * p, [[0] * (W + 2 * p)] * p
@@ -423,7 +394,7 @@ def transition(t: dict, a: Grid, b: Grid, inset: int = 0) -> list[Grid]:
     if direction not in DIRECTIONS:
         raise ValueError(f"unknown direction {direction!r}")
     options = _options(t, TRANSITION_OPTIONS.get(kind, {}))  # the settings besides frames, direction and seed
-    rng = random.Random(seed_of(t))
+    rng = seeded(t.get("seed"))
     if kind == "grains":
         rises, start = options["way"] == "rises", options["start"]
         if rises:  # what appears first is what would fall last
@@ -848,7 +819,7 @@ class _Compiler:
             drawn = b.get("frames") or []
             if not isinstance(drawn, list):
                 raise ValueError(f"block {i + 1}: frames must be a list")
-            out = [_grid(f) for f in drawn[:MAX_TOTAL_FRAMES]] or [blank()]
+            out = [from_rows(f) for f in drawn[:MAX_TOTAL_FRAMES]] or [blank()]
         self.bodies[key] = out
         return out
 
@@ -872,7 +843,7 @@ def _segments(compiler: _Compiler, bodies: list[list[Grid]], spans, issues: dict
         previous, following = needs(compiler.blocks[i])
         seg = {"index": i, "type": compiler.blocks[i]["type"], "start": start, "length": length,
                "needs": [side for side, needed in (("previous", previous), ("next", following)) if needed],
-               "last": ["".join(map(str, row)) for row in frames[-1]]}  # fmt: skip
+               "last": to_rows(frames[-1])}  # fmt: skip
         if i in issues:
             seg["issue"] = issues[i]
         out.append(seg)

@@ -2,7 +2,8 @@
 
 import random
 
-from .protocol import H, W, Grid
+from .picture import H, W, Grid
+from .seeds import rng as seeded
 
 GOSPER_GUN = [
     (24, 0), (22, 1), (24, 1), (12, 2), (13, 2), (20, 2), (21, 2), (34, 2), (35, 2),
@@ -75,9 +76,9 @@ def bits_step(rows: tuple[int, ...], w: int) -> tuple[int, ...]:
     return tuple(out)
 
 
-def random_grid(density: float, seed: int) -> Grid:
+def random_grid(density: float, seed) -> Grid:
     """The start picture for a seed."""
-    rng = random.Random(seed)
+    rng = seeded(seed)
     return [[int(rng.random() < density) for _ in range(W)] for _ in range(H)]
 
 

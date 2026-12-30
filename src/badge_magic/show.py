@@ -16,6 +16,7 @@ that is too long; `payload` raises them.
 
 from dataclasses import dataclass, field
 
+from .picture import to_rows
 from .protocol import (
     ANIMATION_FPS, BRIGHTNESS, MAX_ANIMATION_FRAMES, MAX_BYTES, MAX_MESSAGES, Grid, Message, build_payload, payload_size,
 )  # fmt: skip
@@ -69,7 +70,7 @@ class CompiledShow:
     def to_json(self) -> dict:
         """What the web app shows: frames as rows of '0'/'1', segments, badge messages, memory use and problems."""
         return {
-            "frames": [["".join(map(str, row)) for row in f] for f in self.frames],
+            "frames": [to_rows(f) for f in self.frames],
             "segments": self.segments,
             "parts": [p.to_json() for p in self.parts],
             "bytes": self.bytes,

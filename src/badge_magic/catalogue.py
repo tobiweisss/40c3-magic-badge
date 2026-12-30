@@ -12,12 +12,13 @@ from .font import FONTS
 from .games import ENDINGS, LOSERS
 from .generators import GENERATOR_OPTIONS, GENERATORS
 from .patterns import GOSPER_GUN, SCENES, lively_seed, random_grid
+from .picture import to_rows
 from .protocol import (
     ANIMATION_FPS, BRIGHTNESS, FRAME_W, H, MAX_ANIMATION_FRAMES, MAX_BYTES, MAX_MESSAGES, W, animation_frames_that_fit,
 )  # fmt: skip
 from .timeline import (
     BLOCK_TYPES, CHANGES, CONTENT_TYPES, DEFAULT_TRANSITION_FRAMES, FORMER_TYPES, LANES, LOOK_DEFAULTS, MAX_BLOCKS,
-    MAX_TEXT, RANGES, SECOND_TEXTS, TEXT_MOTIONS, TEXT_OPTIONS, TRANSITION_OPTIONS, TRANSITIONS, seed_from,
+    MAX_TEXT, RANGES, SECOND_TEXTS, TEXT_MOTIONS, TEXT_OPTIONS, TRANSITION_OPTIONS, TRANSITIONS,
 )  # fmt: skip
 
 # type -> (name, description)
@@ -307,8 +308,7 @@ def random_picture(density: float, seed: str = "") -> dict:
     density = max(lo, min(hi, float(density)))
     if not str(seed).strip():
         seed = lively_seed(density)
-    grid = random_grid(density, seed_from(seed))
-    return {"rows": ["".join(map(str, row)) for row in grid], "seed": str(seed).strip()}
+    return {"rows": to_rows(random_grid(density, seed)), "seed": str(seed).strip()}
 
 
 def check() -> list[str]:

@@ -3,7 +3,7 @@ import itertools
 import pytest
 from badge_magic import creatures
 from badge_magic import generators as gen
-from badge_magic.protocol import H, W
+from badge_magic.picture import H, W
 from badge_magic.timeline import _remembered_block, compile_timeline
 
 

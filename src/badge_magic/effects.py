@@ -9,9 +9,8 @@ import random
 from collections.abc import Callable
 from typing import NamedTuple
 
-from .protocol import H, W, Grid
+from .picture import H, W, Grid, Pixels, blank, in_field, on_display, shifted, to_grid, to_pixels
 
-Pixels = set[tuple[int, int]]
 
 BORDERS = ("solid", "dashes", "blink")
 # Names for certain moving dashes; settings of the look take precedence.
@@ -23,18 +22,6 @@ BORDER_SIDES = ("top", "bottom", "left", "right")  # that solid and blinking bor
 BORDER_DIRECTIONS = ("clockwise", "counterclockwise")
 OUTLINES = ("solid", "ants", "blink")
 INVERSIONS = ("solid", "blink", "wipe")
-
-
-def to_pixels(grid: Grid) -> Pixels:
-    return {(x, y) for y, row in enumerate(grid) for x, v in enumerate(row) if v}
-
-
-def to_grid(pixels: Pixels) -> Grid:
-    return [[int((x, y) in pixels) for x in range(W)] for y in range(H)]
-
-
-def shifted(pixels: Pixels, dx: int, dy: int = 0) -> Pixels:
-    return {(x + dx, y + dy) for x, y in pixels}
 
 
 def join(parts) -> Pixels:
@@ -491,13 +478,6 @@ def _hopping_change(
     return pictures
 
 
-def _inside(grid: Grid, inset: int) -> Pixels:
-    """What a border of `inset` pixels leaves of a picture, with (0, 0) as its corner."""
-    return {
-        (x - inset, y - inset) for x, y in to_pixels(grid) if inset <= x < W - inset and inset <= y < H - inset
-    }
-
-
 def collapse(
     material: str, a: Grid, n: int, rng: random.Random, inset: int = 0, wind: int = 0, start: str = "auto", stays: float = 0.35
 ) -> list[Grid]:
@@ -506,19 +486,19 @@ def collapse(
     `wind` blows to the left (-1) or right (1), `start` is the side that falls first ("auto": as usual for the
     material), and `stays` is the share that is left of a material that melts.
     """
-    picture = _inside(a, inset)
+    picture = in_field(a, inset)
     if not picture:
         return [to_grid(set())]
     grains = MATERIALS[material]
     start = grains.first if start == "auto" else start
     pictures = _crumble(picture, n, W - 2 * inset, H - 2 * inset, rng, grains, wind, start, stays)
-    return [to_grid(shifted(p, inset, inset)) for p in pictures]
+    return [on_display(p, inset) for p in pictures]
 
 
 def juggle(a: Grid, b: Grid, n: int, rng: random.Random, inset: int = 0, **options) -> list[Grid]:
     """n frames in which the pixels of `a` hop to their places in `b`; those that have a place already hop there."""
-    pictures = _hopping_change(_inside(a, inset), _inside(b, inset), n, W - 2 * inset, rng, **options)
-    return [to_grid(shifted(p, inset, inset)) for p in pictures]
+    pictures = _hopping_change(in_field(a, inset), in_field(b, inset), n, W - 2 * inset, rng, **options)
+    return [on_display(p, inset) for p in pictures]
 
 
 # ---------------------------------------------------------------- layers
@@ -600,7 +580,7 @@ def with_border(grid: Grid, border: Border, frame: int, frames: int) -> Grid:
 
 def blinked(grid: Grid, every: int, frame: int, frames: int) -> Grid:
     """Dark about every `every` frames, a whole number of times per run of frames."""
-    return [[0] * W for _ in range(H)] if _blink(frame, frames, every) else grid
+    return blank() if _blink(frame, frames, every) else grid
 
 
 def inverted(grid: Grid, inversion: Inversion, frame: int, frames: int) -> Grid:
