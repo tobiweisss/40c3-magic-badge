@@ -8,6 +8,7 @@ every option has a label, so the two cannot drift apart.
 import itertools
 
 from . import showfile
+from .kinds import KINDS
 from .settings import BORDER_DIRECTIONS, BORDER_PRESETS, BORDER_SIDES, BORDERS, INVERSIONS, LANES, look_defaults
 from .font import FONTS
 from .games import ENDINGS, LOSERS
@@ -18,21 +19,11 @@ from .protocol import (
     ANIMATION_FPS, BRIGHTNESS, FRAME_W, H, MAX_ANIMATION_FRAMES, MAX_BYTES, MAX_MESSAGES, W, animation_frames_that_fit,
 )  # fmt: skip
 from .settings import (
-    BLOCK_TYPES, CHANGES, CONTENT_TYPES, OUTLINES, LIFE_STARTS, MAX_BLOCKS, MAX_TEXT, RANGES, SECOND_TEXTS, TEXT_MOTIONS,
+    BLOCK_TYPES, CHANGES, OUTLINES, LIFE_STARTS, MAX_BLOCKS, MAX_TEXT, RANGES, SECOND_TEXTS, TEXT_MOTIONS,
     TEXT_OPTIONS, TRANSITION_OPTIONS, TRANSITIONS, AUTO_NUMBERS, editor_defaults, effect_defaults,
 )  # fmt: skip
 from .transitions import MATERIALS
 
-# type -> (name, description)
-CONTENT_INFO = {
-    "text": ("Text", "Stands still, scrolls, is typed, glitches, or its letters move."),
-    "drawing": ("Drawing", "Your own frames, drawn pixel by pixel."),
-    "life": ("Game of Life", "Cells live and die, from your picture or the one before."),
-    "hold": ("Pause", "Holds the picture before, or shows the one after."),
-    "pong": ("Pong", "A game of Pong that plays itself."),
-    "snake": ("Snake", "A snake that hunts for food by itself."),
-    "generator": ("Effect", "Matrix rain, fireworks, eyes, animals and more."),
-}
 # kind -> (name, description)
 GENERATOR_INFO = {
     "matrix": ("Matrix rain", "Drops of light run down the display."),
@@ -63,20 +54,6 @@ GENERATOR_OPTION_LABELS = {
     "facing": ("Direction", {"right": "To the right", "left": "To the left"}),
     "scenery": ("Scenery", {"on": "Shown", "off": "Hidden"}),
 }  # fmt: skip
-# type -> (name, description)
-TRANSITION_INFO = {
-    "wipe": ("Wipe", "The new picture wipes over the old one: with a plain edge, an arrow, or Pac-Man."),
-    "push": ("Push", "The old picture slides out, the new one slides in."),
-    "dissolve": ("Dissolve", "Random pixels switch over."),
-    "morph": ("Morph", "Lit pixels travel to their place in the new picture."),
-    "juggle": ("Juggle", "The pixels hop to their places in the new picture."),
-    "blinds": ("Blinds", "Horizontal or vertical stripes switch over."),
-    "iris": ("Iris", "A circle, diamond or rectangle opens to the new picture, or closes on the old one."),
-    "flash": ("Flash", "An inverted flash between the pictures."),
-    "glitch": ("Glitch", "The picture breaks up and comes back as the new one."),
-    "rain": ("Letter rain", "The letters of the new picture fall from above into their places."),
-    "grains": ("Sand and snow", "The picture before collapses into a pile, or the next one rises from it."),
-}
 # What the block picker offers, by group: block types with the settings that make them this entry. There is one
 # entry for all transitions; which one it is can be chosen afterwards.
 PICKER = [
@@ -97,8 +74,8 @@ def _group(kind: str) -> str:
 
 # Every block type: name, description, group and color.
 BLOCK_INFO = {
-    kind: {"name": name, "description": text, "group": _group(kind), "color": GROUP_COLORS[_group(kind)]}
-    for kind, (name, text) in (CONTENT_INFO | TRANSITION_INFO).items()
+    kind: {"name": k.name, "description": k.description, "group": _group(kind), "color": GROUP_COLORS[_group(kind)]}
+    for kind, k in KINDS.items()
 }
 _STRENGTHS = {"light": "Light", "medium": "Medium", "strong": "Strong"}
 _SIDES = {"auto": "Automatic", "top": "Top", "bottom": "Bottom", "left": "Left", "right": "Right", "middle": "Middle",
@@ -178,20 +155,12 @@ PAUSE_SHOW_LABELS = {"previous": "End of the previous block", "next": "Start of 
 
 
 BLOCK_DEFAULTS = editor_defaults()  # settings of a new block in the editor (without id)
-# When the frames of a block depend on its seed: if all settings of one of the cases are as here. (Game of Life
-# is missing: its seed makes the start picture, see random_picture.)
-RANDOM_WHEN = {
-    "text": [{"motion": "pixels"}, {"motion": "glitch"}],
-    "wipe": [{"edge": "soft"}],
-    "rain": [{"by": "grains"}, {"start": "random"}],
-    "generator": [{"effect": effect} for effect in GENERATORS if effect != "animals"] + [{"effect": "animals", "scenery": "on"}],
-} | {kind: [{}] for kind in ("pong", "snake", "dissolve", "juggle", "glitch", "grains")}  # fmt: skip
-# When a block takes the end of the block before, or the start of the block after (see needs() in timeline.py).
-NEEDS_WHEN = {
-    "previous": {kind: [{}] for kind in CHANGES}
-    | {"grains": [{"way": "falls"}], "hold": [{"show": "previous"}], "life": [{"start": "previous"}]},
-    "next": {kind: [{}] for kind in CHANGES} | {"grains": [{"way": "rises"}], "hold": [{"show": "next"}]},
-}
+# When the frames of a block depend on its seed, and when it takes the end of the block before or the start of
+# the block after: cases, by type (see kinds.py). Game of Life is missing from the first: its seed makes the start
+# picture, see random_picture.
+RANDOM_WHEN = {kind: list(k.random) for kind, k in KINDS.items() if k.random}
+NEEDS_WHEN = {side: {kind: list(getattr(k, side)) for kind, k in KINDS.items() if getattr(k, side)} for side in ("previous", "next")}
+OWN_SEED = [kind for kind, k in KINDS.items() if k.own_seed]  # a new block of these kinds gets a seed of its own
 LANE_DEFAULTS = look_defaults()  # settings of a new look segment, by lane (without its ends: the whole show)
 
 
@@ -250,6 +219,7 @@ def info() -> dict:
         "optionWhen": OPTION_WHEN,
         "needsWhen": NEEDS_WHEN,
         "randomWhen": RANDOM_WHEN,
+        "ownSeed": OWN_SEED,
         "transitionOptionLabels": TRANSITION_OPTION_LABELS,
         "riseOptionLabels": RISE_OPTION_LABELS,
         "blockInfo": BLOCK_INFO,
@@ -300,7 +270,6 @@ def check() -> list[str]:
         ("second texts", {"none", *SECOND_TEXTS}, set(SECOND_TEXT_LABELS)),
         ("inversions", set(INVERSIONS), set(INVERSION_LABELS)),
         ("motions", set(TEXT_MOTIONS), set(MOTION_LABELS)),
-        ("transitions", set(TRANSITIONS), set(TRANSITION_INFO)),
         ("lanes", set(LANES), set(LANE_LABELS) & set(LANE_DEFAULTS)),
         ("picker", {*BLOCK_TYPES} - {*CHANGES} | {"wipe"}, {kind for _, entries in PICKER for kind, _ in entries}),
         ("picker effects", set(GENERATORS), {s["effect"] for _, entries in PICKER for kind, s in entries if kind == "generator"}),
@@ -311,7 +280,6 @@ def check() -> list[str]:
         ("losers", set(LOSERS), set(LOSER_LABELS)),
         ("group colors", {title for title, _ in PICKER}, set(GROUP_COLORS)),
         ("generators", set(GENERATORS), set(GENERATOR_INFO)),
-        ("content types", set(CONTENT_TYPES), set(CONTENT_INFO)),
         ("text options", set(TEXT_OPTIONS), set(TEXT_OPTION_LABELS)),
         ("block types", set(BLOCK_TYPES), set(BLOCK_INFO)),
         ("block defaults", set(BLOCK_TYPES), set(BLOCK_DEFAULTS)),

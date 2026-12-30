@@ -130,6 +130,7 @@ src/badge_magic/
   generators.py Matrix rain, starfield, fireworks, equalizer
   creatures.py  eyes, the Nyan cat and other animals
   settings.py   the settings of every block and look, parsing and opening a show
+  kinds.py      every kind of block: its name, which neighbours it takes, when its seed matters, how it draws
   timeline.py   resolves what each block takes from its neighbours: blocks and look lanes -> frames
   showfile.py   the show file shared by the web app and the command line, and its format version
   show.py       a show -> frames, badge messages and the exact payload

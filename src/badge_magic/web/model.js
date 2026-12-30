@@ -103,7 +103,7 @@ export function newBlock(type, settings = {}) {
   if (type === 'generator') Object.assign(b, {...INFO.effectDefaults[b.effect], ...settings}); // the settings of its effect
   if (type === 'drawing') b.frames = [blank()];
   if (type === 'life') b.grid = blank();
-  if (['pong', 'snake', 'generator'].includes(type) || isTransition(b)) b.seed = String(randSeed()); // every new one is different
+  if (INFO.ownSeed.includes(type)) b.seed = String(randSeed()); // every new one is different
   return b;
 }
 /** The border presets are certain dashes; the editor shows their settings. */

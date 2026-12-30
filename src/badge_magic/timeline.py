@@ -59,10 +59,10 @@ import json
 from dataclasses import dataclass
 from functools import lru_cache
 
-from . import games, generators, looks, text, transitions
-from .patterns import life_frames
-from .picture import Grid, blank, from_rows, to_rows
-from .settings import CHANGES, MAX_TOTAL_FRAMES, TRANSITIONS, parse_block, parse_show
+from . import looks, text, transitions
+from .kinds import KINDS, holds
+from .picture import Grid, blank, to_rows
+from .settings import MAX_TOTAL_FRAMES, TRANSITIONS, parse_block, parse_show
 
 
 def transition(t: dict, a: Grid, b: Grid, margin: int = 0) -> list[Grid]:
@@ -85,10 +85,9 @@ def render(b: dict, a: Grid | None, z: Grid | None) -> list[Grid]:
 
     Every edit compiles the whole show again, so a block whose settings and neighbouring pictures have not
     changed is remembered. The frames must not be modified."""
-    if b["type"] == "hold":
-        return [a if a is not None else z] * b["frames"]
-    if b["type"] == "drawing":
-        return [from_rows(f) for f in b["frames"]]
+    kind = KINDS[b["type"]]
+    if not kind.remember:
+        return kind.draw(b, a, z, b.get("margin", 0))
     settings = json.dumps({k: v for k, v in b.items() if k != "new_message"}, sort_keys=True)
     return list(_remembered(settings, *(None if g is None else tuple(map(tuple, g)) for g in (a, z))))
 
@@ -97,19 +96,7 @@ def render(b: dict, a: Grid | None, z: Grid | None) -> list[Grid]:
 def _remembered(settings: str, a: tuple | None, z: tuple | None) -> list[Grid]:
     b = json.loads(settings)
     a, z = (None if g is None else [list(row) for row in g] for g in (a, z))
-    kind, margin = b["type"], b.get("margin", 0)
-    if kind == "text":
-        return text.frames(b, margin)
-    if kind == "life":
-        return life_frames(b, a)
-    if kind == "generator":
-        return generators.generate(b, b["length"], margin)
-    if kind == "pong":
-        return games.pong(b, b["length"], b["every"], margin, paddle=b["paddle"], net=b["net"])
-    if kind == "snake":
-        return games.snake(b, b["length"], b["every"], margin, start_length=b["start_length"])
-    # A collapse leaves its own pile behind, a rise begins with its own pile.
-    return transitions.transition(b, a if a is not None else blank(), z if z is not None else blank(), margin) or [a or z]
+    return KINDS[b["type"]].draw(b, a, z, b.get("margin", 0))
 
 
 # ---------------------------------------------------------------- compile
@@ -119,14 +106,8 @@ class _Circle(Exception):
 
 def needs(b: dict) -> tuple[bool, bool]:
     """Whether a block takes the previous block's end, and whether it takes the next block's start."""
-    kind = b["type"]
-    if kind == "grains":
-        return b["way"] == "falls", b["way"] == "rises"
-    if kind in CHANGES:
-        return True, True
-    if kind == "hold":
-        return b["show"] == "previous", b["show"] == "next"
-    return kind == "life" and b["start"] == "previous", False
+    kind = KINDS[b["type"]]
+    return holds(kind.previous, b), holds(kind.next, b)
 
 
 class TooLong(ValueError):
