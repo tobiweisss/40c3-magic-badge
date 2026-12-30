@@ -217,6 +217,13 @@ test('a look end at the edge of a deleted block keeps its place', () => {
   assert.deepEqual(M.segmentBounds(seg, blocks), {from: 1, to: 3});
 });
 
+test('a new generator block has only the settings of its effect', () => {
+  const own = b => Object.keys(b).filter(k => !(k in INFO.blockDefaults.generator) && !['id', 'type'].includes(k)).sort();
+  assert.deepEqual(own(M.newBlock('generator', {effect: 'eyes'})), Object.keys(INFO.generatorOptions.eyes).sort());
+  const saved = {show: {timeline: {blocks: [{...M.newBlock('generator'), ...Object.assign({}, ...Object.values(INFO.effectDefaults)), effect: 'eyes'}]}}};
+  assert.deepEqual(own(M.withoutOtherEffects(saved).show.timeline.blocks[0]), Object.keys(INFO.generatorOptions.eyes).sort());
+});
+
 test('opens a show as the server hands it over', () => {
   const timeline = {blocks: [{type: 'hold', frames: 3}], looks: {border: [{style: 'solid', from: {block: 0}}]}};
   const loaded = M.projectFrom({ledColor: null, show: {speed: 7, timeline}});

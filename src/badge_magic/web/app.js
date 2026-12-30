@@ -5,7 +5,7 @@
 import {
   INFO, W, H, init, blank, gw, toRows, fromRows, gridKey, uid, randSeed, isRandom,
   centerInto, rotateCW, isTransition, blockName, newBlock, newSegment, newProject,
-  showToJSON as showJSON, serialize as serializeProject, projectFrom, History, fpsAt, stepFrame, stepSpan,
+  showToJSON as showJSON, serialize as serializeProject, projectFrom, withoutOtherEffects, History, fpsAt, stepFrame, stepSpan,
   segmentBounds, coveredBlocks, edgeOf, removeBlock, optionMatters, flashFrames, lookSpan, endAtFrame, endMoved, freeFrames, withLength,
   removeBlocks, moveBlocks, copyBlocks, pasteBlocks, canSplit, splitBlock, conflicts, conflictFixes, applyFix, shortened, showFromJSON,
 } from './model.js';
@@ -23,6 +23,7 @@ const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const STORAGE_KEY = 'badge-studio-show';
 // The show saved before show files had a version; its show is of format 1. Read once, when there is no other.
 const OLD_STORAGE_KEY = 'badge-studio-project-v5';
+const UNREADABLE_KEY = 'badge-studio-show-unreadable'; // a saved show that could not be opened
 const ADDRESS_KEY = 'badge-studio-address'; // the Bluetooth badge that was used last
 const CONNECTION_KEY = 'badge-studio-connection'; // auto | usb | ble
 const FPS_KEY = 'badge-studio-fps'; // frames per second that the user timed on the badge, by speed
@@ -2125,14 +2126,21 @@ async function boot() {
   applyInfo(await api.info());
   $$('[data-info]').forEach(el => { el.textContent = INFO[el.dataset.info]; });
   [$('#showSpeed').min, $('#showSpeed').max] = RANGES.speed;
-  let saved = null;
+  let saved = null, unreadable = null;
   try {
     saved = localStorage.getItem(STORAGE_KEY);
     const old = saved ? null : localStorage.getItem(OLD_STORAGE_KEY);
     if (old) saved = JSON.stringify({...JSON.parse(old), version: 1});
-    state.project = saved ? projectFrom(await api.openFile(JSON.parse(saved))) : newProject();
-  } catch { state.project = newProject(); }
+    state.project = saved ? projectFrom(await api.openFile(withoutOtherEffects(JSON.parse(saved)))) : newProject();
+  } catch (err) {
+    state.project = newProject();
+    if (saved) { // kept, so that it is not overwritten by the new show
+      try { localStorage.setItem(UNREADABLE_KEY, saved); } catch { /* quota */ }
+      unreadable = err.message;
+    }
+  }
   if (!saved) $('#explainer').open = true;
+  if (unreadable) showStatus(`Your saved show could not be opened (${unreadable}). It is kept in this browser as “${UNREADABLE_KEY}”.`, 'error');
   plan = null;
   setupTimeline();
   setupEditor({

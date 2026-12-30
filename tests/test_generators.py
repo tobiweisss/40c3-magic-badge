@@ -99,12 +99,16 @@ def test_unknown_settings_are_refused(setting):
         frames(**setting)
 
 
-def test_settings_of_other_effects_do_not_make_it_again():
+def test_settings_of_other_effects_are_refused():
+    with pytest.raises(ValueError, match="unknown setting 'trail'"):  # one of the Matrix rain
+        frames(effect="equalizer", trail="long")
+
+
+def test_an_effect_is_remembered_between_compiles():
     block = {"effect": "equalizer", "seed": "remembered"}
     first = frames(**block)
     hits = _remembered.cache_info().hits
-    assert frames(**block, trail="long", motion="left") == first  # matrix and starfield settings
-    assert _remembered.cache_info().hits == hits + 1
+    assert frames(**block) == first and _remembered.cache_info().hits == hits + 1
 
 
 @pytest.mark.parametrize("tempo", ["slow", "medium", "fast"])

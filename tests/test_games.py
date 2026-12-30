@@ -234,7 +234,7 @@ def test_games_are_remembered_between_compiles():
     block = {"type": "snake", "seed": "remembered", "length": 40}
     first = frames(**block)
     hits = _remembered.cache_info().hits
-    again = frames(**block | {"transition": {"type": "cut"}, "invert": "none"})  # settings that do not change the game
+    again = frames(**block | {"seed": "remembered"})
     assert again == first and _remembered.cache_info().hits == hits + 1
     assert frames(**block | {"seed": "other"}) != first
 

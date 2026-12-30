@@ -84,7 +84,7 @@ def test_brightness_is_one_of_the_four_levels_of_the_badge():
 
 
 def test_a_setting_that_is_on_or_off_takes_no_text():
-    life = {"type": "life", "rows": ["0" * 44] * 11, "generations": 4}
+    life = {"type": "life", "grid": ["0" * 44] * 11, "generations": 4}
     for key in ("stop_on_repeat", "wrap"):
         with pytest.raises(ValueError, match=f"{key} must be true or false"):
             compile_show(show(life | {key: "false"}))

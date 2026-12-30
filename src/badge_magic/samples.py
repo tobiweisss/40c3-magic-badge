@@ -109,7 +109,9 @@ def _previews(before: tuple[str, ...] | None, after: tuple[str, ...] | None) -> 
     out = []
     for _, entries in PICKER:
         for kind, settings in entries:
-            block = BLOCK_DEFAULTS[kind] | {"type": kind, "seed": "1"} | settings | PREVIEW_SETTINGS.get(kind, {})
+            block = BLOCK_DEFAULTS[kind] | {"type": kind} | settings | PREVIEW_SETTINGS.get(kind, {})
+            if "seed" in block:
+                block["seed"] = "1"
             if kind == "drawing":
                 frames = _frames(block | {"frames": [FACE]})
             elif kind == "grains":  # both ways

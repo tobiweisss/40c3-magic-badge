@@ -104,6 +104,13 @@ def _missing(v) -> bool:
     return v is None or v == ""
 
 
+def only_known(d: dict, known, what: str = "setting") -> None:
+    """Raises for a key of d that is not known: a typo in a file is named instead of being ignored."""
+    unknown = [key for key in d if key not in known]
+    if unknown:
+        raise ValueError(f"unknown {what} {unknown[0]!r}")
+
+
 def number(d: dict, key: str, default, lo, hi, integer: bool = True):
     """A number clamped into lo..hi; missing or empty: the default."""
     v = d.get(key)
@@ -318,13 +325,15 @@ def settings_of(b: dict) -> dict:
 
 
 def editor_defaults() -> dict[str, dict]:
-    """Settings of a new block in the editor, by type (without id). A generator has those of all effects."""
-    out = {}
-    for kind, known in SETTINGS.items():
-        if kind == "generator":
-            known = known | {k: s for options in EFFECT_SETTINGS.values() for k, s in options.items()}
-        out[kind] = {key: s.first() if s.new is SAME else s.new for key, s in (_ALL | known).items() if s.new is not OMIT}
-    return out
+    """Settings of a new block in the editor, by type (without id). A generator's are without the settings of
+    its effect: the editor adds those of the chosen effect (see effect_defaults)."""
+    return {kind: {key: s.first() if s.new is SAME else s.new for key, s in (_ALL | known).items() if s.new is not OMIT}
+            for kind, known in SETTINGS.items()}  # fmt: skip
+
+
+def effect_defaults() -> dict[str, dict]:
+    """The settings of each generator effect for a new block of it, by effect."""
+    return {effect: {key: s.first() for key, s in known.items()} for effect, known in EFFECT_SETTINGS.items()}
 
 
 # ---------------------------------------------------------------- the settings of look segments
@@ -361,6 +370,7 @@ def _anchor(seg: dict, key: str, blocks: int) -> dict | None:
         return None
     if not isinstance(where, dict):
         raise ValueError(f"a look segment's {key} must be an object")
+    only_known(where, ("block", "edge", "offset", "keep"), f"entry of {key}")  # keep: the editor's, for dragging
     i = number(where, "block", -1, -1, blocks)
     if not 0 <= i < blocks:  # the editor leaves such an end out when it opens the show
         raise ValueError(f"a look segment's {key} must name one of the {blocks} blocks")
@@ -373,6 +383,7 @@ def parse_look(lane: str, seg, blocks: int) -> dict:
     if not isinstance(seg, dict):
         raise ValueError(f"the {lane} lane must be a list of segments")
     known = LOOK_SETTINGS[lane]
+    only_known(seg, (*known, "from", "to"))
     if lane == "border":  # a preset's settings are the defaults of its style
         seg = BORDER_PRESETS.get(known["style"].parse(seg, "style"), {}) | seg
     return {key: s.parse(seg, key) for key, s in known.items()} | {key: _anchor(seg, key, blocks) for key in ("from", "to")}
@@ -404,26 +415,31 @@ def parse_block(b, number: int | None = None) -> dict:
     if not isinstance(b, dict) or b.get("type") not in BLOCK_TYPES:
         raise ValueError(f"{where}unknown type")
     try:
-        return {"type": b["type"]} | {key: s.parse(b, key) for key, s in settings_of(b).items()}
+        known = settings_of(b)
+        only_known(b, (*known, "type", "id"))  # id: the editor's name of the block
+        return {"type": b["type"]} | {key: s.parse(b, key) for key, s in known.items()}
     except ValueError as e:
         raise ValueError(f"{where}{e}") from None
 
 
-def parse_blocks(blocks) -> list[dict]:
-    if not isinstance(blocks, list) or not 1 <= len(blocks) <= MAX_BLOCKS:
+def parse_blocks(blocks, empty: bool = False) -> list[dict]:
+    if not isinstance(blocks, list) or not (0 if empty else 1) <= len(blocks) <= MAX_BLOCKS:
         raise ValueError(f"a timeline needs 1..{MAX_BLOCKS} blocks")
     return [parse_block(b, i) for i, b in enumerate(blocks, 1)]
 
 
-def parse_show(show) -> dict:
-    """A show with its playback settings, blocks and looks checked."""
+def parse_show(show, empty: bool = False) -> dict:
+    """A show with its playback settings, blocks and looks checked. With `empty`, it may have no blocks (the
+    editor saves such a show; it cannot be played)."""
     if not isinstance(show, dict) or not isinstance(show.get("timeline"), dict):
         raise ValueError("a show needs a timeline")
+    only_known(show, ("speed", "brightness", "messages", "timeline"), "show setting")
+    only_known(show["timeline"], ("blocks", "looks"), "part of the timeline")
     brightness = show.get("brightness", 100)
     if brightness not in BRIGHTNESS or isinstance(brightness, bool):
         raise ValueError(f"brightness must be one of {', '.join(map(str, BRIGHTNESS))}")
     timeline = show["timeline"]
-    blocks = parse_blocks(timeline.get("blocks"))
+    blocks = parse_blocks(timeline.get("blocks"), empty)
     return {
         "speed": number(show, "speed", 4, *RANGES["speed"]),
         "brightness": brightness,
@@ -474,8 +490,11 @@ def complete(show) -> dict:
 
 def open_file(data) -> dict:
     """A show file (see showfile.py) as one of this version, {"version", "ledColor", "show"}, with the show
-    completed (see complete()). ledColor is None if the file has none."""
+    completed (see complete()) and checked. ledColor is None if the file has none."""
     file = migrate(data)
+    only_known(file, ("version", "ledColor", "show"), "entry of the file")
+    show = complete(file["show"])
+    parse_show(show, empty=True)  # what is wrong is named now, not after the editor opened it
     color = file.get("ledColor")
-    return {"version": file["version"], "ledColor": color if isinstance(color, str) else None, "show": complete(file["show"])}
+    return {"version": file["version"], "ledColor": color if isinstance(color, str) else None, "show": show}
 

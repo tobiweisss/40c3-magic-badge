@@ -100,6 +100,7 @@ export const optionMatters = (b, key) => isCase(INFO.optionWhen[b.type]?.[key] |
 
 export function newBlock(type, settings = {}) {
   const b = {id: uid(), type, ...structuredClone(INFO.blockDefaults[type]), ...settings};
+  if (type === 'generator') Object.assign(b, {...INFO.effectDefaults[b.effect], ...settings}); // the settings of its effect
   if (type === 'drawing') b.frames = [blank()];
   if (type === 'life') b.grid = blank();
   if (['pong', 'snake', 'generator'].includes(type) || isTransition(b)) b.seed = String(randSeed()); // every new one is different
@@ -388,7 +389,7 @@ export function blockToJSON(b) {
 /** A block of a show as the server opens it (all its settings written; see projectFrom). */
 export function blockFromJSON(b) {
   if (!b || !INFO.blockInfo[b?.type]) return null;
-  const block = Object.assign(newBlock(b.type), b, {id: b.id || uid()});
+  const block = {...structuredClone(b), id: b.id || uid()}; // it has all its settings, and only those
   if (b.type === 'drawing') {
     block.frames = (b.frames || []).map(fromRows).filter(g => validGrid(g));
     if (!block.frames.length) block.frames = [blank()];
@@ -431,6 +432,16 @@ export function showFromJSON(o = {}) {
       .map(seg => withPreset({...structuredClone(INFO.laneDefaults[lane]), ...seg, id: uid(), from: id(seg.from, 'from'), to: id(seg.to, 'to')}));
   }
   return s;
+}
+/** A show file the editor saved in the browser before blocks kept only their own settings: its generator blocks
+ * had the settings of every effect, which the server now refuses as unknown. */
+export function withoutOtherEffects(file) {
+  for (const b of file?.show?.timeline?.blocks || []) {
+    const own = INFO.generatorOptions[b?.effect];
+    if (b?.type !== 'generator' || !own) continue;
+    for (const options of Object.values(INFO.generatorOptions)) for (const k of Object.keys(options)) if (!(k in own)) delete b[k];
+  }
+  return file;
 }
 /** The show file of a project (see showfile.py): what the editor saves, exports and the command line plays. */
 export function serialize(p) {

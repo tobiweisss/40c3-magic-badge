@@ -48,8 +48,15 @@ def test_errors_name_the_block():
         parse_show({"timeline": {"blocks": [{"type": "fog"}]}})
 
 
-def test_settings_a_block_does_not_have_are_dropped():
-    assert "motion" not in parse_block({"type": "hold", "motion": "wave"})
+@pytest.mark.parametrize("block, error", [
+    ({"type": "hold", "motion": "wave"}, "block 1: unknown setting 'motion'"),  # one of another kind of block
+    ({"type": "text", "hodl": 8}, "block 1: unknown setting 'hodl'"),  # a typo
+    ({"type": "generator", "effect": "eyes", "trail": "long"}, "block 1: unknown setting 'trail'"),  # of another effect
+])  # fmt: skip
+def test_settings_a_block_does_not_have_are_named(block, error):
+    with pytest.raises(ValueError, match=error):
+        parse_show({"timeline": {"blocks": [block]}})
+    assert parse_block({"type": "hold", "id": "b7"}) == parse_block({"type": "hold"})  # the editor's name of a block is known
 
 
 def test_a_generator_has_the_settings_of_its_effect():
@@ -105,6 +112,16 @@ def test_a_border_preset_gives_the_defaults_of_its_style():
 def test_broken_look_segments_are_named(looks, error):
     with pytest.raises(ValueError, match=error):
         settings.parse_looks(looks, 2)
+
+
+@pytest.mark.parametrize("show, error", [
+    ({"speeed": 4}, "unknown show setting 'speeed'"), ({"timeline": {"blocks": [{"type": "hold"}], "lanes": {}}}, "unknown part of the timeline 'lanes'"),
+    ({"timeline": {"blocks": [{"type": "hold"}], "looks": {"blink": [{"blink_evry": 4}]}}}, "unknown setting 'blink_evry'"),
+    ({"timeline": {"blocks": [{"type": "hold"}], "looks": {"blink": [{"from": {"block": 0, "egde": "end"}}]}}}, "unknown entry of from 'egde'"),
+])  # fmt: skip
+def test_unknown_parts_of_a_show_are_named(show, error):
+    with pytest.raises(ValueError, match=error):
+        parse_show({"timeline": {"blocks": [{"type": "hold"}]}} | show)
 
 
 def test_parsing_looks_twice_changes_nothing():

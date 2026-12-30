@@ -58,3 +58,18 @@ def test_broken_parts_are_left_for_parsing_to_name():
 def test_other_files_are_refused(file):
     with pytest.raises(ValueError, match="not a Badge Magic show file"):
         open_file(file)
+
+
+@pytest.mark.parametrize("file, error", [
+    ({"show": {"timeline": {"blocks": [{"type": "text", "hodl": 8}]}}}, "block 1: unknown setting 'hodl'"),
+    ({"show": {"timeline": {"blocks": [{"type": "nope"}]}}}, "block 1: unknown type"),
+    ({"show": {"timeline": {"blocks": []}}, "colour": "red"}, "unknown entry of the file 'colour'"),
+])  # fmt: skip
+def test_a_file_with_unknown_parts_is_refused_when_it_is_opened(file, error):
+    with pytest.raises(ValueError, match=error):
+        open_file(file)
+
+
+def test_a_show_without_blocks_opens():
+    assert open_file({"show": {"timeline": {"blocks": []}}})["show"]["timeline"]["blocks"] == []
+

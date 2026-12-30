@@ -19,7 +19,7 @@ from .protocol import (
 )  # fmt: skip
 from .settings import (
     BLOCK_TYPES, CHANGES, CONTENT_TYPES, OUTLINES, LIFE_STARTS, MAX_BLOCKS, MAX_TEXT, RANGES, SECOND_TEXTS, TEXT_MOTIONS,
-    TEXT_OPTIONS, TRANSITION_OPTIONS, TRANSITIONS, AUTO_NUMBERS, editor_defaults,
+    TEXT_OPTIONS, TRANSITION_OPTIONS, TRANSITIONS, AUTO_NUMBERS, editor_defaults, effect_defaults,
 )  # fmt: skip
 from .transitions import MATERIALS
 
@@ -274,6 +274,7 @@ def info() -> dict:
         "losers": LOSER_LABELS,
         "generators": GENERATOR_INFO,
         "generatorOptions": GENERATOR_OPTIONS,
+        "effectDefaults": effect_defaults(),  # the settings a new generator block of each effect gets
         "generatorOptionLabels": GENERATOR_OPTION_LABELS,
         "stamps": STAMPS,
     }

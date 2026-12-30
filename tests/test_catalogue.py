@@ -82,13 +82,16 @@ def _variants(kind):
 @pytest.mark.parametrize("kind", [k for k in settings.BLOCK_TYPES if k != "life"])
 def test_the_editor_shows_the_seed_exactly_when_it_matters(kind):
     def frames(seed, chosen):
-        block = {"type": kind, "seed": seed, "hold": 30, "text2": "XY"} | chosen
+        block = {"text": "HELLO", "type": kind, "seed": seed, "hold": 30, "text2": "XY"} | chosen
+        block = {k: v for k, v in block.items() if k in settings.settings_of(block) or k == "type"}  # those it has
         texts = [{"type": "text", "text": t} for t in ("HELLO WORLD", "BADGE")]
-        return compile_show({"timeline": {"blocks": [texts[0], {"text": "HELLO"} | block, texts[1]]}}).frames
+        return compile_show({"timeline": {"blocks": [texts[0], block, texts[1]]}}).frames
 
     for chosen in _variants(kind):
         runs = [frames(seed, chosen) for seed in ("1", "1", "2", "some text", "4")]
-        shown = any(when.items() <= (catalogue.BLOCK_DEFAULTS[kind] | chosen).items() for when in catalogue.RANDOM_WHEN.get(kind, []))
+        new = catalogue.BLOCK_DEFAULTS[kind] | chosen  # as the editor makes it, with the settings of its effect
+        new = new | settings.effect_defaults().get(new.get("effect"), {}) | chosen
+        shown = any(when.items() <= new.items() for when in catalogue.RANDOM_WHEN.get(kind, []))
         assert runs[0] == runs[1]  # reproducible
         assert any(run != runs[0] for run in runs) == shown, chosen
 
