@@ -7,8 +7,8 @@ from badge_magic.timeline import compile_timeline
 
 
 def life(**options):
-    clip = {"type": "life", "start": "own", "generations": 30} | options
-    return compile_timeline({"timeline": {"blocks": [clip]}})[0]
+    block = {"type": "life", "start": "own", "generations": 30} | options
+    return compile_timeline({"timeline": {"blocks": [block]}})[0]
 
 
 def rows(*pattern):
@@ -42,8 +42,8 @@ def test_backwards_ends_at_the_start():
 
 def test_start_from_the_previous_picture_does_not_repeat_it():
     drawing = {"type": "drawing", "frames": [R_PENTOMINO]}
-    clip = {"type": "life", "start": "previous", "generations": 10}
-    frames, _ = compile_timeline({"timeline": {"blocks": [drawing, clip]}})
+    block = {"type": "life", "start": "previous", "generations": 10}
+    frames, _ = compile_timeline({"timeline": {"blocks": [drawing, block]}})
     assert frames == life(grid=R_PENTOMINO, generations=11)
 
 

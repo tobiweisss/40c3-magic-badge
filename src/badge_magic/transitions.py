@@ -26,11 +26,11 @@ def _lit(g: Grid) -> list[tuple[int, int]]:
     return [(x, y) for y in range(H) for x in range(W) if g[y][x]]
 
 
-def transition(t: dict, a: Grid, b: Grid, inset: int = 0) -> list[Grid]:
+def transition(t: dict, a: Grid, b: Grid, margin: int = 0) -> list[Grid]:
     """Frames strictly between a (the previous end) and b (the next start), of a transition block as
     settings.parse_block() returns it.
 
-    Pictures collapse, rise and juggle inside a margin of `inset` pixels.
+    Pictures collapse, rise and juggle in the playing field, `margin` pixels in from the edge.
     """
     kind, n, direction = t["type"], t["frames"], t["direction"]
     rng = seeded(t["seed"])
@@ -40,10 +40,10 @@ def transition(t: dict, a: Grid, b: Grid, inset: int = 0) -> list[Grid]:
             start = OPPOSITE.get(start, start)
         wind = {"none": 0, "left": -1, "right": 1}[t["wind"]]
         stays = {"little": 0.15, "medium": 0.35, "all": 1}[t["stays"]]
-        pictures = collapse(t["material"], b if rises else a, n, rng, inset, wind, start, stays)
+        pictures = collapse(t["material"], b if rises else a, n, rng, margin, wind, start, stays)
         return pictures[::-1] if rises else pictures  # a rise is a collapse backwards
     if kind == "juggle":
-        return juggle(a, b, n, rng, inset, height=t["height"], air=t["air"], order=t["order"], path=t["path"], bounces=int(t["bounces"]))
+        return juggle(a, b, n, rng, margin, height=t["height"], air=t["air"], order=t["order"], path=t["path"], bounces=int(t["bounces"]))
     if kind == "glitch":
         return glitch_over(a, b, n, rng, strength=t["strength"], change=t["change"])
     if kind == "rain":
@@ -544,23 +544,23 @@ def _hopping_change(
 
 
 def collapse(
-    material: str, a: Grid, n: int, rng: random.Random, inset: int = 0, wind: int = 0, start: str = "auto", stays: float = 0.35
+    material: str, a: Grid, n: int, rng: random.Random, margin: int = 0, wind: int = 0, start: str = "auto", stays: float = 0.35
 ) -> list[Grid]:
     """The picture falls apart; the last frame shows what is left on the ground of the playing field.
 
     `wind` blows to the left (-1) or right (1), `start` is the side that falls first ("auto": as usual for the
     material), and `stays` is the share that is left of a material that melts.
     """
-    picture = in_field(a, inset)
+    picture = in_field(a, margin)
     if not picture:
         return [to_grid(set())]
     grains = MATERIALS[material]
     start = grains.first if start == "auto" else start
-    pictures = _crumble(picture, n, W - 2 * inset, H - 2 * inset, rng, grains, wind, start, stays)
-    return [on_display(p, inset) for p in pictures]
+    pictures = _crumble(picture, n, W - 2 * margin, H - 2 * margin, rng, grains, wind, start, stays)
+    return [on_display(p, margin) for p in pictures]
 
 
-def juggle(a: Grid, b: Grid, n: int, rng: random.Random, inset: int = 0, **options) -> list[Grid]:
+def juggle(a: Grid, b: Grid, n: int, rng: random.Random, margin: int = 0, **options) -> list[Grid]:
     """n frames in which the pixels of `a` hop to their places in `b`; those that have a place already hop there."""
-    pictures = _hopping_change(in_field(a, inset), in_field(b, inset), n, W - 2 * inset, rng, **options)
-    return [on_display(p, inset) for p in pictures]
+    pictures = _hopping_change(in_field(a, margin), in_field(b, margin), n, W - 2 * margin, rng, **options)
+    return [on_display(p, margin) for p in pictures]

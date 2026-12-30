@@ -17,7 +17,7 @@ TEXTS = [{"type": "text", "text": "ABC"}, {"type": "text", "text": "XYZ"}]
 
 def length(block: dict) -> int:
     """The frames of a block between two texts."""
-    return compile_show({"timeline": {"blocks": [TEXTS[0], block, TEXTS[1]]}}).segments[1].length
+    return compile_show({"timeline": {"blocks": [TEXTS[0], block, TEXTS[1]]}}).spans[1].length
 
 
 def predict(tmp_path: Path, cases: list[dict]) -> list[dict]:

@@ -65,12 +65,12 @@ from .picture import Grid, blank, from_rows, to_rows
 from .settings import CHANGES, MAX_TOTAL_FRAMES, TRANSITIONS, parse_block, parse_show
 
 
-def transition(t: dict, a: Grid, b: Grid, inset: int = 0) -> list[Grid]:
+def transition(t: dict, a: Grid, b: Grid, margin: int = 0) -> list[Grid]:
     """The frames strictly between a (the previous end) and b (the next start) of a transition block, which is
     checked first (see transitions.transition)."""
     if t.get("type") not in TRANSITIONS:
         raise ValueError(f"unknown transition {t.get('type')!r}")
-    return transitions.transition(parse_block(t), a, b, inset)
+    return transitions.transition(parse_block(t), a, b, margin)
 
 
 def text_picture(c: dict) -> Grid:
@@ -192,7 +192,7 @@ class _Compiler:
 
 
 @dataclass(frozen=True)
-class Segment:
+class BlockSpan:
     """Where the frames of a block are in the show, and what it takes from its neighbours."""
 
     index: int  # of the block, from 0
@@ -209,17 +209,17 @@ class Segment:
         return out | ({"issue": self.issue} if self.issue else {})
 
 
-def _segments(compiler: _Compiler, bodies: list[list[Grid]], spans, issues: dict[int, str]) -> list[Segment]:
+def _spans(compiler: _Compiler, bodies: list[list[Grid]], spans, issues: dict[int, str]) -> list[BlockSpan]:
     out = []
     for i, (frames, (start, length)) in enumerate(zip(bodies, spans)):
         previous, following = needs(compiler.blocks[i])
         sides = tuple(side for side, needed in (("previous", previous), ("next", following)) if needed)
-        out.append(Segment(i, compiler.blocks[i]["type"], start, length, sides, frames[-1], issues.get(i)))
+        out.append(BlockSpan(i, compiler.blocks[i]["type"], start, length, sides, frames[-1], issues.get(i)))
     return out
 
 
-def compile_timeline(show: dict) -> tuple[list[Grid], list[Segment]]:
-    """Return the frames and a Segment for each block.
+def compile_timeline(show: dict) -> tuple[list[Grid], list[BlockSpan]]:
+    """Return the frames and a BlockSpan for each block.
     Raises ValueError if the show is malformed (see settings.parse_show)."""
     compiler, known = _Compiler(parse_show(show)), None
     # Blocks that take looks along need the looks at their ends, which depend on where the blocks are,
@@ -240,4 +240,4 @@ def compile_timeline(show: dict) -> tuple[list[Grid], list[Segment]]:
             break
         known = found
     frames = [looks.dressed(f, look, p) for f, look, p in zip((f for body in bodies for f in body), shown, phases)]
-    return frames, _segments(compiler, bodies, spans, issues)
+    return frames, _spans(compiler, bodies, spans, issues)

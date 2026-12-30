@@ -8,8 +8,8 @@ from badge_magic.settings import parse_block
 from badge_magic.timeline import _remembered, compile_timeline
 
 
-def frames(**clip):
-    return compile_timeline({"timeline": {"blocks": [{"type": "generator"} | clip]}})[0]
+def frames(**options):
+    return compile_timeline({"timeline": {"blocks": [{"type": "generator"} | options]}})[0]
 
 
 def lit(frame):
@@ -47,7 +47,7 @@ def test_the_loop_has_no_jump(kind, length):
 
 
 def test_a_loop_that_started_afresh_would_be_caught():
-    """The test above notices a jump: a clip cut out of a longer one does not fit its own start."""
+    """The test above notices a jump: a block cut out of a longer one does not fit its own start."""
     seams, steps = [], []
     for seed in range(16):
         fs = frames(effect="matrix", seed=seed, length=80)[:40]
@@ -100,10 +100,10 @@ def test_unknown_settings_are_refused(setting):
 
 
 def test_settings_of_other_effects_do_not_make_it_again():
-    clip = {"effect": "equalizer", "seed": "remembered"}
-    first = frames(**clip)
+    block = {"effect": "equalizer", "seed": "remembered"}
+    first = frames(**block)
     hits = _remembered.cache_info().hits
-    assert frames(**clip, trail="long", motion="left") == first  # matrix and starfield settings
+    assert frames(**block, trail="long", motion="left") == first  # matrix and starfield settings
     assert _remembered.cache_info().hits == hits + 1
 
 

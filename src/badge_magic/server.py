@@ -86,7 +86,7 @@ def make_payload(show: dict) -> bytes:
 
 @app.post("/api/render")
 def render(body: dict):
-    """Compile a show into frames (rows of '0'/'1'), segments and the badge-message layout."""
+    """Compile a show into frames (rows of '0'/'1'), where the blocks are (spans) and the badge messages."""
     try:
         return compile_show(body.get("show")).to_json()
     except TooLong as e:  # with the lengths of the blocks, so the web app can offer to shorten them

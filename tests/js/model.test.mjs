@@ -253,10 +253,10 @@ test('repairs what does not fit', () => {
 
 test('steps through frames and blocks', () => {
   assert.deepEqual([M.stepFrame(4, 1, 5), M.stepFrame(0, -1, 5), M.stepFrame(2, 1, 5), M.stepFrame(0, 1, 0)], [0, 4, 3, 0]);
-  const segments = [{start: 0, length: 4}, {start: 4, length: 3}, {start: 7, length: 2}];
-  assert.deepEqual([0, 5, 8].map(f => M.stepSegment(segments, f, 1)), [4, 7, 0]);
-  assert.deepEqual([8, 7, 5, 0].map(f => M.stepSegment(segments, f, -1)), [7, 4, 4, 7]);
-  assert.equal(M.stepSegment([], 3, 1), 0);
+  const spans = [{start: 0, length: 4}, {start: 4, length: 3}, {start: 7, length: 2}];
+  assert.deepEqual([0, 5, 8].map(f => M.stepSpan(spans, f, 1)), [4, 7, 0]);
+  assert.deepEqual([8, 7, 5, 0].map(f => M.stepSpan(spans, f, -1)), [7, 4, 4, 7]);
+  assert.equal(M.stepSpan([], 3, 1), 0);
 });
 
 test('undo and redo', () => {
@@ -325,10 +325,10 @@ test('copies of blocks bring the looks that lie on them', () => {
   const show = texts('A', 'B', 'C'), [a, b, c] = show.timeline.blocks;
   show.timeline.looks.invert.push({...M.newSegment('invert', b.id, b.id), from: {id: b.id, edge: 'start', offset: 2}});
   show.timeline.looks.blink.push(M.newSegment('blink', a.id, c.id));
-  const clip = M.copyBlocks(show, [2, 1]);
-  assert.equal(clip.blocks.map(x => x.text).join(''), 'BC');
-  assert.deepEqual(clip.looks.map(l => l.lane), ['invert']); // the blinking also lies on A
-  assert.deepEqual(M.pasteBlocks(show, clip, 3), [3, 4]);
+  const copied = M.copyBlocks(show, [2, 1]);
+  assert.equal(copied.blocks.map(x => x.text).join(''), 'BC');
+  assert.deepEqual(copied.looks.map(l => l.lane), ['invert']); // the blinking also lies on A
+  assert.deepEqual(M.pasteBlocks(show, copied, 3), [3, 4]);
   assert.equal(textsOf(show), 'ABCBC');
   const [, copy] = show.timeline.looks.invert;
   assert.deepEqual([copy.from, copy.to.id], [{id: show.timeline.blocks[3].id, edge: 'start', offset: 2}, show.timeline.blocks[3].id]);

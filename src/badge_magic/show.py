@@ -21,7 +21,7 @@ from .protocol import (
     ANIMATION_FPS, MAX_ANIMATION_FRAMES, MAX_BYTES, MAX_MESSAGES, Grid, Message, build_payload, payload_size,
 )  # fmt: skip
 from .settings import parse_show
-from .timeline import Segment, compile_timeline
+from .timeline import BlockSpan, compile_timeline
 
 
 @dataclass(frozen=True)
@@ -38,7 +38,7 @@ class Part:
 @dataclass
 class CompiledShow:
     frames: list[Grid]
-    segments: list[Segment]  # where the blocks are
+    spans: list[BlockSpan]  # where the blocks are
     parts: list[Part]  # one per badge message, in playback order
     messages: list[Message]
     brightness: int
@@ -69,10 +69,10 @@ class CompiledShow:
         return out
 
     def to_json(self) -> dict:
-        """What the web app shows: frames as rows of '0'/'1', segments, badge messages, memory use and problems."""
+        """What the web app shows: frames as rows of '0'/'1', where the blocks are, badge messages, memory use and problems."""
         return {
             "frames": [to_rows(f) for f in self.frames],
-            "segments": [seg.to_json() for seg in self.segments],
+            "spans": [span.to_json() for span in self.spans],
             "parts": [p.to_json() for p in self.parts],
             "bytes": self.bytes,
             "problems": self.problems,
@@ -90,20 +90,20 @@ def _chunks(start: int, n: int) -> list[tuple[int, int]]:
     return out
 
 
-def _layout(show: dict, frames: list[Grid], segments: list[Segment]) -> list[Part]:
+def _layout(show: dict, frames: list[Grid], spans: list[BlockSpan]) -> list[Part]:
     if show["messages"] != "manual":
         return [Part(s, n) for s, n in _chunks(0, len(frames))] if frames else []
     blocks = show["timeline"]["blocks"]
-    cuts = sorted({0, len(frames)} | {seg.start for seg in segments if seg.index and blocks[seg.index]["new_message"]})
+    cuts = sorted({0, len(frames)} | {span.start for span in spans if span.index and blocks[span.index]["new_message"]})
     return [Part(a, b - a) for a, b in zip(cuts, cuts[1:]) if b > a]
 
 
-def _problems(parts: list[Part], size: int, segments: list[Segment]) -> list[str]:
+def _problems(parts: list[Part], size: int, spans: list[BlockSpan]) -> list[str]:
     problems = []
-    for seg in segments:
-        if seg.issue:
-            side = "end of the block before" if seg.issue == "previous" else "start of the block after"
-            problems.append(f"Block {seg.index + 1} cannot show the {side}: the blocks wait for each other in a circle.")
+    for span in spans:
+        if span.issue:
+            side = "end of the block before" if span.issue == "previous" else "start of the block after"
+            problems.append(f"Block {span.index + 1} cannot show the {side}: the blocks wait for each other in a circle.")
     for n, p in enumerate(parts, 1):
         if p.length > MAX_ANIMATION_FRAMES:
             problems.append(f"Badge message {n} has {p.length} frames, the badge plays at most "
@@ -119,11 +119,11 @@ def _problems(parts: list[Part], size: int, segments: list[Segment]) -> list[str
 def compile_show(show: dict) -> CompiledShow:
     """Compile a show and lay it out as badge messages. Raises ValueError for malformed shows."""
     show = parse_show(show)
-    frames, segments = compile_timeline(show)
+    frames, spans = compile_timeline(show)
     speed = show["speed"]
-    parts = _layout(show, frames, segments)
+    parts = _layout(show, frames, spans)
     messages = [Message.animation(frames[p.start : p.start + p.length], speed) for p in parts]
     brightness = show["brightness"]
-    compiled = CompiledShow(frames, segments, parts, messages, brightness, speed)
-    compiled.problems = _problems(parts, compiled.bytes, segments)
+    compiled = CompiledShow(frames, spans, parts, messages, brightness, speed)
+    compiled.problems = _problems(parts, compiled.bytes, spans)
     return compiled

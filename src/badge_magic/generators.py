@@ -1,10 +1,10 @@
 """Clips that make their pictures by themselves: Matrix rain, a starfield, fireworks and an equalizer,
 and the eyes and animals of creatures.py.
 
-Every clip loops without a jump. Drops, stars and rockets appear at random moments on a circle of
+Every block loops without a jump. Drops, stars and rockets appear at random moments on a circle of
 `length` frames: what a particle shows only depends on its age, counted around that circle, so one
-that is still on its way at the end of the clip carries on at its start. The bars of the equalizer
-move with waves that fit a whole number of times into the clip.
+that is still on its way at the end of the block carries on at its start. The bars of the equalizer
+move with waves that fit a whole number of times into the block.
 
 Fireworks can also begin and end on a dark display: then no rocket goes past the end.
 
@@ -50,7 +50,7 @@ class _Particle:
 
 
 def _around(n: int, particles: list[_Particle], wrap: bool = True) -> list[set[Cell]]:
-    """The pixels of each frame; a particle whose life goes past the end of the clip carries on at its start,
+    """The pixels of each frame; a particle whose life goes past the end of the block carries on at its start,
     or is cut off if `wrap` is off."""
     frames: list[set[Cell]] = [set() for _ in range(n)]
     for p in particles:
@@ -150,7 +150,7 @@ def _fireworks(n: int, w: int, h: int, rng: random.Random, o: dict) -> list[set[
 
         particles.append(_Particle(rng.uniform(0, n), rise + max(d for *_, d in burst), draw))
     if o["begin"] == "dark":
-        for p in particles:  # all burnt out before the last frame, unless the clip is too short for that
+        for p in particles:  # all burnt out before the last frame, unless the block is too short for that
             p.start = 1 + p.start / n * max(n - 2 - p.life, n / 3)
         first = min(particles, key=lambda p: p.start)
         first.start = 1.0  # do not wait for it
@@ -198,10 +198,10 @@ def _equalizer(n: int, w: int, h: int, rng: random.Random, o: dict) -> list[set[
 _MAKE = {"matrix": _matrix, "starfield": _starfield, "fireworks": _fireworks, "equalizer": _equalizer, **CREATURES}
 
 
-def generate(c: dict, length: int, inset: int) -> list[Grid]:
-    """The frames of a generator block as settings.parse_block() returns it, inside a playing field `inset`
+def generate(c: dict, length: int, margin: int) -> list[Grid]:
+    """The frames of a generator block as settings.parse_block() returns it, inside a playing field `margin`
     pixels from the edge of the display."""
     kind = c["effect"]
-    w, h = W - 2 * inset, H - 2 * inset
+    w, h = W - 2 * margin, H - 2 * margin
     options = {key: c[key] for key in GENERATOR_OPTIONS[kind]}
-    return [on_display(cells, inset) for cells in _MAKE[kind](length, w, h, seeded(c["seed"], kind), options)]
+    return [on_display(cells, margin) for cells in _MAKE[kind](length, w, h, seeded(c["seed"], kind), options)]

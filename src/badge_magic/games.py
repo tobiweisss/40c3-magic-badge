@@ -1,8 +1,8 @@
-"""Games that play themselves: Pong and Snake, as clips of a timeline.
+"""Games that play themselves: Pong and Snake, as blocks of a timeline.
 
 Both are simulated step by step and shown every `every` steps. With "ending": "fails" the player
-makes a mistake near the end of the clip: in Pong a paddle misses the ball, in Snake the snake
-runs into a wall or itself. Afterwards the loser blinks until the clip is over. If the clip is too
+makes a mistake near the end of the block: in Pong a paddle misses the ball, in Snake the snake
+runs into a wall or itself. Afterwards the loser blinks until the block is over. If the block is too
 short for this, it gets longer. A Pong rally that goes on ("plays_on") loops without a jump: its
 length is rounded to whole cycles of the rally.
 
@@ -22,9 +22,9 @@ LOSERS = ("random", "left", "right")
 MIN_BLINK = 4  # frames in which the loser blinks, at least
 
 
-def _blinking(still: list[Cell], loser: list[Cell], count: int, inset: int) -> list[Grid]:
+def _blinking(still: list[Cell], loser: list[Cell], count: int, margin: int) -> list[Grid]:
     """`count` frames in which the loser blinks: first gone, then back, and so on."""
-    return [on_display(still + ([] if k % 2 == 0 else loser), inset) for k in range(count)]
+    return [on_display(still + ([] if k % 2 == 0 else loser), margin) for k in range(count)]
 
 
 # ---------------------------------------------------------------- pong
@@ -131,12 +131,12 @@ class _Pong:
         return (middle if net else []) + self.paddle("left") + self.paddle("right") + ([(self.x, self.y)] if shown else [])
 
 
-def pong(c: dict, length: int, every: int, inset: int, *, paddle: int, net: bool) -> list[Grid]:
-    w, h, seed = W - 2 * inset, H - 2 * inset, c.get("seed", "")
+def pong(c: dict, length: int, every: int, margin: int, *, paddle: int, net: bool) -> list[Grid]:
+    w, h, seed = W - 2 * margin, H - 2 * margin, c.get("seed", "")
     paddle = min(paddle, h - 2)
     if c.get("ending", "fails") == "plays_on":
-        return _pong_loop(w, h, paddle, seed, length, every, inset, net)
-    # Play without mistakes to find the last approach that a miss still fits into the clip. Where the ball is
+        return _pong_loop(w, h, paddle, seed, length, every, margin, net)
+    # Play without mistakes to find the last approach that a miss still fits into the block. Where the ball is
     # served shifts all hits, so try every column and take the one whose miss comes closest to the end.
     def fits(hit_step: int) -> bool:
         return (hit_step + 2 + every - 1) // every + 1 + MIN_BLINK <= length
@@ -156,15 +156,15 @@ def pong(c: dict, length: int, every: int, inset: int, *, paddle: int, net: bool
     fallback = (0, 0, w // 2, loser if loser != "random" else first.side(), 1)  # too short: the first approach misses
     for *_, start, loser, approach in [*sorted(misses, reverse=True), fallback]:
         game = _Pong(w, h, paddle, seed, (loser, approach), start)
-        frames = [on_display(game.cells(net), inset)]
+        frames = [on_display(game.cells(net), margin)]
         while not game.gone():
             for _ in range(every):
                 game.step()
-            frames.append(on_display(game.cells(net), inset))
+            frames.append(on_display(game.cells(net), margin))
         if game.clean:
             break
     still = [cell for cell in game.cells(net, ball=False) if cell not in game.paddle(loser)]
-    return frames + _blinking(still, game.paddle(loser), max(MIN_BLINK, length - len(frames)), inset)
+    return frames + _blinking(still, game.paddle(loser), max(MIN_BLINK, length - len(frames)), margin)
 
 
 def _pong_cycle(w: int, h: int, paddle: int, aims: tuple[int, ...], every: int, limit: int, net: bool = False) -> list[list[Cell]] | None:
@@ -185,8 +185,8 @@ def _pong_cycle(w: int, h: int, paddle: int, aims: tuple[int, ...], every: int, 
     return None
 
 
-def _pong_loop(w: int, h: int, paddle: int, seed, length: int, every: int, inset: int, net: bool) -> list[Grid]:
-    """A rally that never ends: a cycle repeated as often as it fits into `length`, so the clip loops seamlessly.
+def _pong_loop(w: int, h: int, paddle: int, seed, length: int, every: int, margin: int, net: bool) -> list[Grid]:
+    """A rally that never ends: a cycle repeated as often as it fits into `length`, so the block loops seamlessly.
     The seed picks the pattern of hits; of the patterns tried, the one that fits `length` best."""
     rng = seeded(seed, "pong loop")
     tries = [tuple(rng.randrange(paddle) for _ in range(rng.choice((1, 2, 3, 4)))) for _ in range(24)]
@@ -206,7 +206,7 @@ def _pong_loop(w: int, h: int, paddle: int, seed, length: int, every: int, inset
             for _ in range(every):
                 game.step()
         best = 0, pictures
-    return [on_display(picture, inset) for picture in best[1]]
+    return [on_display(picture, margin) for picture in best[1]]
 
 
 # ---------------------------------------------------------------- snake
@@ -364,42 +364,42 @@ def _straight(game: _Snake, heading: tuple[int, int]) -> int:
     return game.w + game.h
 
 
-def snake(c: dict, length: int, every: int, inset: int, *, start_length: int) -> list[Grid]:
-    w, h, seed = W - 2 * inset, H - 2 * inset, c.get("seed", "")
+def snake(c: dict, length: int, every: int, margin: int, *, start_length: int) -> list[Grid]:
+    w, h, seed = W - 2 * margin, H - 2 * margin, c.get("seed", "")
     fails = c.get("ending", "fails") != "plays_on"
 
     def play(give_up: tuple[int, tuple[int, int]] | None) -> list[Grid]:
         """Frames of the game. At step give_up[0], the snake turns to give_up[1] and goes straight on until it crashes."""
         rng = seeded(seed, "snake")
         game = _Snake(w, h, start_length, rng)
-        frames, steps = [on_display(game.cells(), inset)], 0
+        frames, steps = [on_display(game.cells(), margin)], 0
         while len(frames) < length or give_up is not None and not game.crashed:
             for _ in range(every):
                 game.step(None if give_up is None or steps < give_up[0] else give_up[1] if steps == give_up[0] else game.heading)
                 steps += 1
                 if game.crashed:
                     break
-            frames.append(on_display(game.cells(), inset))
+            frames.append(on_display(game.cells(), margin))
             if game.crashed:
                 rest = length - len(frames)  # usually at least MIN_BLINK; less if the crash came a step late
-                blink = _blinking(game.cells(snake=False), list(game.body), rest if give_up is not None and rest >= 2 else MIN_BLINK, inset)
+                blink = _blinking(game.cells(snake=False), list(game.body), rest if give_up is not None and rest >= 2 else MIN_BLINK, margin)
                 frames += blink
                 if give_up is not None:
                     return frames
                 game = _Snake(w, h, start_length, rng)  # stuck by itself: a new game
-                frames.append(on_display(game.cells(), inset))
+                frames.append(on_display(game.cells(), margin))
         return frames[:length]
 
     if not fails:
         return play(None)
-    # Find the moment and the direction for a crash as late as the clip allows: going straight on, or turning
+    # Find the moment and the direction for a crash as late as the block allows: going straight on, or turning
     # towards a wall or its own body. Turning back is no choice: that is not a mistake but a reverse gear.
     def fits(crash: int) -> bool:
         return (crash + every - 1) // every + 1 + MIN_BLINK <= length
 
     rng = seeded(seed, "snake")
     game = _Snake(w, h, start_length, rng)
-    heading = game.heading  # too short a clip: crash as soon as possible
+    heading = game.heading  # too short a block: crash as soon as possible
     first = min(_MOVES, key=lambda m: _straight(game, m) if m != (-heading[0], -heading[1]) else W * H)
     best, give_up = -1, (0, first)
     for step in range(length * every):

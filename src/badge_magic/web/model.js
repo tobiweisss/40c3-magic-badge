@@ -451,8 +451,8 @@ export function deserialize(text) {
 /** The frame `step` frames further; after the last one comes the first. */
 export const stepFrame = (frame, step, count) => (count ? (((frame + step) % count) + count) % count : 0);
 /** Where the next block begins; backwards the current one, or the one before if its first frame is shown. */
-export function stepSegment(segments, frame, dir) {
-  const starts = segments.filter(s => s.length).map(s => s.start);
+export function stepSpan(spans, frame, dir) {
+  const starts = spans.filter(s => s.length).map(s => s.start);
   if (!starts.length) return 0;
   return dir > 0 ? starts.find(s => s > frame) ?? starts[0] : starts.findLast(s => s < frame) ?? starts.at(-1);
 }

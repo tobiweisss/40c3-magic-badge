@@ -62,10 +62,10 @@ def test_everything_is_drawn_into_the_frames():
 
 def test_json_for_the_web_app():
     data = compile_show(show(still(2), {"type": "dissolve", "frames": 3})).to_json()
-    assert set(data) == {"frames", "segments", "parts", "bytes", "problems"}
+    assert set(data) == {"frames", "spans", "parts", "bytes", "problems"}
     assert data["frames"][0][0] == "0" * 44
     assert data["parts"] == [{"start": 0, "length": 5}]
-    assert [(s["index"], s["type"], s["start"], s["length"], s["needs"]) for s in data["segments"]] == [
+    assert [(s["index"], s["type"], s["start"], s["length"], s["needs"]) for s in data["spans"]] == [
         (0, "text", 0, 2, []), (1, "dissolve", 2, 3, ["previous", "next"])]  # fmt: skip
 
 

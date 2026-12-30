@@ -28,15 +28,15 @@ MOTION_NUMBERS = {  # settings of text motions: name -> help
 
 # ---------------------------------------------------------------- shows
 def text_show(args) -> dict:
-    clip = {"type": "text", "text": args.text, "font": args.font, "gap": args.gap, "outline": args.outline,
+    block = {"type": "text", "text": args.text, "font": args.font, "gap": args.gap, "outline": args.outline,
             "motion": args.motion, "from": args.from_, "hold": args.hold, "move": args.move, "step": args.step,
             "outline_blink": args.outline_blink, "swap": args.swap, "seed": args.seed}  # fmt: skip
-    clip |= {k: v for k in (*settings.TEXT_OPTIONS, *MOTION_NUMBERS) if (v := getattr(args, k)) is not None}
+    block |= {k: v for k in (*settings.TEXT_OPTIONS, *MOTION_NUMBERS) if (v := getattr(args, k)) is not None}
     if args.alternate is not None:
-        clip |= {"second": "alternate", "text2": args.alternate}
+        block |= {"second": "alternate", "text2": args.alternate}
     elif args.second_line is not None:
-        clip |= {"second": "line", "text2": args.second_line}
-    blocks = [clip]
+        block |= {"second": "line", "text2": args.second_line}
+    blocks = [block]
     if args.collapse:
         blocks.append({"type": "grains", "way": "falls", "material": args.collapse, "seed": args.seed})
     if args.collapse and args.rise:  # from one pile to the other
@@ -48,15 +48,15 @@ def text_show(args) -> dict:
 
 def life_show(args) -> dict:
     if args.start in SCENES:
-        clip = samples.scene_block(args.start)
+        block = samples.scene_block(args.start)
     elif args.start == "gun":
-        clip = samples.gun_block()
+        block = samples.gun_block()
     else:
         grid, seed = random_start(args.density, args.seed)
         print(f"Random start: --seed {seed} --density {args.density} shows it again")
-        clip = {"type": "life", "start": "own", "grid": to_rows(grid), "generations": 40}
-    clip |= {"every": args.every, "backwards": args.backwards}
-    return {"timeline": {"blocks": [clip | ({"generations": args.frames} if args.frames else {})]}}
+        block = {"type": "life", "start": "own", "grid": to_rows(grid), "generations": 40}
+    block |= {"every": args.every, "backwards": args.backwards}
+    return {"timeline": {"blocks": [block | ({"generations": args.frames} if args.frames else {})]}}
 
 
 def file_show(args) -> dict:

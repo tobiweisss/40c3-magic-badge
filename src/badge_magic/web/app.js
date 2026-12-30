@@ -5,7 +5,7 @@
 import {
   INFO, W, H, init, blank, gw, toRows, fromRows, gridKey, uid, randSeed, isRandom,
   centerInto, rotateCW, isTransition, blockName, newBlock, newSegment, newProject,
-  showToJSON as showJSON, serialize as serializeProject, deserialize, History, fpsAt, stepFrame, stepSegment,
+  showToJSON as showJSON, serialize as serializeProject, deserialize, History, fpsAt, stepFrame, stepSpan,
   segmentBounds, coveredBlocks, edgeOf, removeBlock, optionMatters, flashFrames, lookSpan, endAtFrame, endMoved, freeFrames, withLength,
   removeBlocks, moveBlocks, copyBlocks, pasteBlocks, canSplit, splitBlock, conflicts, conflictFixes, applyFix, shortened, showFromJSON,
 } from './model.js';
@@ -53,7 +53,7 @@ const state = {
   inEditor: false,              // whether the user was last busy in the pixel editor
   history: new History(), uploading: false,
 };
-const emptyPlan = () => ({frames: [], segments: [], parts: [], bytes: 64, problems: [], error: null});
+const emptyPlan = () => ({frames: [], spans: [], parts: [], bytes: 64, problems: [], error: null});
 let plan = null; // last /api/render result
 const pending = {timer: null, seq: 0, promise: Promise.resolve(), waiting: []};
 
@@ -140,7 +140,7 @@ function scheduleCompile(delay = 120) {
     const finish = () => {
       rebuildPlaylist();
       renderTimeline(); updateLength(); updateMemory(); updatePreviewInfo();
-      if (state.sel.kind === 'block' && blockSeg(state.sel.index)?.issue !== undefined) renderInspector(); // show the problem
+      if (state.sel.kind === 'block' && blockSpan(state.sel.index)?.issue !== undefined) renderInspector(); // show the problem
       pv.lastKey = '';
       pending.waiting.splice(0).forEach(done => done());
     };
@@ -267,7 +267,7 @@ function rebuildPlaylist() {
 }
 /** The frames of the selection, as ranges {start, length}: blocks, or where a look segment lies. */
 function selectedRanges() {
-  const list = state.sel.kind === 'look' ? [lookFrames(selSegment())] : selIndices().map(blockSeg), out = [];
+  const list = state.sel.kind === 'look' ? [lookFrames(selSegment())] : selIndices().map(blockSpan), out = [];
   for (const r of list) {
     if (!r?.length) continue;
     if (out.at(-1)?.start + out.at(-1)?.length === r.start) out.at(-1).length += r.length;
@@ -325,7 +325,7 @@ function previewTick(now) {
     $$('#track .playing').forEach(e => e.classList.remove('playing'));
     if (idx >= 0) {
       $(`.film[data-i="${idx}"]`)?.classList.add('playing');
-      const seg = (plan?.segments || []).find(x => idx >= x.start && idx < x.start + x.length);
+      const seg = (plan?.spans || []).find(x => idx >= x.start && idx < x.start + x.length);
       if (seg) $(`#track [data-block="${seg.index}"]`)?.classList.add('playing');
     }
   }
@@ -363,12 +363,12 @@ function togglePlay(forceFrame) {
 
 /* ================================================================ timeline UI */
 /** The compiled frames of block i; null while the last result does not match the blocks. */
-function blockSeg(i) {
-  const segs = plan?.segments;
+function blockSpan(i) {
+  const segs = plan?.spans;
   return segs && segs.length === blocks().length && segs[i]?.type === blocks()[i]?.type ? segs[i] : null;
 }
 /** Where the blocks are in the compiled show (see model.js); null while the last result does not match them. */
-const spans = () => (blocks().length && blocks().every((_, i) => blockSeg(i)) ? plan.segments : null);
+const spans = () => (blocks().length && blocks().every((_, i) => blockSpan(i)) ? plan.spans : null);
 /** The frames of a look segment; null while unknown. */
 const lookFrames = seg => (seg && spans() ? lookSpan(seg, blocks(), spans()) : null);
 /** An end of a look at a frame, attached to the block edge that the user has chosen. */
@@ -431,7 +431,7 @@ function releaseRedraw() {
 const view = {zoom: NORMAL_ZOOM, layout: null, playhead: 0, holdUntil: 0, offset: 0, scrolled: 0, jumped: false, reveal: false};
 
 function layoutTimeline(fw) {
-  return layout(fw, blocks().map((_, i) => blockSeg(i)), (plan?.parts || []).map(p => p.start), state.picker?.at);
+  return layout(fw, blocks().map((_, i) => blockSpan(i)), (plan?.parts || []).map(p => p.start), state.picker?.at);
 }
 /** Width of a frame at the chosen zoom; "fit" shows the whole show at once if possible. */
 function frameWidth() {
@@ -467,7 +467,7 @@ function lookBox(seg, at) {
 const overlaps = (a, b) => a.start < b.start + b.length && b.start < a.start + a.length;
 
 function blockElement(b, i, box) {
-  const seg = blockSeg(i), n = seg?.length || 0, selected = selIndices().includes(i);
+  const seg = blockSpan(i), n = seg?.length || 0, selected = selIndices().includes(i);
   const meta = n ? `${n} frame${n === 1 ? '' : 's'} · ${(n / fps()).toFixed(1)} s` : '…';
   const needs = seg?.needs || [];
   const pins = (needs.includes('previous') ? '<span class="pin prev" aria-hidden="true">&lt;</span>' : '')
@@ -484,7 +484,7 @@ function blockElement(b, i, box) {
 /** The end of a block, to change its length by dragging. */
 function grip(b, i, {left, right}) {
   const width = Math.min(10, (right - left) / 3);
-  return blockSeg(i) ? `<span class="grip" data-grip="${i}" style="left:${right - width}px;width:${width}px" title="Drag to change how long block ${i + 1} lasts"></span>` : '';
+  return blockSpan(i) ? `<span class="grip" data-grip="${i}" style="left:${right - width}px;width:${width}px" title="Drag to change how long block ${i + 1} lasts"></span>` : '';
 }
 /** A button before a block, or after the last one, that inserts a block there. */
 function joint(i, at) {
@@ -636,7 +636,7 @@ function movePlayhead(now = pv.at) {
 }
 
 function selectFrame(i) {
-  const seg = (plan?.segments || []).find(x => i >= x.start && i < x.start + x.length);
+  const seg = (plan?.spans || []).find(x => i >= x.start && i < x.start + x.length);
   if (!seg) return;
   if (blocks()[seg.index]?.type === 'drawing') state.drawFrame = Math.min(i - seg.start, blocks()[seg.index].frames.length - 1);
   select({kind: 'block', index: seg.index}, true);
@@ -644,7 +644,7 @@ function selectFrame(i) {
 
 /** Stop at a frame, select the block it belongs to, and bring it into view (for the arrow keys). */
 function goToFrame(i) {
-  const seg = (plan?.segments || []).find(x => i >= x.start && i < x.start + x.length);
+  const seg = (plan?.spans || []).find(x => i >= x.start && i < x.start + x.length);
   if (!seg) return;
   togglePlay(i);
   view.jumped = true;
@@ -674,7 +674,7 @@ function addLookOver(lane, indices, frame = null) {
 }
 /** Light up the blocks that a look over frames a to b touches, while it is dragged. */
 function markCovered(a = 0, b = 0) {
-  $$('#blockStrip [data-block]').forEach((el, i) => el.classList.toggle('covered', b > a && !!blockSeg(i) && overlaps({start: a, length: b - a}, blockSeg(i))));
+  $$('#blockStrip [data-block]').forEach((el, i) => el.classList.toggle('covered', b > a && !!blockSpan(i) && overlaps({start: a, length: b - a}, blockSpan(i))));
 }
 /** A line at a boundary and a note on what happens there, while something is dragged. */
 function showTip(x, text) {
@@ -803,7 +803,7 @@ function setupTimeline() {
     },
     /** The right end of a block: change how long it lasts. */
     e => {
-      const el = e.target.closest('.grip'), i = Number(el?.dataset.grip), seg = el && blockSeg(i);
+      const el = e.target.closest('.grip'), i = Number(el?.dataset.grip), seg = el && blockSpan(i);
       if (!seg) return null;
       const at = view.layout, b = blocks()[i], stretch = stretcher(i, at);
       let result = null;
@@ -830,7 +830,7 @@ function setupTimeline() {
       const side = e.target.closest('.look-pin')?.dataset.pin, seg = side && selSegment(), span = seg && lookFrames(seg);
       if (!span) return null;
       const at = view.layout, {lane} = state.sel, frame = side === 'from' ? span.start : span.start + span.length;
-      const edges = blocks().flatMap((b, i) => (blockSeg(i)?.length ? ['start', 'end'].map(edge => ({id: b.id, edge})) : []));
+      const edges = blocks().flatMap((b, i) => (blockSpan(i)?.length ? ['start', 'end'].map(edge => ({id: b.id, edge})) : []));
       let now = null;
       return {
         move: x => {
@@ -995,7 +995,7 @@ function setupTimeline() {
 /* ---------- right-click menus */
 /** What one can do with the selected blocks. `frame` is the one under the pointer. */
 function blockMenu(frame) {
-  const indices = selIndices(), i = state.sel.index, seg = blockSeg(i), many = indices.length > 1, n = frame - seg?.start;
+  const indices = selIndices(), i = state.sel.index, seg = blockSpan(i), many = indices.length > 1, n = frame - seg?.start;
   const cut = !many && seg && canSplit(blocks()[i]), inside = n > 0 && n < seg?.length;
   return [
     {label: many ? `Duplicate ${indices.length} blocks` : 'Duplicate', key: 'Ctrl+D', run: duplicateSelection},
@@ -1158,11 +1158,11 @@ function addBlock({type, settings}, at = null) {
   const where = at ?? insertionIndex(), b = newBlock(type, settings);
   if (type === 'grains' && blocks().length) { // after a pile, or a block that waits for the next picture, the next one rises
     const k = (where - 1 + blocks().length) % blocks().length, before = blocks()[k];
-    if (blockSeg(k)?.needs.includes('next') || (before.type === 'grains' && before.way === 'falls')) b.way = 'rises';
+    if (blockSpan(k)?.needs.includes('next') || (before.type === 'grains' && before.way === 'falls')) b.way = 'rises';
   }
   edit(() => {
     if (type === 'drawing') {
-      const seg = blockSeg(where - 1);
+      const seg = blockSpan(where - 1);
       if (seg?.last) b.frames = [fromRows(seg.last)]; // continue from the previous picture
     }
     blocks().splice(where, 0, b);
@@ -1400,7 +1400,7 @@ function setLengths(ids, target) {
 
 /** Where a block gets its pictures from, in words. */
 function bindingText(b, i) {
-  const seg = blockSeg(i), needs = seg?.needs || [], n = blocks().length;
+  const seg = blockSpan(i), needs = seg?.needs || [], n = blocks().length;
   if (!needs.length) return '';
   const name = k => `block ${k + 1} (${blockName(blocks()[k])})`;
   const parts = needs.map(side => (side === 'previous' ? `the end of ${name((i - 1 + n) % n)}` : `the start of ${name((i + 1) % n)}`));
@@ -1570,7 +1570,7 @@ function renderInspector() {
     body.innerHTML = `<p class="hint">The timeline is empty, so there is nothing to upload. Add a block, or start from a ready-made show.</p>
       <div class="row"><button class="primary" data-act="addBlock">Add a block</button><button class="ghost" data-act="readyMade">Ready-made shows…</button></div>`;
   } else {
-    const i = state.sel.index, b = blocks()[i], seg = blockSeg(i);
+    const i = state.sel.index, b = blocks()[i], seg = blockSpan(i);
     $('#selTitle').textContent = `Block ${i + 1}: ${blockName(b)}`;
     const many = selIndices(), same = many.every(k => blocks()[k].type === b.type && blocks()[k].effect === b.effect);
     const issue = seg?.issue ? issueBox(seg, i) : '';
@@ -1904,7 +1904,7 @@ function setupKeys() {
     else if (ctrl && k === 'd') duplicateSelection();
     else if (ctrl && k === 'a') select(selectionOf(blocks().map((_, i) => i), Math.max(0, state.sel.index ?? 0)), true);
     else if (k === 'contextmenu' || (e.shiftKey && k === 'f10')) openSelectionMenu();
-    else if (ctrl && !e.shiftKey && (k === 'arrowleft' || k === 'arrowright')) goToFrame(stepSegment(plan?.segments || [], hereNow(), k === 'arrowright' ? 1 : -1));
+    else if (ctrl && !e.shiftKey && (k === 'arrowleft' || k === 'arrowright')) goToFrame(stepSpan(plan?.spans || [], hereNow(), k === 'arrowright' ? 1 : -1));
     else if (ctrl && e.shiftKey && (k === 'arrowleft' || k === 'arrowright')) moveSelection(k === 'arrowright' ? 1 : -1);
     else if (ctrl || e.altKey) handled = false;
     else if (e.shiftKey && e.key.startsWith('Arrow')) OPS[{ArrowLeft: 'shiftLeft', ArrowRight: 'shiftRight', ArrowUp: 'shiftUp', ArrowDown: 'shiftDown'}[e.key]]();

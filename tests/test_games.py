@@ -9,8 +9,8 @@ from badge_magic.timeline import compile_timeline
 SEEDS = range(6)
 
 
-def frames(**clip):
-    return compile_timeline({"timeline": {"blocks": [clip]}})[0]
+def frames(**options):
+    return compile_timeline({"timeline": {"blocks": [options]}})[0]
 
 
 def column(frame, x):
@@ -231,12 +231,12 @@ def test_the_snake_does_not_always_turn_the_same_way():
 def test_games_are_remembered_between_compiles():
     from badge_magic.timeline import _remembered
 
-    clip = {"type": "snake", "seed": "remembered", "length": 40}
-    first = frames(**clip)
+    block = {"type": "snake", "seed": "remembered", "length": 40}
+    first = frames(**block)
     hits = _remembered.cache_info().hits
-    again = frames(**clip | {"transition": {"type": "cut"}, "invert": "none"})  # settings that do not change the game
+    again = frames(**block | {"transition": {"type": "cut"}, "invert": "none"})  # settings that do not change the game
     assert again == first and _remembered.cache_info().hits == hits + 1
-    assert frames(**clip | {"seed": "other"}) != first
+    assert frames(**block | {"seed": "other"}) != first
 
 
 @pytest.mark.parametrize("margin", range(4))

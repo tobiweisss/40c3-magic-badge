@@ -3,7 +3,7 @@
 A picture is 11 rows of 44 pixels. It is kept as a grid of 0/1 (`Grid`), as the set of its lit pixels
 (`Pixels`), or, in show files and for the web app, as 11 texts of '0' and '1' ("rows").
 
-The playing field is the display minus a margin of `inset` pixels on every side. Games, effects,
+The playing field is the display minus `margin` pixels on every side. Games, effects,
 sand and snow, and jumping texts move inside it; its own corner is (0, 0).
 """
 
@@ -51,21 +51,21 @@ def from_rows(rows) -> Grid:
     return [[int(c) for c in r] for r in rows]
 
 
-def field_size(inset: int) -> tuple[int, int]:
+def field_size(margin: int) -> tuple[int, int]:
     """Width and height of the playing field."""
-    return W - 2 * inset, H - 2 * inset
+    return W - 2 * margin, H - 2 * margin
 
 
-def in_field(grid: Grid, inset: int) -> Pixels:
+def in_field(grid: Grid, margin: int) -> Pixels:
     """The lit pixels of a picture that lie in the playing field, with the field's corner as (0, 0)."""
-    w, h = field_size(inset)
-    return {(x - inset, y - inset) for x, y in to_pixels(grid) if 0 <= x - inset < w and 0 <= y - inset < h}
+    w, h = field_size(margin)
+    return {(x - margin, y - margin) for x, y in to_pixels(grid) if 0 <= x - margin < w and 0 <= y - margin < h}
 
 
-def on_display(pixels: Iterable[Cell], inset: int) -> Grid:
+def on_display(pixels: Iterable[Cell], margin: int) -> Grid:
     """Pixels of the playing field as a picture of the whole display. A pixel may lie outside the field, e.g. one
     that hops up into the margin; only pixels off the display are left out."""
-    return to_grid(shifted(pixels, inset, inset))
+    return to_grid(shifted(pixels, margin, margin))
 
 
 def join(parts) -> Pixels:
