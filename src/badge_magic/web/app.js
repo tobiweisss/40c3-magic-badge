@@ -5,7 +5,7 @@
 import {
   INFO, W, H, init, blank, gw, toRows, fromRows, gridKey, uid, randSeed, isRandom,
   centerInto, rotateCW, isTransition, blockName, newBlock, newSegment, newProject,
-  showToJSON as showJSON, serialize as serializeProject, projectFrom, withoutOtherEffects, History, fpsAt, stepFrame, stepSpan,
+  showToJSON as showJSON, serialize as serializeProject, projectFrom, asWrittenNow, History, fpsAt, stepFrame, stepSpan,
   segmentBounds, coveredBlocks, edgeOf, removeBlock, optionMatters, flashFrames, lookSpan, endAtFrame, endMoved, freeFrames, withLength,
   removeBlocks, moveBlocks, copyBlocks, pasteBlocks, canSplit, splitBlock, conflicts, conflictFixes, applyFix, shortened, showFromJSON,
 } from './model.js';
@@ -2131,7 +2131,7 @@ async function boot() {
     saved = localStorage.getItem(STORAGE_KEY);
     const old = saved ? null : localStorage.getItem(OLD_STORAGE_KEY);
     if (old) saved = JSON.stringify({...JSON.parse(old), version: 1});
-    state.project = saved ? projectFrom(await api.openFile(withoutOtherEffects(JSON.parse(saved)))) : newProject();
+    state.project = saved ? projectFrom(await api.openFile(asWrittenNow(JSON.parse(saved)))) : newProject();
   } catch (err) {
     state.project = newProject();
     if (saved) { // kept, so that it is not overwritten by the new show

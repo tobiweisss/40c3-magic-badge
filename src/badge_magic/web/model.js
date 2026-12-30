@@ -380,8 +380,9 @@ export function removeBlock(show, i, spans = null) {
 }
 
 /* ================================================================ saving and loading */
+/** A block as files have it: without its id, which only names it while the editor runs. */
 export function blockToJSON(b) {
-  const j = {...b};
+  const {id, ...j} = b;
   if (b.type === 'drawing') j.frames = b.frames.map(toRows);
   if (b.type === 'life') j.grid = toRows(b.grid);
   return j;
@@ -389,7 +390,7 @@ export function blockToJSON(b) {
 /** A block of a show as the server opens it (all its settings written; see projectFrom). */
 export function blockFromJSON(b) {
   if (!b || !INFO.blockInfo[b?.type]) return null;
-  const block = {...structuredClone(b), id: b.id || uid()}; // it has all its settings, and only those
+  const block = {...structuredClone(b), id: uid()}; // it has all its settings, and only those
   if (b.type === 'drawing') {
     block.frames = (b.frames || []).map(fromRows).filter(g => validGrid(g));
     if (!block.frames.length) block.frames = [blank()];
@@ -433,9 +434,10 @@ export function showFromJSON(o = {}) {
   }
   return s;
 }
-/** A show file the editor saved in the browser before blocks kept only their own settings: its generator blocks
- * had the settings of every effect, which the server now refuses as unknown. */
-export function withoutOtherEffects(file) {
+/** A show file that an earlier editor saved in the browser, as the editor writes it now: its blocks had ids, and its
+ * generator blocks the settings of every effect, which the server refuses as unknown. */
+export function asWrittenNow(file) {
+  for (const b of file?.show?.timeline?.blocks || []) if (b && typeof b === 'object') delete b.id;
   for (const b of file?.show?.timeline?.blocks || []) {
     const own = INFO.generatorOptions[b?.effect];
     if (b?.type !== 'generator' || !own) continue;

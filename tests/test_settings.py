@@ -56,7 +56,8 @@ def test_errors_name_the_block():
 def test_settings_a_block_does_not_have_are_named(block, error):
     with pytest.raises(ValueError, match=error):
         parse_show({"timeline": {"blocks": [block]}})
-    assert parse_block({"type": "hold", "id": "b7"}) == parse_block({"type": "hold"})  # the editor's name of a block is known
+    with pytest.raises(ValueError, match="unknown setting 'id'"):  # the editor's name of a block is not saved
+        parse_block({"type": "hold", "id": "b7"})
 
 
 def test_a_generator_has_the_settings_of_its_effect():

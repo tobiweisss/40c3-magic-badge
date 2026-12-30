@@ -416,7 +416,7 @@ def parse_block(b, number: int | None = None) -> dict:
         raise ValueError(f"{where}unknown type")
     try:
         known = settings_of(b)
-        only_known(b, (*known, "type", "id"))  # id: the editor's name of the block
+        only_known(b, (*known, "type"))
         return {"type": b["type"]} | {key: s.parse(b, key) for key, s in known.items()}
     except ValueError as e:
         raise ValueError(f"{where}{e}") from None

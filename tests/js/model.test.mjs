@@ -152,11 +152,12 @@ test('a project survives saving and loading', () => {
   looks.blink.push(M.newSegment('blink', blocks[3].id));
   looks.border[0].to.offset = -2;
   Object.assign(p.show, {speed: 6, brightness: 50, messages: 'manual'});
-  const again = M.projectFrom(JSON.parse(M.serialize(p)));
-  const withoutIds = s => JSON.parse(JSON.stringify(M.showToJSON(s)));
-  assert.deepEqual(withoutIds(again.show), withoutIds(p.show));
-  assert.deepEqual(again.show.timeline.blocks.map(b => b.id), blocks.map(b => b.id));
-  assert.equal(again.show.timeline.looks.border[0].from.id, blocks[1].id); // attached to the same blocks
+  const file = JSON.parse(M.serialize(p)), again = M.projectFrom(file);
+  assert.deepEqual(M.showToJSON(again.show), M.showToJSON(p.show));
+  assert.ok(file.show.timeline.blocks.every(b => !('id' in b))); // ids only name blocks while the editor runs
+  const loaded = again.show.timeline.blocks;
+  assert.equal(new Set(loaded.map(b => b.id)).size, loaded.length); // each gets a new one
+  assert.equal(again.show.timeline.looks.border[0].from.id, loaded[1].id); // attached to the same blocks
 });
 
 test('saved shows number the blocks of a look segment', () => {
@@ -221,7 +222,9 @@ test('a new generator block has only the settings of its effect', () => {
   const own = b => Object.keys(b).filter(k => !(k in INFO.blockDefaults.generator) && !['id', 'type'].includes(k)).sort();
   assert.deepEqual(own(M.newBlock('generator', {effect: 'eyes'})), Object.keys(INFO.generatorOptions.eyes).sort());
   const saved = {show: {timeline: {blocks: [{...M.newBlock('generator'), ...Object.assign({}, ...Object.values(INFO.effectDefaults)), effect: 'eyes'}]}}};
-  assert.deepEqual(own(M.withoutOtherEffects(saved).show.timeline.blocks[0]), Object.keys(INFO.generatorOptions.eyes).sort());
+  const [written] = M.asWrittenNow(saved).show.timeline.blocks;
+  assert.deepEqual(own(written), Object.keys(INFO.generatorOptions.eyes).sort());
+  assert.ok(!('id' in written)); // earlier editors saved the ids of blocks
 });
 
 test('opens a show as the server hands it over', () => {
