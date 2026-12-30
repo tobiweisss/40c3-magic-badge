@@ -1,6 +1,7 @@
 import itertools
 
 import pytest
+from badge_magic import creatures
 from badge_magic import generators as gen
 from badge_magic.protocol import H, W
 from badge_magic.timeline import _remembered_block, compile_timeline
@@ -103,3 +104,70 @@ def test_settings_of_other_effects_do_not_make_it_again():
     hits = _remembered_block.cache_info().hits
     assert frames(**clip, trail="long", motion="left") == first  # matrix and starfield settings
     assert _remembered_block.cache_info().hits == hits + 1
+
+
+@pytest.mark.parametrize("tempo", ["slow", "medium", "fast"])
+@pytest.mark.parametrize("length", [20, 40, 120])
+def test_fireworks_can_begin_on_a_dark_display(tempo, length):
+    for seed in range(8):
+        for amount in ("few", "many"):
+            fs = frames(effect="fireworks", begin="dark", tempo=tempo, amount=amount, size="large", seed=seed, length=length)
+            assert len(fs) == length and lit(fs[0]) == 0
+            second = [(x, y) for y in range(H) for x in range(W) if fs[1][y][x]]
+            assert second and all(y == H - 1 for _, y in second)  # a rocket on the ground
+            if length >= 60 / {"slow": 0.5, "medium": 1, "fast": 2}[tempo]:
+                assert lit(fs[-1]) == 0  # all burnt out
+
+
+def test_fireworks_are_in_full_swing_by_default():
+    assert frames(effect="fireworks", seed=1) == frames(effect="fireworks", begin="running", seed=1)
+    assert any(lit(frames(effect="fireworks", seed=seed)[0]) for seed in range(4))
+
+
+def test_mixed_bursts_lie_between_the_sizes_they_mix():
+    def average(size):
+        return sum(sum(map(lit, frames(effect="fireworks", seed=seed, length=60, size=size))) for seed in range(24))
+
+    assert average("small") < average("small_medium") < average("medium") < average("medium_large") < average("large")
+    assert average("small") < average("mixed") < average("large")
+
+
+def mirrored(frame):
+    return [row[::-1] for row in frame]
+
+
+@pytest.mark.parametrize("settings", [{"effect": "nyan"}, *({"effect": "animals", "animal": a} for a in creatures.ANIMALS)])
+@pytest.mark.parametrize("path", ["across", "stays"])
+def test_animals_face_the_way_they_go(settings, path):
+    right, left = (frames(**settings, path=path, facing=facing, seed=1) for facing in ("right", "left"))
+    assert [mirrored(f) for f in right] == left != right
+
+
+@pytest.mark.parametrize("animal", creatures.ANIMALS)
+def test_animals_cross_the_whole_display(animal):
+    fs = frames(effect="animals", animal=animal, scenery="off", length=120, seed=1)
+    for x in range(W):
+        assert any(f[y][x] for f in fs for y in range(H - 2)), x  # above the water
+
+
+@pytest.mark.parametrize("kind", creatures.EYES)
+def test_eyes_look_around_and_blink(kind):
+    fs = frames(effect="eyes", eyes=kind, length=60, seed=3)
+    assert len({str(f) for f in fs}) >= 4
+    assert min(map(lit, fs)) < 0.6 * lit(fs[0])  # shut
+    ahead = frames(effect="eyes", eyes=kind, length=60, seed=3, gaze="ahead", blinks="rarely")
+    assert len({str(f) for f in ahead}) <= 6  # open, half open, shut, and a beating heart
+
+
+def test_eyes_blink_more_often_if_asked():
+    def blinks(setting):
+        fs = frames(effect="eyes", gaze="ahead", blinks=setting, length=120, seed=1)
+        return sum(f != fs[0] for f in fs)
+
+    assert blinks("rarely") < blinks("sometimes") < blinks("often")
+
+
+@pytest.mark.parametrize("kind", creatures.EYES)
+def test_all_eyes_follow_the_chosen_look(kind):
+    runs = [frames(effect="eyes", eyes=kind, gaze=gaze, length=60, seed=3) for gaze in creatures.GAZES]
+    assert runs[0] != runs[1] != runs[2] != runs[0]

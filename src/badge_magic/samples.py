@@ -78,6 +78,11 @@ _FACE = ["", "", "..............####.........####", "..............####.........
          "............##...............##", ".............##.............##", "..............###.........###",
          "................###########", ""]  # fmt: skip
 FACE = ["".join("1" if c == "#" else "0" for c in row.ljust(W, ".")) for row in _FACE]
+# One entry of the picker stands for all transitions: some of them in turn, there and back
+PREVIEW_TRANSITIONS = [
+    {"type": "wipe", "edge": "arrow", "front": "solid", "frames": 9}, {"type": "morph", "frames": 7}, {"type": "iris", "frames": 6},
+    {"type": "wipe", "edge": "pacman", "frames": 16, "direction": "right"}, {"type": "push", "frames": 6}, {"type": "glitch", "frames": 8, "seed": "1"},
+]  # fmt: skip
 # Settings that show at a glance what a block can do.
 PREVIEW_SETTINGS = {"text": {"motion": "jump", "hold": 4}, "snake": {"length": 40}, "pong": {"length": 40}, "hold": {"frames": 1}}
 
@@ -107,7 +112,7 @@ def _previews(before: tuple[str, ...] | None, after: tuple[str, ...] | None) -> 
             elif kind == "grains":  # both ways
                 frames = _frames(a, block | {"material": "sand_slow"}, JUGGLE | {"frames": 8}, block | {"way": "rises", "material": "sand_slow"}, b)
             elif kind in CHANGES:
-                frames = _frames(a, block, b)
+                frames = _frames(*(x for i, change in enumerate(PREVIEW_TRANSITIONS) for x in ((a, b)[i % 2], change)))
             else:
                 frames = _frames(a, block, b)[2:-2]
             out.append(_rows(frames))

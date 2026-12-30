@@ -51,6 +51,9 @@ _Avoid_: Effect, kind of collapse
 A block that holds the previous end or the next start for some frames.
 _Avoid_: Hold (the name in the data), still
 
+**Between blocks**:
+The group of blocks that lead from one block to another: transitions and pauses. The block picker has three groups, each with one color; the other two are **content** (texts, drawings, effects, eyes, animals) and **simulations**.
+
 **Simulation**:
 A block that computes its pictures step by step from rules: Game of Life, Pong, Snake, and sand and snow.
 _Avoid_: Game (only Pong and Snake are games)
@@ -68,7 +71,11 @@ A track above the blocks for one kind of look (border, inversion, blink). It hol
 _Avoid_: Layer, effect track
 
 **Look segment**:
-A stretch of a look lane with its settings. It can begin and end at any frame. Each end is attached to the nearest start or end of a block, shifted by the frames in between, so it moves along when blocks change.
+A stretch of a look lane with its settings. It is shown on the whole show, on some blocks, or on some frames. Each end is attached to an **anchor**, shifted by the frames in between, so it moves along when blocks change.
+
+**Anchor**:
+The start or end of a block that an end of a look segment moves with: the nearest one, or one that the user has chosen, which then stays the anchor. The timeline shows it as a pin.
+_Avoid_: Binding (that is where a block gets its pictures from)
 
 **Look**:
 What a look lane draws over the finished frames: a border around the display, inverted pixels, or blinking. A look never changes a block's pictures, unless the block **takes looks along**.

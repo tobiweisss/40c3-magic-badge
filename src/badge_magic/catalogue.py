@@ -20,14 +20,15 @@ from .timeline import (
     MAX_TEXT, RANGES, SECOND_TEXTS, TEXT_MOTIONS, TEXT_OPTIONS, TRANSITION_OPTIONS, TRANSITIONS, seed_from,
 )  # fmt: skip
 
+# type -> (name, description)
 CONTENT_INFO = {
-    "text": {"name": "Text", "color": "#5e9eff", "description": "Stands still, scrolls, is typed, glitches, or its letters move."},
-    "drawing": {"name": "Drawing", "color": "#ff9f0a", "description": "Your own frames, drawn pixel by pixel."},
-    "life": {"name": "Game of Life", "color": "#30d158", "description": "Cells live and die, from your picture or the one before."},
-    "hold": {"name": "Pause", "color": "#8e8e93", "description": "Holds the picture before, or shows the one after."},
-    "pong": {"name": "Pong", "color": "#ff375f", "description": "A game of Pong that plays itself."},
-    "snake": {"name": "Snake", "color": "#bf5af2", "description": "A snake that hunts for food by itself."},
-    "generator": {"name": "Effect", "color": "#ffd60a", "description": "Matrix rain, a starfield, fireworks or an equalizer."},
+    "text": ("Text", "Stands still, scrolls, is typed, glitches, or its letters move."),
+    "drawing": ("Drawing", "Your own frames, drawn pixel by pixel."),
+    "life": ("Game of Life", "Cells live and die, from your picture or the one before."),
+    "hold": ("Pause", "Holds the picture before, or shows the one after."),
+    "pong": ("Pong", "A game of Pong that plays itself."),
+    "snake": ("Snake", "A snake that hunts for food by itself."),
+    "generator": ("Effect", "Matrix rain, fireworks, eyes, animals and more."),
 }
 # kind -> (name, description)
 GENERATOR_INFO = {
@@ -35,6 +36,9 @@ GENERATOR_INFO = {
     "starfield": ("Starfield", "Stars rush past: out of the middle or from one side."),
     "fireworks": ("Fireworks", "Rockets go up and burst into sparks that fall and go out."),
     "equalizer": ("Equalizer", "Bars jump to a beat, bass on the left."),
+    "eyes": ("Eyes", "A pair of eyes that looks around and blinks: human, cute, a cat's, a robot's, hearts and more."),
+    "nyan": ("Nyan cat", "The cat with the pastry body flies through the stars and leaves a rainbow behind."),
+    "animals": ("Animals", "A cat, dog, bunny, duck, fish, bird or snail on its way."),
 }
 _AMOUNT_LABELS = {"few": "Few", "medium": "Medium", "many": "Many"}
 # Labels of the settings in GENERATOR_OPTIONS: name -> (label, {choice: label})
@@ -43,13 +47,22 @@ GENERATOR_OPTION_LABELS = {
     "tempo": ("Tempo", {"slow": "Slow", "medium": "Medium", "fast": "Fast"}),
     "trail": ("Trails", {"short": "Short", "medium": "Medium", "long": "Long"}),
     "motion": ("Stars fly", {"warp": "Out of the middle (warp)", "left": "To the left", "right": "To the right"}),
-    "size": ("Bursts", {"small": "Small", "medium": "Medium", "large": "Large"}),
+    "size": ("Bursts", {"small": "Small", "medium": "Medium", "large": "Large", "small_medium": "Small and medium",
+                        "medium_large": "Medium and large", "mixed": "All sizes"}),
+    "begin": ("Begins", {"running": "In full swing (loops smoothly)", "dark": "On a dark display"}),
     "bars": ("Bar width", {"1": "1 pixel", "2": "2 pixels", "3": "3 pixels", "4": "4 pixels"}),
     "peaks": ("Peak dots", {"on": "Shown", "off": "Hidden"}),
-}
+    "eyes": ("Kind", {"human": "Human", "cute": "Cute", "cat": "Cat", "robot": "Robot", "heart": "Hearts", "angry": "Angry", "sleepy": "Sleepy"}),
+    "gaze": ("Look", {"around": "All around", "sideways": "Left and right", "ahead": "Straight ahead"}),
+    "blinks": ("Blink", {"rarely": "Rarely", "sometimes": "Sometimes", "often": "Often"}),
+    "animal": ("Animal", {"cat": "Cat", "dog": "Dog", "bunny": "Bunny", "duck": "Duck", "fish": "Fish", "bird": "Bird", "snail": "Snail"}),
+    "path": ("Path", {"across": "Across the display", "stays": "Stays in the middle"}),
+    "facing": ("Direction", {"right": "To the right", "left": "To the left"}),
+    "scenery": ("Scenery", {"on": "Shown", "off": "Hidden"}),
+}  # fmt: skip
 # type -> (name, description)
 TRANSITION_INFO = {
-    "wipe": ("Wipe", "The new picture wipes over the old one."),
+    "wipe": ("Wipe", "The new picture wipes over the old one: with a plain edge, an arrow, or Pac-Man."),
     "push": ("Push", "The old picture slides out, the new one slides in."),
     "dissolve": ("Dissolve", "Random pixels switch over."),
     "morph": ("Morph", "Lit pixels travel to their place in the new picture."),
@@ -61,25 +74,39 @@ TRANSITION_INFO = {
     "rain": ("Letter rain", "The letters of the new picture fall from above into their places."),
     "grains": ("Sand and snow", "The picture before collapses into a pile, or the next one rises from it."),
 }
-# Every block type: name, color and description.
-BLOCK_INFO = CONTENT_INFO | {
-    kind: {"name": name, "description": text, "color": "#d4a373" if kind == "grains" else "#64d2ff"}
-    for kind, (name, text) in TRANSITION_INFO.items()
-}
-# What the block picker offers, by group: block types with the settings that make them this entry.
+# What the block picker offers, by group: block types with the settings that make them this entry. There is one
+# entry for all transitions; which one it is can be chosen afterwards.
 PICKER = [
     ("Content", [("drawing", {}), ("text", {}),
-                 *(("generator", {"effect": effect}) for effect in ("matrix", "fireworks", "starfield", "equalizer")),
-                 ("hold", {})]),
+                 *(("generator", {"effect": effect}) for effect in ("matrix", "fireworks", "starfield", "equalizer", "eyes")),
+                 ("generator", {"effect": "nyan", "path": "stays"}), ("generator", {"effect": "animals"})]),
     ("Simulations", [("life", {}), ("pong", {}), ("snake", {}), ("grains", {})]),
-    ("Transitions", [(kind, {}) for kind in CHANGES]),
+    ("Between blocks", [("wipe", {}), ("hold", {})]),
 ]  # fmt: skip
+ANY_TRANSITION = ("Transition", "Leads from the block before into the one after. Choose afterwards how: wipe, push, morph, juggle and more.")
+GROUP_COLORS = {"Content": "#ffd60a", "Simulations": "#30d158", "Between blocks": "#64d2ff"}  # one for each group
+
+
+def _group(kind: str) -> str:
+    entry = "wipe" if kind in CHANGES else kind
+    return next(title for title, entries in PICKER if entry in {k for k, _ in entries})
+
+
+# Every block type: name, description, group and color.
+BLOCK_INFO = {
+    kind: {"name": name, "description": text, "group": _group(kind), "color": GROUP_COLORS[_group(kind)]}
+    for kind, (name, text) in (CONTENT_INFO | TRANSITION_INFO).items()
+}
 _STRENGTHS = {"light": "Light", "medium": "Medium", "strong": "Strong"}
 _SIDES = {"auto": "Automatic", "top": "Top", "bottom": "Bottom", "left": "Left", "right": "Right", "middle": "Middle",
           "random": "Everywhere (random)"}  # fmt: skip
 # Labels of the settings in TRANSITION_OPTIONS: name -> (label, {choice: label})
 TRANSITION_OPTION_LABELS = {
-    "edge": ("Edge", {"straight": "Straight", "diagonal": "Diagonal", "jagged": "Jagged", "soft": "Soft (dissolving)"}),
+    "edge": ("Shape", {"straight": "Straight", "diagonal": "Diagonal", "jagged": "Jagged", "soft": "Soft (dissolving)",
+                       "arrow": "Arrow", "chevron": "Chevron (inverted arrow)", "pacman": "Pac-Man, eating"}),
+    "front": ("Its edge", {"hidden": "Invisible", "line": "Drawn as a line", "solid": "Drawn solid"}),
+    "lanes": ("Pac-Men go", {"together": "All the same way", "alternating": "Up and down in turn"}),
+    "clearance": ("Gap around it", {"0": "None", "1": "1 pixel", **{str(n): f"{n} pixels" for n in (2, 3, 4, 6, 8)}}),
     "path": ("Path", {"straight": "Straight", "arc": "Arc", "swirl": "Swirl", "mixed": "Mixed",
                       "near": "To a place nearby", "across": "Across to the other side"}),
     "timing": ("Start", {"together": "Together", "one_by_one": "One after the other"}),
@@ -102,8 +129,14 @@ TRANSITION_OPTION_LABELS = {
     "wind": ("Wind", {"none": "None", "left": "To the left", "right": "To the right"}),
     "stays": ("Puddle", {"little": "Small", "medium": "Medium", "all": "Everything stays"}),
 }  # fmt: skip
+_DRAWN = ("straight", "diagonal", "jagged", "arrow", "chevron")  # shapes of a wipe whose edge can be drawn
 # When a setting of a transition does something, if not always: if all settings of one of the cases are as here.
 OPTION_WHEN = {
+    "wipe": {
+        "front": [{"edge": edge} for edge in _DRAWN],
+        "lanes": [{"edge": "pacman", "direction": direction} for direction in ("up", "down")],
+        "clearance": [{"edge": "pacman"}, *({"edge": edge, "front": front} for edge in _DRAWN for front in ("line", "solid"))],
+    },
     "grains": {"start": [{"material": "sand_slow"}, {"material": "snow"}], "stays": [{"material": "snow"}]},
     "rain": {"bounces": [{"by": "letters"}]},
 }
@@ -167,7 +200,8 @@ RANDOM_WHEN = {
     "text": [{"motion": "pixels"}, {"motion": "glitch"}],
     "wipe": [{"edge": "soft"}],
     "rain": [{"by": "grains"}, {"start": "random"}],
-} | {kind: [{}] for kind in ("pong", "snake", "generator", "dissolve", "juggle", "glitch", "grains")}  # fmt: skip
+    "generator": [{"effect": effect} for effect in GENERATORS if effect != "animals"] + [{"effect": "animals", "scenery": "on"}],
+} | {kind: [{}] for kind in ("pong", "snake", "dissolve", "juggle", "glitch", "grains")}  # fmt: skip
 # When a block takes the end of the block before, or the start of the block after (see needs() in timeline.py).
 NEEDS_WHEN = {
     "previous": {kind: [{}] for kind in CHANGES}
@@ -206,10 +240,12 @@ STAMPS = [
 
 
 def picker_entry(kind: str, settings: dict) -> dict:
-    """One entry of the block picker. The effects have names of their own."""
+    """One entry of the block picker. The effects have names of their own; one entry stands for all transitions."""
     entry = {"type": kind, "settings": settings} | BLOCK_INFO[kind]
     if kind == "generator":
         entry["name"], entry["description"] = GENERATOR_INFO[settings["effect"]]
+    elif kind in CHANGES:
+        entry["name"], entry["description"] = ANY_TRANSITION
     return entry
 
 
@@ -289,13 +325,14 @@ def check() -> list[str]:
         ("motions", set(TEXT_MOTIONS), set(MOTION_LABELS)),
         ("transitions", set(TRANSITIONS), set(TRANSITION_INFO)),
         ("lanes", set(LANES), set(LANE_LABELS) & set(LANE_DEFAULTS)),
-        ("picker", set(BLOCK_TYPES), {kind for _, entries in PICKER for kind, _ in entries}),
+        ("picker", {*BLOCK_TYPES} - {*CHANGES} | {"wipe"}, {kind for _, entries in PICKER for kind, _ in entries}),
         ("picker effects", set(GENERATORS), {s["effect"] for _, entries in PICKER for kind, s in entries if kind == "generator"}),
         ("materials", set(MATERIALS), set(TRANSITION_OPTION_LABELS["material"][1])),
         ("life starts", {"previous", "own", *SCENES}, set(LIFE_START_LABELS)),
         ("pong endings", set(ENDINGS), set(GAME_ENDING_LABELS["pong"])),
         ("snake endings", set(ENDINGS), set(GAME_ENDING_LABELS["snake"])),
         ("losers", set(LOSERS), set(LOSER_LABELS)),
+        ("group colors", {title for title, _ in PICKER}, set(GROUP_COLORS)),
         ("generators", set(GENERATORS), set(GENERATOR_INFO)),
         ("content types", set(CONTENT_TYPES), set(CONTENT_INFO)),
         ("text options", set(TEXT_OPTIONS), set(TEXT_OPTION_LABELS)),

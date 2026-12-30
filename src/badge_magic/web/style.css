@@ -362,6 +362,15 @@ input[type=checkbox] { accent-color: var(--accent); }
 .look .fill { flex: 1; }
 .look-del { position: sticky; right: 16px; flex: none; margin: 0 14px 0 2px; padding: 0 5px; font-size: 11px; line-height: 14px; background: var(--panel); color: var(--muted); z-index: 2; }
 .look-del:hover { color: var(--danger) !important; border-color: var(--danger) !important; }
+.look.issue { border-color: var(--danger); border-style: dashed; background: var(--panel); }
+.look.issue .look-name { color: var(--danger); font-weight: 600; }
+/* The block edges that the ends of the selected look move with */
+#pins { position: absolute; left: 0; top: -9px; z-index: 5; pointer-events: none; }
+.pin-line { position: absolute; top: 5px; border: 0 dashed var(--text); border-bottom-width: 1px; opacity: .75; }
+.pin-line.right { border-left-width: 1px; }
+.pin-line.left { border-right-width: 1px; }
+.look-pin { position: absolute; top: 0; width: 11px; height: 11px; margin-left: -5.5px; border-radius: 50%; background: var(--text); border: 2px solid var(--panel); box-shadow: 0 0 0 1px var(--text); pointer-events: auto; cursor: grab; touch-action: none; }
+.look-pin:hover { background: var(--accent); }
 .block.covered { box-shadow: inset 0 -4px 0 var(--accent); }
 #laneTip { position: absolute; z-index: 6; top: 0; bottom: 0; width: 2px; background: var(--text); pointer-events: none; }
 #laneTip span {
@@ -381,6 +390,7 @@ input[type=checkbox] { accent-color: var(--accent); }
 .pick b { font-size: 12.5px; }
 .pick canvas, .ready canvas { width: 100%; aspect-ratio: 4; background: #000; border-radius: 4px; image-rendering: pixelated; }
 .pick canvas { margin-bottom: 3px; }
+.cancel-pick { margin-top: 14px; }
 
 #readyMade { width: min(860px, 94vw); max-height: 88vh; padding: 20px; color: var(--text); background: var(--panel); border: 1px solid var(--border); border-radius: 14px; }
 #readyMade::backdrop { background: rgba(0, 0, 0, .6); }
@@ -416,6 +426,9 @@ input[type=checkbox] { accent-color: var(--accent); }
 .insp-section > h2 { color: var(--text); font-size: 14px; text-transform: none; letter-spacing: 0; line-height: 26px; }
 .inspector .hint { margin: 2px 0 8px; }
 .inspector .check { margin-left: 106px; margin-bottom: 7px; }
+.modes { display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px; margin-bottom: 9px; }
+.modes button { width: auto !important; justify-content: center; }
+.inspector .hint:empty { display: none; }
 .group { border-top: 1px solid var(--border); padding-top: 11px; margin-top: 11px; }
 .group h3 { margin: 0 0 8px; font-size: 11.5px; }
 .type-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px; margin-bottom: 10px; }

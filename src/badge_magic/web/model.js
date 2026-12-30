@@ -3,7 +3,7 @@
  * badge_magic/catalogue.py) through init(); it keeps no copies of it. Tested with node --test.
  *
  * In the editor, each end of a look segment is attached to the start or end of a block by the block's id,
- * so it moves along when blocks are rearranged; saved shows use block numbers, as the server and the
+ * so it moves along when blocks are rearranged (`keep`: the user chose this block edge, so it stays the one); saved shows use block numbers, as the server and the
  * command line do. Positions between blocks are "boundaries": boundary k is the start of block k and the
  * end of block k - 1, so a show of n blocks has n + 1 of them. */
 
@@ -135,6 +135,16 @@ export function endAtFrame(blocks, spans, frame, side) {
     if (Math.abs(boundaryFrame(spans, k) - frame) < Math.abs(boundaryFrame(spans, best) - frame)) best = k;
   }
   return endAt(blocks, best, side, frame - boundaryFrame(spans, best));
+}
+/** The frame of the block edge that an end of a look is attached to; null if its block is not there. */
+export function anchorFrame(end, side, blocks, spans) {
+  const i = blocks.findIndex(b => b.id === end.id);
+  return i < 0 ? null : boundaryFrame(spans, edgeOf(end, side) === 'start' ? i : i + 1);
+}
+/** An end of a look moved to a frame: attached to the edge that the user chose for it (`keep`), or else to the nearest one. */
+export function endMoved(end, side, blocks, spans, frame) {
+  const at = end?.keep ? anchorFrame(end, side, blocks, spans) : null;
+  return at === null ? endAtFrame(blocks, spans, frame, side) : {...end, offset: frame - at};
 }
 /** The frames around `frame` that no other look of a lane covers, as [first, end); null if one covers it.
  * `spans` are those of the other looks. */
@@ -360,7 +370,7 @@ export function showToJSON(s) {
   const blocks = s.timeline.blocks, number = (end, side) => {
     if (!end) return undefined;
     const i = blocks.findIndex(b => b.id === end.id);
-    return i < 0 ? undefined : {block: i, edge: edgeOf(end, side), offset: end.offset || 0};
+    return i < 0 ? undefined : {block: i, edge: edgeOf(end, side), offset: end.offset || 0, ...(end.keep && {keep: true})};
   };
   const looks = Object.fromEntries(Object.entries(s.timeline.looks).map(([lane, segments]) => [lane, segments.map(seg => {
     const {id, from, to, ...settings} = seg, j = {...settings};
@@ -380,7 +390,7 @@ export function showFromJSON(o = {}) {
   s.timeline.blocks = blocks;
   const id = (end, side) => {
     const i = Number(end?.block);
-    return Number.isInteger(i) && blocks[i] ? {id: blocks[i].id, edge: edgeOf(end, side), offset: Math.round(Number(end.offset)) || 0} : null;
+    return Number.isInteger(i) && blocks[i] ? {id: blocks[i].id, edge: edgeOf(end, side), offset: Math.round(Number(end.offset)) || 0, ...(end.keep === true && {keep: true})} : null;
   };
   for (const lane of Object.keys(INFO.lanes)) {
     const saved = o.timeline?.looks?.[lane];

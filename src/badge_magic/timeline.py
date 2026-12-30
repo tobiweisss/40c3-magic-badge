@@ -48,8 +48,8 @@ A "seed" decides everything random in a block; the same seed always makes the sa
 or any other text.
 
 A "pong" or "snake" block is a game that plays itself (see games.py). With "ending": "fails" the player
-fails at the end of the block. A "generator" block makes Matrix rain, a starfield, fireworks or an
-equalizer that loops without a jump (see generators.py).
+fails at the end of the block. A "generator" block makes Matrix rain, a starfield, fireworks, an
+equalizer, eyes or animals that loop without a jump (see generators.py).
 
 A show is a timeline plus playback settings; show.py compiles it into badge messages.
 """
@@ -119,7 +119,12 @@ FORMER_TYPES = {
 # Further settings by type of transition: name -> (default, choices)
 OPPOSITE = {"top": "bottom", "bottom": "top", "left": "right", "right": "left"}
 TRANSITION_OPTIONS = {
-    "wipe": {"edge": ("straight", ("straight", "diagonal", "jagged", "soft"))},
+    "wipe": {
+        "edge": ("straight", ("straight", "diagonal", "jagged", "soft", "arrow", "chevron", "pacman")),
+        "front": ("hidden", ("hidden", "line", "solid")),  # how the edge itself is drawn
+        "lanes": ("together", ("together", "alternating")),  # the ways of the four Pac-Men that go up or down
+        "clearance": ("1", ("0", "1", "2", "3", "4", "6", "8")),  # dark pixels between the shape and the pictures
+    },
     "morph": {"path": ("straight", ("straight", "arc", "swirl")), "timing": ("together", ("together", "one_by_one"))},
     "juggle": {
         "height": ("medium", ("low", "medium", "high")),
@@ -430,7 +435,9 @@ def transition(t: dict, a: Grid, b: Grid, inset: int = 0) -> list[Grid]:
         return effects.rain(a, b, n, rng, **options | {"bounces": int(options["bounces"])})
     ts = [(k + 1) / (n + 1) for k in range(n)]
     if kind == "wipe":
-        return _wipe(a, b, ts, direction, options["edge"], rng)
+        if options["edge"] == "pacman":
+            return _pacman(a, b, ts, direction, options["lanes"] == "alternating", int(options["clearance"]))
+        return _wipe(a, b, ts, direction, options["edge"], options["front"], int(options["clearance"]), rng)
     if kind == "push":
         return _push(a, b, ts, direction)
     if kind == "dissolve":
@@ -466,14 +473,26 @@ def _mix(a: Grid, b: Grid, new: Callable[[int, int], bool]) -> Grid:
     return [[(b if new(x, y) else a)[y][x] for x in range(W)] for y in range(H)]
 
 
-def _wipe(a: Grid, b: Grid, ts: list[float], direction: str, edge: str, rng: random.Random) -> list[Grid]:
-    size = W if direction in ("left", "right") else H
-    when = {}  # share of the way at which the edge reaches a pixel
+def _ways(direction: str) -> dict[tuple[int, int], tuple[int, int]]:
+    """Of each pixel: how far along the direction of a wipe it lies, and where across it."""
+    return {
+        (x, y): {"left": (W - 1 - x, y), "right": (x, y), "up": (H - 1 - y, x), "down": (y, x)}[direction]
+        for y in range(H) for x in range(W)
+    }  # fmt: skip
+
+
+def _wipe(
+    a: Grid, b: Grid, ts: list[float], direction: str, edge: str, front: str, clearance: int, rng: random.Random
+) -> list[Grid]:
+    """The new picture comes behind an edge that runs across the display. The edge can be drawn, as a line or as
+    a solid shape, with `clearance` dark pixels on both sides."""
+    size, breadth = (W, H) if direction in ("left", "right") else (H, W)
+    behind, latest = {}, 0.0  # pixels that the edge goes until it reaches a pixel; how much later it arrives at most
+    ways = _ways(direction)
     for y in range(H):
         for x in range(W):
-            along = {"left": W - 1 - x, "right": x, "up": H - 1 - y, "down": y}[direction]
-            across = y if size == W else x
-            late, latest = 0.0, 0.0  # pixels by which the edge arrives later here, and at most
+            along, across = ways[x, y]
+            late = 0.0
             if edge == "diagonal":
                 late, latest = (across, H) if size == W else (across / 4, W / 4)
             elif edge == "jagged":
@@ -482,8 +501,66 @@ def _wipe(a: Grid, b: Grid, ts: list[float], direction: str, edge: str, rng: ran
             elif edge == "soft":
                 latest = size / 3
                 late = rng.random() * latest
-            when[x, y] = (along + late) / (size + latest)
-    return [_mix(a, b, lambda x, y: when[x, y] < _ease(t)) for t in ts]
+            elif edge in ("arrow", "chevron"):  # the tip leads in the middle, or the outer ends do
+                slope = 2 if size == W else 1 / 3
+                latest = (breadth - 1) / 2 * slope
+                late = abs(across - (breadth - 1) / 2) * slope
+                if edge == "chevron":
+                    late = latest - late
+            behind[x, y] = along + late
+    if front == "hidden" or edge == "soft":
+        when = {cell: way / (size + latest) for cell, way in behind.items()}
+        return [_mix(a, b, lambda x, y: when[x, y] < _ease(t)) for t in ts]
+    steep = size == W and edge != "straight" and edge != "diagonal"  # rows are far apart along the edge
+    flat = front == "solid" and edge in ("arrow", "chevron", "jagged")  # filled up to a straight back
+    if flat:
+        thick = latest + (2 if edge == "arrow" else 3)
+    else:
+        thick = (4 if edge != "jagged" and steep else 2) if front == "line" else 4 if size == W else 3
+    before = clearance * (2 if steep else 1)
+    after = clearance if flat else before
+    out = []
+    for t in ts:
+        reached = _ease(t) * (before + size + latest * (not flat) + thick + after) - before
+        frame = blank()
+        for (x, y), way in behind.items():
+            into = reached - way  # pixels that the edge has passed; negative ahead of it
+            left = into - thick if not flat else reached - ways[x, y][0] - thick  # and that its back has passed
+            if into <= -before:
+                frame[y][x] = a[y][x]
+            elif left >= after:
+                frame[y][x] = b[y][x]
+            else:
+                frame[y][x] = int(into > 0 and left <= 0)
+        out.append(frame)
+    return out
+
+
+def _pacman(a: Grid, b: Grid, ts: list[float], direction: str, alternating: bool, clearance: int) -> list[Grid]:
+    """Pac-Man eats the old picture and leaves the new one behind. Upwards and downwards there are four of them, side
+    by side; `alternating` sends every other one the opposite way."""
+    size = W if direction in ("left", "right") else H
+    middle = (H - 1) // 2
+    radius = middle if size == W else middle - 1  # side by side they need a gap
+    reach = radius + 1.5 + clearance  # from its center to where nothing is seen of it any more
+    ways = _ways(direction)
+    if alternating and size == H:
+        ways = {cell: (size - 1 - along if across // H % 2 else along, across) for cell, (along, across) in ways.items()}
+    out = []
+    for k, t in enumerate(ts):
+        center = t * (size - 1 + 2 * reach) - reach
+        mouth = (0.85, 0.4, 0.0, 0.4)[k % 4]  # how far it is open: pixels up and down per pixel ahead
+        frame = blank()
+        for (x, y), (along, across) in ways.items():
+            u, v = along - center, across % H - middle
+            away = math.hypot(u, v)
+            if away <= radius + 0.4:
+                eye, bite = abs(u - 0.5) <= 0.5 and v == 2 - radius, u > -0.5 and abs(v) < (u + 1) * mouth
+                frame[y][x] = int(not eye and not bite)
+            elif away > radius + 0.5 + clearance:  # the ring around it is dark
+                frame[y][x] = (a if u > 0 else b)[y][x]
+        out.append(frame)
+    return out
 
 
 def _push(a: Grid, b: Grid, ts: list[float], direction: str) -> list[Grid]:
@@ -575,7 +652,7 @@ def border_style(seg: dict) -> Border | None:
         direction = _choice(seg, "border_direction", BORDER_DIRECTIONS)
         speed = _float(seg, "border_speed", 1, *RANGES["border_speed"])
         dash, gap = (_int(seg, k, LOOK_DEFAULTS[k], *RANGES[k]) for k in ("border_dash", "border_gap"))
-        return Border("dashes", dash, gap, -speed if direction == "counterclockwise" else speed)
+        return Border("dashes", dash, gap, -speed if direction == "counterclockwise" else speed, sides=_border_sides(seg))
     if style == "blink":
         return Border(style, blink=_int(seg, "border_blink", 8, *RANGES["border_blink"]), sides=_border_sides(seg))
     return Border(style, sides=_border_sides(seg)) if style else None
