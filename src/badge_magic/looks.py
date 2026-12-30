@@ -2,8 +2,12 @@
 
 A look lane is a list of look segments, each from an edge of a block to an edge of a block (see timeline.py).
 Animated looks run on smoothly as long as consecutive frames have the same look, also across the loop.
+
+Each lane is declared once, in LANE_KINDS: the look its segments draw, how it is drawn, and whether a transition
+that takes the looks along puts it into its pictures. Its settings are declared in settings.LOOK_SETTINGS.
 """
 
+from collections.abc import Callable
 from typing import NamedTuple
 
 from .picture import H, W, Grid, Pixels, blank
@@ -31,7 +35,7 @@ class Blink(NamedTuple):
     every: int  # frames from one blink to the next
 
 
-Look = tuple[Border | None, Inversion | None, Blink | None]  # one per lane
+Look = tuple  # the style of each lane in a frame, in the order of LANES; None: the lane draws nothing there
 
 
 Phase = tuple[int, int]  # a frame's number in a run of frames with the same style, and the length of this run
@@ -59,7 +63,6 @@ def blink_style(seg: dict) -> Blink:
     return Blink(seg["blink_every"])
 
 
-LANE_STYLES = {"border": border_style, "invert": inversion_style, "blink": blink_style}
 
 
 # ---------------------------------------------------------------- where the looks are
@@ -76,7 +79,7 @@ def _anchor(seg: dict, key: str, spans: list[tuple[int, int]], total: int) -> in
 
 def read_lanes(lanes: dict) -> dict[str, list[tuple[dict, object]]]:
     """The segments of each lane (as settings.parse_looks() returns them) with the look they draw."""
-    return {lane: [(seg, LANE_STYLES[lane](seg)) for seg in lanes[lane]] for lane in LANES}
+    return {lane: [(seg, LANE_KINDS[lane].style(seg)) for seg in lanes[lane]] for lane in LANES}
 
 
 def frame_looks(lanes: dict, spans: list[tuple[int, int]], total: int, taking: list[bool]) -> list[Look]:
@@ -89,12 +92,18 @@ def frame_looks(lanes: dict, spans: list[tuple[int, int]], total: int, taking: l
                 styles[lane][f] = style
     for (start, length), takes in zip(spans, taking):
         if takes:  # its pictures have the looks already
-            for lane in ("border", "invert"):
-                styles[lane][start : start + length] = [None] * length
+            for lane in LANES:
+                if LANE_KINDS[lane].taken_along:
+                    styles[lane][start : start + length] = [None] * length
     return list(zip(*(styles[lane] for lane in LANES)))
 
 
-def phases(looks: list[Look]) -> list[tuple[Phase, Phase, Phase]]:
+def taken_along(look: Look) -> Look:
+    """What a transition that takes the looks along puts into its pictures of a frame with this look."""
+    return tuple(style if LANE_KINDS[lane].taken_along else None for lane, style in zip(LANES, look))
+
+
+def phases(looks: list[Look]) -> list[tuple[Phase, ...]]:
     """The phase of each lane in each frame."""
     return list(zip(*(_phases([look[k] for look in looks]) for k in range(len(LANES)))))
 
@@ -116,15 +125,11 @@ def _phases(styles: list) -> list[Phase]:
     return out
 
 
-def dressed(picture: Grid, look: Look, phase: tuple[Phase, Phase, Phase]) -> Grid:
-    """Draw the looks into a picture; `phase`: of each lane in this frame."""
-    border, inversion, blink = look
-    if border:
-        picture = with_border(picture, border, *phase[0])
-    if inversion:
-        picture = inverted(picture, inversion, *phase[1])
-    if blink:
-        picture = blinked(picture, blink.every, *phase[2])
+def dressed(picture: Grid, look: Look, phase: tuple[Phase, ...]) -> Grid:
+    """Draw the looks into a picture, lane by lane in the order of LANES; `phase`: of each lane in this frame."""
+    for lane, style, (frame, frames) in zip(LANES, look, phase):
+        if style:
+            picture = LANE_KINDS[lane].draw(picture, style, frame, frames)
     return picture
 
 
@@ -207,3 +212,19 @@ def inverted(grid: Grid, inversion: Inversion, frame: int, frames: int) -> Grid:
         right = 2 * W * (frame * max(1, round(frames / inversion.period)) / frames % 1)
         left = right - W
     return [[1 - v if left <= x < right else v for x, v in enumerate(row)] for row in grid]
+
+
+# ---------------------------------------------------------------- the lanes
+class Lane(NamedTuple):
+    style: Callable[[dict], object]  # the look a segment draws, from its settings; None: nothing
+    draw: Callable[[Grid, object, int, int], Grid]  # (picture, its look, frame, frames of the run of this look)
+    taken_along: bool  # a transition that takes the looks along puts it into its pictures
+
+
+LANE_KINDS = {
+    "border": Lane(border_style, with_border, taken_along=True),
+    "invert": Lane(inversion_style, inverted, taken_along=True),
+    "blink": Lane(blink_style, lambda grid, blink, frame, frames: blinked(grid, blink.every, frame, frames), taken_along=False),
+}
+assert tuple(LANE_KINDS) == LANES, "every lane is declared, in the order in which it is drawn"
+

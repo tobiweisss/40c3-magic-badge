@@ -166,3 +166,12 @@ def test_blinking_and_sweeping_speeds(lane, options, key):
 def test_unknown_looks_are_refused(looks):
     with pytest.raises(ValueError):
         plan(text(), looks=looks)
+
+
+def test_every_lane_is_declared_with_its_settings():
+    from badge_magic import looks, settings
+
+    assert tuple(looks.LANE_KINDS) == settings.LANES == tuple(settings.LOOK_SETTINGS)
+    assert [lane for lane, kind in looks.LANE_KINDS.items() if kind.taken_along] == ["border", "invert"]  # blinking is not
+    border, inversion, blink = looks.Border("solid"), looks.Inversion("solid"), looks.Blink(8)
+    assert looks.taken_along((border, inversion, blink)) == (border, inversion, None)

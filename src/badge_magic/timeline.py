@@ -168,7 +168,7 @@ class _Compiler:
             spans, shown, phases = self.known
             start, length = spans[i]
             at = (start - 1 if step < 0 else start + length) % len(shown)
-            picture = looks.dressed(picture, shown[at][:2] + (None,), phases[at])
+            picture = looks.dressed(picture, looks.taken_along(shown[at]), phases[at])
         return picture
 
 
