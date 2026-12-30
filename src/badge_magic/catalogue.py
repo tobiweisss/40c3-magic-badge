@@ -1,13 +1,13 @@
 """What the web app offers and the words it uses: the single source for its options, labels,
 limits, defaults and stamps. The web app receives `info()` and keeps no copies.
 
-The labels are keyed by the options of timeline.py, effects.py and font.py; tests check that
+The labels are keyed by the options of settings.py, looks.py and font.py; tests check that
 every option has a label, so the two cannot drift apart.
 """
 
 import itertools
 
-from .effects import BORDER_DIRECTIONS, BORDER_PRESETS, BORDER_SIDES, BORDERS, INVERSIONS, MATERIALS, OUTLINES
+from .looks import BORDER_DIRECTIONS, BORDER_PRESETS, BORDER_SIDES, BORDERS, INVERSIONS, LANES, LOOK_DEFAULTS
 from .font import FONTS
 from .games import ENDINGS, LOSERS
 from .generators import GENERATOR_OPTIONS, GENERATORS
@@ -17,10 +17,10 @@ from .protocol import (
     ANIMATION_FPS, BRIGHTNESS, FRAME_W, H, MAX_ANIMATION_FRAMES, MAX_BYTES, MAX_MESSAGES, W, animation_frames_that_fit,
 )  # fmt: skip
 from .settings import (
-    BLOCK_TYPES, CHANGES, CONTENT_TYPES, FORMER_TYPES, LIFE_STARTS, MAX_BLOCKS, MAX_TEXT, RANGES, SECOND_TEXTS, TEXT_MOTIONS,
+    BLOCK_TYPES, CHANGES, CONTENT_TYPES, FORMER_TYPES, OUTLINES, LIFE_STARTS, MAX_BLOCKS, MAX_TEXT, RANGES, SECOND_TEXTS, TEXT_MOTIONS,
     TEXT_OPTIONS, TRANSITION_OPTIONS, TRANSITIONS, AUTO_NUMBERS, editor_defaults,
 )  # fmt: skip
-from .timeline import LANES, LOOK_DEFAULTS
+from .transitions import MATERIALS
 
 # type -> (name, description)
 CONTENT_INFO = {

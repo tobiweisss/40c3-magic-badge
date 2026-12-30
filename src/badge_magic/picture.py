@@ -66,3 +66,20 @@ def on_display(pixels: Iterable[Cell], inset: int) -> Grid:
     """Pixels of the playing field as a picture of the whole display. A pixel may lie outside the field, e.g. one
     that hops up into the margin; only pixels off the display are left out."""
     return to_grid(shifted(pixels, inset, inset))
+
+
+def join(parts) -> Pixels:
+    """All lit pixels of several pictures."""
+    return set().union(*parts)
+
+
+def middle(picture: Pixels) -> float:
+    """The column in the middle of a picture, e.g. of a letter."""
+    xs = [x for x, _ in picture]
+    return (min(xs) + max(xs)) / 2
+
+
+def hop(step: float, duration: float, height: int) -> int:
+    """Height above the ground of something that started to hop `step` frames ago."""
+    u = step / duration
+    return round(4 * height * u * (1 - u)) if 0 < u < 1 else 0

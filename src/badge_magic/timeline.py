@@ -56,470 +56,25 @@ A show is a timeline plus playback settings; show.py compiles it into badge mess
 """
 
 import json
-import math
-import random
-from collections.abc import Callable
 from functools import lru_cache
-from typing import NamedTuple
 
-from . import effects, games, generators
-from .effects import BORDER_DIRECTIONS, BORDER_PRESETS, BORDER_SIDES, BORDERS, INVERSIONS, Border, Inversion, join
-from .font import render_letters
-from .patterns import SCENES, life_step, scene
-from .picture import H, W, Grid, Pixels, blank, from_rows, shifted, to_grid, to_rows
-from .seeds import rng as seeded
-from .settings import (
-    CHANGES, MAX_TOTAL_FRAMES, RANGES, TRANSITION_OPTIONS, TRANSITIONS, choice, number, parse_block, parse_show,
-)  # fmt: skip
-
-# Settings of look segments: lengths in pixels, border_speed in pixels per frame, the rest in frames per blink or sweep.
-LOOK_DEFAULTS = {"border_dash": 2, "border_gap": 2, "border_speed": 1, "border_direction": "clockwise", "border_blink": 8,
-                 "border_sides": list(BORDER_SIDES),
-                 "invert_blink": 8, "invert_sweep": 32, "blink_every": 8}  # fmt: skip
-LANES = ("border", "invert", "blink")
-EDGES = ("start", "end")  # where an end of a look segment is attached to its block
-OPPOSITE = {"top": "bottom", "bottom": "top", "left": "right", "right": "left"}
-
-
-# ---------------------------------------------------------------- text
-def _letters(c: dict, text: str, room: int | None = None) -> tuple[list[Pixels], int]:
-    """Lit pixels of each letter and the width of the text. An automatic gap makes outlined letters fit into `room`."""
-    if c["gap"] is not None:
-        letters, width = render_letters(text, c["font"], c["gap"])
-    else:
-        for gap in (3, 2, 1) if c["outline"] else (1,):
-            letters, width = render_letters(text, c["font"], gap)
-            if room is None or width <= room:
-                break
-    return [shifted(letter, 0, -c["raise"]) for letter in letters], width
-
-
-def _centered(c: dict, text: str, room: int | None) -> tuple[list[Pixels], int, int]:
-    """The letters in the middle of the display, and the text's first column and the one after its last."""
-    letters, width = _letters(c, text, room)
-    left = (W - width) // 2
-    return [shifted(letter, left) for letter in letters], left, left + width
-
-
-def _two_lines(c: dict, texts: list[str], room: int | None) -> tuple[list[Pixels], int, int]:
-    """Two centered lines of the small font. They fill the display exactly, with one row between them."""
-    c = {**c, "font": "small", "raise": 0}
-    (upper, *a), (lower, *b) = (_centered(c, text, room) for text in texts)
-    return [shifted(p, 0, -3) for p in upper] + [shifted(p, 0, 3) for p in lower], min(a[0], b[0]), max(a[1], b[1])
-
-
-def _text_block(c: dict, margin: int) -> list[Grid]:
-    motion, second, style = c["motion"], c["second"], c["outline"]
-    texts = [c["text"], c["text2"]]
-    room = None if motion == "scroll_through" else W - 2
-    if second == "line":
-        c, style = {**c, "outline": None}, None  # no room for an outline
-        arranged = [_two_lines(c, texts, room)]
-        if motion != "typewriter":
-            arranged[0][0].sort(key=lambda letter: min(letter))  # both lines move together
-    else:
-        arranged = [_centered(c, text, room) for text in (texts if second else texts[:1])]
-    letters = [a[0] for a in arranged]  # of each text that takes turns
-    left, right = min(a[1] for a in arranged), max(a[2] for a in arranged)
-    whole = [join(ls) for ls in letters]
-    around = 1 if style else 0
-    inset = 0 if second == "line" else margin + around
-
-    step, hold, move, swap = c["step"], c["hold"], c["move"], c["swap"]
-    from_right = c["from"] != "left"
-    start = W - left + around if from_right else -(right + around)  # just outside the display
-    towards = -step if from_right else step
-
-    def turn(frame: int) -> int:
-        """Which text is shown in a frame, if they take turns from frame 0 on."""
-        return frame // swap % len(letters)
-
-    def standing(n: int) -> list[Pixels]:
-        return [whole[turn(i)] for i in range(n)]
-
-    if motion in ("still", "glitch") or not letters[0]:
-        pictures = standing(max(1, hold))
-    elif motion == "scroll_in":
-        pictures = [shifted(whole[0], dx) for dx in range(start, 0, towards)] + standing(hold + 1)
-    elif motion == "scroll_through":
-        end = -(right + around) if from_right else W - left + around
-        pictures = [shifted(whole[turn(i)], dx) for i, dx in enumerate(range(start, end + towards // step, towards))]
-    elif motion == "typewriter":
-        pictures = [join(letters[0][: i + 1]) for i in range(len(letters[0]))] + standing(hold)
-    elif motion == "run":
-        runs = [effects.run(ls, hold, move, from_right) for ls in letters]
-        leaving = move // 2 + hold
-        pictures = runs[0][: move // 2] + standing(hold) + runs[turn(max(0, hold - 1))][leaving:]
-    else:
-        def moved(ls: list[Pixels]) -> list[Pixels]:
-            if not ls:
-                return [set()] * (hold + move)
-            if motion == "jump":
-                return effects.jump(ls, hold, move, inset)
-            if motion == "wave":
-                return effects.wave(ls, hold, move, inset, c["wave_height"], c["wave_length"], c["wave_every"], from_right)
-            return effects.pixels(ls, hold, move, inset, seeded(c["seed"]))
-
-        both = [moved(ls) for ls in letters]
-        pictures = [both[turn(i)][i] for i in range(hold + move)]
-    if style:
-        pictures = [effects.outline(p, style, i, len(pictures), c["outline_blink"]) for i, p in enumerate(pictures)]
-    if motion == "glitch":
-        changes = [i for i in range(1, len(pictures)) if turn(i) != turn(i - 1)]
-        pictures = effects.glitch(pictures, c["glitch_every"], c["glitch_strength"], seeded(c["seed"]), changes)
-    return [to_grid(p) for p in pictures]
-
-
-def text_picture(c: dict) -> Grid:
-    """A text as one picture as wide as the text, e.g. to stamp it into a drawing."""
-    c = parse_block({**c, "type": "text"})
-    letters, width = _letters({**c, "outline": None}, c["text"])
-    lit = join(letters)
-    return [[int((x, y) in lit) for x in range(max(1, width))] for y in range(H)]
-
-
-# ---------------------------------------------------------------- life
-def _life_block(c: dict, previous: Grid | None) -> list[Grid]:
-    start = c["start"]
-    from_previous = start == "previous" and previous is not None
-    count = c["generations"]  # shown ones, so this is the number of frames
-    every, skip, stop, wrap = c["every"], c["skip"], c["stop_on_repeat"], c["wrap"]
-    p = 0
-    if start in SCENES:
-        grid, wrap = scene(start), True
-    else:
-        grid = previous if from_previous else from_rows(c["grid"])
-        if not wrap:
-            p = 60  # hidden border so patterns can leave the view
-            side, above = [0] * p, [[0] * (W + 2 * p)] * p
-            grid = above + [side + row + side for row in grid] + above
-    for _ in range(skip or (every if from_previous else 0)):  # the previous block has shown the start already
-        grid = life_step(grid, wrap)
-    frames, seen = [], set()
-    while True:
-        view = [row[p : p + W] for row in grid[p : p + H]]
-        key = tuple(map(tuple, view))
-        if stop and key in seen:
-            break
-        seen.add(key)
-        frames.append(view)
-        if len(frames) == count:
-            break
-        for _ in range(every):
-            grid = life_step(grid, wrap)
-    return frames + frames[-2::-1] if c["backwards"] and len(frames) > 1 else frames
-
-
-# ---------------------------------------------------------------- transitions
-def _ease(t: float) -> float:
-    return t * t * (3 - 2 * t)
-
-
-def _lit(g: Grid) -> list[tuple[int, int]]:
-    return [(x, y) for y in range(H) for x in range(W) if g[y][x]]
+from . import games, generators, looks, text, transitions
+from .patterns import life_frames
+from .picture import Grid, blank, from_rows, to_rows
+from .settings import CHANGES, MAX_TOTAL_FRAMES, TRANSITIONS, parse_block, parse_show
 
 
 def transition(t: dict, a: Grid, b: Grid, inset: int = 0) -> list[Grid]:
-    """Frames strictly between a (the previous end) and b (the next start).
-
-    Pictures collapse, rise and juggle inside a margin of `inset` pixels.
-    """
+    """The frames strictly between a (the previous end) and b (the next start) of a transition block, which is
+    checked first (see transitions.transition)."""
     if t.get("type") not in TRANSITIONS:
         raise ValueError(f"unknown transition {t.get('type')!r}")
-    t = parse_block(t)
-    kind, n, direction = t["type"], t["frames"], t["direction"]
-    options = {key: t[key] for key in TRANSITION_OPTIONS.get(kind, {})}  # the settings besides frames, direction and seed
-    rng = seeded(t["seed"])
-    if kind == "grains":
-        rises, start = options["way"] == "rises", options["start"]
-        if rises:  # what appears first is what would fall last
-            start = OPPOSITE.get(start, start)
-        wind = {"none": 0, "left": -1, "right": 1}[options["wind"]]
-        stays = {"little": 0.15, "medium": 0.35, "all": 1}[options["stays"]]
-        pictures = effects.collapse(options["material"], b if rises else a, n, rng, inset, wind, start, stays)
-        return pictures[::-1] if rises else pictures  # a rise is a collapse backwards
-    if kind == "juggle":
-        return effects.juggle(a, b, n, rng, inset, **options | {"bounces": int(options["bounces"])})
-    if kind == "glitch":
-        return effects.glitch_over(a, b, n, rng, **options)
-    if kind == "rain":
-        return effects.rain(a, b, n, rng, **options | {"bounces": int(options["bounces"])})
-    ts = [(k + 1) / (n + 1) for k in range(n)]
-    if kind == "wipe":
-        if options["edge"] == "pacman":
-            return _pacman(a, b, ts, direction, options["lanes"] == "alternating", int(options["clearance"]))
-        return _wipe(a, b, ts, direction, options["edge"], options["front"], int(options["clearance"]), rng)
-    if kind == "push":
-        return _push(a, b, ts, direction)
-    if kind == "dissolve":
-        cells = [(x, y) for y in range(H) for x in range(W)]
-        rng.shuffle(cells)
-        order = {cell: i for i, cell in enumerate(cells)}
-        return [_mix(a, b, lambda x, y: order[x, y] < round(t_ * len(cells))) for t_ in ts]
-    if kind == "morph":
-        if not _lit(a) or not _lit(b):
-            return transition({**t, "type": "dissolve"}, a, b)
-        return _morph(a, b, ts, options["path"], options["timing"] == "one_by_one")
-    if kind == "blinds":
-        width = int(options["width"])
-        vertical = options["stripes"] == "vertical"
-        return [_mix(a, b, lambda x, y: (x if vertical else y) % width < math.ceil(t_ * width)) for t_ in ts]
-    if kind == "iris":
-        return _iris(a, b, ts, options["shape"], options["motion"] == "close")
-    return _flash(a, b, n, options["flashes"])
+    return transitions.transition(parse_block(t), a, b, inset)
 
 
-def _mix(a: Grid, b: Grid, new: Callable[[int, int], bool]) -> Grid:
-    """b where new(x, y), else a."""
-    return [[(b if new(x, y) else a)[y][x] for x in range(W)] for y in range(H)]
-
-
-def _ways(direction: str) -> dict[tuple[int, int], tuple[int, int]]:
-    """Of each pixel: how far along the direction of a wipe it lies, and where across it."""
-    return {
-        (x, y): {"left": (W - 1 - x, y), "right": (x, y), "up": (H - 1 - y, x), "down": (y, x)}[direction]
-        for y in range(H) for x in range(W)
-    }  # fmt: skip
-
-
-def _wipe(
-    a: Grid, b: Grid, ts: list[float], direction: str, edge: str, front: str, clearance: int, rng: random.Random
-) -> list[Grid]:
-    """The new picture comes behind an edge that runs across the display. The edge can be drawn, as a line or as
-    a solid shape, with `clearance` dark pixels on both sides."""
-    size, breadth = (W, H) if direction in ("left", "right") else (H, W)
-    behind, latest = {}, 0.0  # pixels that the edge goes until it reaches a pixel; how much later it arrives at most
-    ways = _ways(direction)
-    for y in range(H):
-        for x in range(W):
-            along, across = ways[x, y]
-            late = 0.0
-            if edge == "diagonal":
-                late, latest = (across, H) if size == W else (across / 4, W / 4)
-            elif edge == "jagged":
-                depth = 2 if size == W else 1
-                late, latest = abs(across % 4 - 2) * depth, 2 * depth
-            elif edge == "soft":
-                latest = size / 3
-                late = rng.random() * latest
-            elif edge in ("arrow", "chevron"):  # the tip leads in the middle, or the outer ends do
-                slope = 2 if size == W else 1 / 3
-                latest = (breadth - 1) / 2 * slope
-                late = abs(across - (breadth - 1) / 2) * slope
-                if edge == "chevron":
-                    late = latest - late
-            behind[x, y] = along + late
-    if front == "hidden" or edge == "soft":
-        when = {cell: way / (size + latest) for cell, way in behind.items()}
-        return [_mix(a, b, lambda x, y: when[x, y] < _ease(t)) for t in ts]
-    steep = size == W and edge != "straight" and edge != "diagonal"  # rows are far apart along the edge
-    flat = front == "solid" and edge in ("arrow", "chevron", "jagged")  # filled up to a straight back
-    if flat:
-        thick = latest + (2 if edge == "arrow" else 3)
-    else:
-        thick = (4 if edge != "jagged" and steep else 2) if front == "line" else 4 if size == W else 3
-    before = clearance * (2 if steep else 1)
-    after = clearance if flat else before
-    out = []
-    for t in ts:
-        reached = _ease(t) * (before + size + latest * (not flat) + thick + after) - before
-        frame = blank()
-        for (x, y), way in behind.items():
-            into = reached - way  # pixels that the edge has passed; negative ahead of it
-            left = into - thick if not flat else reached - ways[x, y][0] - thick  # and that its back has passed
-            if into <= -before:
-                frame[y][x] = a[y][x]
-            elif left >= after:
-                frame[y][x] = b[y][x]
-            else:
-                frame[y][x] = int(into > 0 and left <= 0)
-        out.append(frame)
-    return out
-
-
-def _pacman(a: Grid, b: Grid, ts: list[float], direction: str, alternating: bool, clearance: int) -> list[Grid]:
-    """Pac-Man eats the old picture and leaves the new one behind. Upwards and downwards there are four of them, side
-    by side; `alternating` sends every other one the opposite way."""
-    size = W if direction in ("left", "right") else H
-    middle = (H - 1) // 2
-    radius = middle if size == W else middle - 1  # side by side they need a gap
-    reach = radius + 1.5 + clearance  # from its center to where nothing is seen of it any more
-    ways = _ways(direction)
-    if alternating and size == H:
-        ways = {cell: (size - 1 - along if across // H % 2 else along, across) for cell, (along, across) in ways.items()}
-    out = []
-    for k, t in enumerate(ts):
-        center = t * (size - 1 + 2 * reach) - reach
-        mouth = (0.85, 0.4, 0.0, 0.4)[k % 4]  # how far it is open: pixels up and down per pixel ahead
-        frame = blank()
-        for (x, y), (along, across) in ways.items():
-            u, v = along - center, across % H - middle
-            away = math.hypot(u, v)
-            if away <= radius + 0.4:
-                eye, bite = abs(u - 0.5) <= 0.5 and v == 2 - radius, u > -0.5 and abs(v) < (u + 1) * mouth
-                frame[y][x] = int(not eye and not bite)
-            elif away > radius + 0.5 + clearance:  # the ring around it is dark
-                frame[y][x] = (a if u > 0 else b)[y][x]
-        out.append(frame)
-    return out
-
-
-def _push(a: Grid, b: Grid, ts: list[float], direction: str) -> list[Grid]:
-    out = []
-    for t in ts:
-        if direction in ("left", "right"):
-            off = round(_ease(t) * W)
-            rows = [(ra + rb)[off : off + W] if direction == "left" else (rb + ra)[W - off : 2 * W - off]
-                    for ra, rb in zip(a, b)]  # fmt: skip
-        else:
-            off = round(_ease(t) * H)
-            rows = (a + b)[off : off + H] if direction == "up" else (b + a)[H - off : 2 * H - off]
-        out.append([row[:] for row in rows])
-    return out
-
-
-def _morph(a: Grid, b: Grid, ts: list[float], path: str, one_by_one: bool) -> list[Grid]:
-    """Lit pixels travel to their places in the new picture."""
-    pa, pb = sorted(_lit(a)), sorted(_lit(b))
-    m = max(len(pa), len(pb))
-    pairs = [(pa[i * len(pa) // m], pb[i * len(pb) // m]) for i in range(m)]
-    cx, cy, stretch = (W - 1) / 2, (H - 1) / 2, W / H
-    out = []
-    for t in ts:
-        f = blank()
-        for i, ((ax, ay), (bx, by)) in enumerate(pairs):
-            # One by one, each pixel takes half of the time.
-            e = _ease(min(1, max(0, 2 * t - i / m))) if one_by_one else _ease(t)
-            x, y = ax + (bx - ax) * e, ay + (by - ay) * e
-            if path == "arc":
-                height = min((ay + by) / 2, 2 + math.hypot(bx - ax, by - ay) / 3)  # not above the display
-                y -= 4 * height * e * (1 - e)
-            elif path == "swirl":  # once around the middle, on an ellipse
-                turn = 2 * math.pi * e
-                dx, dy = x - cx, (y - cy) * stretch
-                x = cx + dx * math.cos(turn) - dy * math.sin(turn)
-                y = cy + (dx * math.sin(turn) + dy * math.cos(turn)) / stretch
-            if 0 <= round(x) < W and 0 <= round(y) < H:
-                f[round(y)][round(x)] = 1
-        out.append(f)
-    return out
-
-
-def _iris(a: Grid, b: Grid, ts: list[float], shape: str, closes: bool) -> list[Grid]:
-    """A shape with the new picture opens, or one with the old picture closes."""
-    cx, cy = (W - 1) / 2, (H - 1) / 2
-    distance, largest = {
-        "circle": (lambda dx, dy: math.hypot(dx, dy * 2), (math.hypot(cx, cy) + 1) * 1.2),
-        "diamond": (lambda dx, dy: dx + 2 * dy, cx + 2 * cy),
-        "rectangle": (lambda dx, dy: max(dx, dy * cx / cy), cx),
-    }[shape]
-    out = []
-    for t in ts:
-        size = (1 - _ease(t) if closes else _ease(t)) * largest
-        out.append(_mix(a, b, lambda x, y: (distance(abs(x - cx), abs(y - cy)) <= size) != closes))
-    return out
-
-
-def _flash(a: Grid, b: Grid, n: int, flashes: str) -> list[Grid]:
-    def inverse(g: Grid) -> Grid:
-        return [[1 - v for v in row] for row in g]
-
-    if flashes == "classic":
-        sequence = [inverse(a), blank(), inverse(b)]
-        return [sequence[i % 3] for i in range(n)]
-    parts = 2 * min(int(flashes), (n + 1) // 2) - 1  # inverted, normal, inverted, ...
-    out = []
-    for i in range(n):
-        picture = a if 2 * i + 1 < n else b
-        out.append(picture if i * parts // n % 2 else inverse(picture))
-    return out
-
-
-# ---------------------------------------------------------------- looks
-class Blink(NamedTuple):
-    every: int  # frames from one blink to the next
-
-
-Look = tuple[Border | None, Inversion | None, Blink | None]  # one per lane
-Phase = tuple[int, int]  # a frame's number in a run of frames with the same style, and the length of this run
-
-
-def border_style(seg: dict) -> Border | None:
-    """The border a look segment draws."""
-    style = choice(seg, "style", (*BORDERS, *BORDER_PRESETS))
-    seg = LOOK_DEFAULTS | BORDER_PRESETS.get(style, {}) | seg
-    if style == "dashes" or style in BORDER_PRESETS:
-        direction = choice(seg, "border_direction", BORDER_DIRECTIONS)
-        speed = number(seg, "border_speed", 1, *RANGES["border_speed"], integer=False)
-        dash, gap = (number(seg, k, LOOK_DEFAULTS[k], *RANGES[k]) for k in ("border_dash", "border_gap"))
-        return Border("dashes", dash, gap, -speed if direction == "counterclockwise" else speed, sides=_border_sides(seg))
-    if style == "blink":
-        return Border(style, blink=number(seg, "border_blink", 8, *RANGES["border_blink"]), sides=_border_sides(seg))
-    return Border(style, sides=_border_sides(seg)) if style else None
-
-
-def _border_sides(seg: dict) -> tuple[str, ...]:
-    sides = seg["border_sides"]
-    if not isinstance(sides, list) or any(side not in BORDER_SIDES for side in sides):
-        raise ValueError(f"border_sides must be a list of {', '.join(BORDER_SIDES)}")
-    return tuple(side for side in BORDER_SIDES if side in sides)
-
-
-def inversion_style(seg: dict) -> Inversion | None:
-    style = choice(seg, "style", INVERSIONS)
-    period = {"blink": "invert_blink", "wipe": "invert_sweep"}.get(style)
-    return Inversion(style, number(seg, period, LOOK_DEFAULTS[period], *RANGES[period]) if period else 0) if style else None
-
-
-def blink_style(seg: dict) -> Blink:
-    return Blink(number(seg, "blink_every", 8, *RANGES["blink_every"]))
-
-
-LANE_STYLES = {"border": border_style, "invert": inversion_style, "blink": blink_style}
-
-
-def _anchor(seg: dict, key: str, spans: list[tuple[int, int]], total: int) -> int:
-    """The frame at which a segment begins ("from") or ends ("to", exclusive): an edge of a block, shifted."""
-    where = seg.get(key)
-    if where is None:
-        return 0 if key == "from" else total
-    if not isinstance(where, dict):
-        raise ValueError(f"a look segment's {key} must be an object")
-    i = number(where, "block", -1, -1, len(spans))
-    if not 0 <= i < len(spans):  # the editor leaves such an end out when it opens the show
-        raise ValueError(f"a look segment's {key} must name one of the {len(spans)} blocks")
-    start, length = spans[i]
-    edge = choice(where, "edge", EDGES) if "edge" in where else ("start" if key == "from" else "end")
-    return max(0, min(total, (start if edge == "start" else start + length) + number(where, "offset", 0, *RANGES["offset"])))
-
-
-def _phases(styles: list) -> list[Phase]:
-    """Animated looks run on smoothly as long as consecutive frames have the same style, also across the loop."""
-    n = len(styles)
-    # Start where the style changes, so a style that is used at the end and at the beginning runs on, too.
-    first = next((i for i in range(n) if styles[i] != styles[i - 1]), 0)
-    out: list[Phase] = [(0, 1)] * n
-    i = 0
-    while i < n:
-        length = 1
-        while i + length < n and styles[(first + i + length) % n] == styles[(first + i) % n]:
-            length += 1
-        for k in range(length):
-            out[(first + i + k) % n] = k, length
-        i += length
-    return out
-
-
-def _dressed(picture: Grid, look: Look, phases: tuple[Phase, Phase, Phase]) -> Grid:
-    """Draw the looks into a picture."""
-    border, inversion, blink = look
-    if border:
-        picture = effects.with_border(picture, border, *phases[0])
-    if inversion:
-        picture = effects.inverted(picture, inversion, *phases[1])
-    if blink:
-        picture = effects.blinked(picture, blink.every, *phases[2])
-    return picture
+def text_picture(c: dict) -> Grid:
+    """A text as one picture as wide as the text, in the settings of a text block, e.g. to stamp it into a drawing."""
+    return text.picture(parse_block({**c, "type": "text"}))
 
 
 # ---------------------------------------------------------------- the frames of one block
@@ -543,9 +98,9 @@ def _remembered(settings: str, a: tuple | None, z: tuple | None) -> list[Grid]:
     a, z = (None if g is None else [list(row) for row in g] for g in (a, z))
     kind, margin = b["type"], b.get("margin", 0)
     if kind == "text":
-        return _text_block(b, margin)
+        return text.frames(b, margin)
     if kind == "life":
-        return _life_block(b, a)
+        return life_frames(b, a)
     if kind == "generator":
         return generators.generate(b, b["length"], margin)
     if kind == "pong":
@@ -553,7 +108,7 @@ def _remembered(settings: str, a: tuple | None, z: tuple | None) -> list[Grid]:
     if kind == "snake":
         return games.snake(b, b["length"], b["every"], margin, start_length=b["start_length"])
     # A collapse leaves its own pile behind, a rise begins with its own pile.
-    return transition(b, a if a is not None else blank(), z if z is not None else blank(), margin) or [a or z]
+    return transitions.transition(b, a if a is not None else blank(), z if z is not None else blank(), margin) or [a or z]
 
 
 # ---------------------------------------------------------------- compile
@@ -585,15 +140,7 @@ class _Compiler:
     def __init__(self, show: dict):
         """`show`: as parse_show() returns it."""
         self.blocks = show["timeline"]["blocks"]
-        lanes = show["timeline"]["looks"]
-        if not isinstance(lanes, dict) or set(lanes) - set(LANES):
-            raise ValueError(f"looks must have the lanes {', '.join(LANES)}")
-        self.lanes: dict[str, list[tuple[dict, object]]] = {}
-        for lane in LANES:
-            segments = lanes.get(lane) or []
-            if not isinstance(segments, list) or not all(isinstance(seg, dict) for seg in segments):
-                raise ValueError(f"the {lane} lane must be a list of segments")
-            self.lanes[lane] = [(seg, LANE_STYLES[lane](seg)) for seg in segments]
+        self.lanes = looks.read_lanes(show["timeline"]["looks"])
 
     def takes_looks(self, i: int) -> bool:
         b = self.blocks[i]
@@ -636,24 +183,11 @@ class _Compiler:
             self.asking.pop()
         picture = frames[-1] if step < 0 else frames[0]
         if self.takes_looks(i) and self.known:
-            spans, looks, phases = self.known
+            spans, shown, phases = self.known
             start, length = spans[i]
-            at = (start - 1 if step < 0 else start + length) % len(looks)
-            picture = _dressed(picture, looks[at][:2] + (None,), phases[at])
+            at = (start - 1 if step < 0 else start + length) % len(shown)
+            picture = looks.dressed(picture, shown[at][:2] + (None,), phases[at])
         return picture
-
-    def looks(self, spans: list[tuple[int, int]], total: int) -> list[Look]:
-        """The look of each frame: what the lanes draw there."""
-        styles: dict[str, list] = {lane: [None] * total for lane in LANES}
-        for lane, segments in self.lanes.items():
-            for seg, style in segments:
-                for f in range(_anchor(seg, "from", spans, total), _anchor(seg, "to", spans, total)):
-                    styles[lane][f] = style
-        for i, (start, length) in enumerate(spans):
-            if self.takes_looks(i):  # its pictures have the looks already
-                for lane in ("border", "invert"):
-                    styles[lane][start : start + length] = [None] * length
-        return list(zip(*(styles[lane] for lane in LANES)))
 
 
 def _segments(compiler: _Compiler, bodies: list[list[Grid]], spans, issues: dict[int, str]) -> list[dict]:
@@ -684,11 +218,12 @@ def compile_timeline(show: dict) -> tuple[list[Grid], list[dict]]:
             start += len(frames)
         if start > MAX_TOTAL_FRAMES:
             raise TooLong([length for _, length in spans])
-        looks = compiler.looks(spans, start)
-        phases = list(zip(*(_phases([look[k] for look in looks]) for k in range(len(LANES)))))
-        found = spans, looks, phases
-        if not any(compiler.takes_looks(i) for i in range(len(bodies))) or known and found[:2] == known[:2]:
+        taking = [compiler.takes_looks(i) for i in range(len(bodies))]
+        shown = looks.frame_looks(compiler.lanes, spans, start, taking)
+        phases = looks.phases(shown)
+        found = spans, shown, phases
+        if not any(taking) or known and found[:2] == known[:2]:
             break
         known = found
-    frames = [_dressed(f, look, p) for f, look, p in zip((f for body in bodies for f in body), looks, phases)]
+    frames = [looks.dressed(f, look, p) for f, look, p in zip((f for body in bodies for f in body), shown, phases)]
     return frames, _segments(compiler, bodies, spans, issues)

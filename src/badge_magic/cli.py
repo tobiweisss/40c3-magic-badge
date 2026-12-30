@@ -7,7 +7,9 @@ import os
 import sys
 
 from . import samples, settings
-from .effects import BORDER_DIRECTIONS, BORDER_PRESETS, BORDER_SIDES, BORDERS, INVERSIONS, MATERIALS, OUTLINES
+from .looks import BORDER_DIRECTIONS, BORDER_PRESETS, BORDER_SIDES, BORDERS, INVERSIONS
+from .settings import OUTLINES
+from .transitions import MATERIALS
 from .font import FONTS
 from .patterns import SCENES, random_start
 from .picture import Grid, to_rows

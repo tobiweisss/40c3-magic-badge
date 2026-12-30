@@ -1,7 +1,11 @@
 import itertools
 
 import pytest
-from badge_magic import effects as fx
+from badge_magic.glitches import GLITCHES
+from badge_magic.looks import BORDERS, BORDER_PRESETS, INVERSIONS, RING
+from badge_magic.picture import to_pixels
+from badge_magic.settings import OUTLINES
+from badge_magic.transitions import MATERIALS, _letters_of
 from badge_magic import settings
 from badge_magic import timeline as tl
 from badge_magic.font import FONTS, render_letters
@@ -51,7 +55,7 @@ def whole(lane, **look):
 
 
 def ring(frame):
-    return [frame[y][x] for x, y in fx.RING]
+    return [frame[y][x] for x, y in RING]
 
 
 def differences(a, b):
@@ -109,7 +113,7 @@ def test_automatic_gap_makes_room_for_outlines():
 
 
 # ---------------------------------------------------------------- collapse and rise
-@pytest.mark.parametrize("kind", fx.MATERIALS)
+@pytest.mark.parametrize("kind", MATERIALS)
 def test_collapse_ends_on_the_ground(kind):
     result = plan(text(hold=1), fall(kind, frames=20), pause())
     frames = result.frames
@@ -119,7 +123,7 @@ def test_collapse_ends_on_the_ground(kind):
         assert lit(frames[-1]) == lit(frames[0])
 
 
-@pytest.mark.parametrize("kind", fx.MATERIALS)
+@pytest.mark.parametrize("kind", MATERIALS)
 def test_a_rise_is_a_collapse_backwards(kind):
     up = plan(text(hold=1), rise(kind, frames=20, seed=3))  # rises into the text, which follows again
     down = plan(text(hold=1), fall(kind, frames=20, seed=3))
@@ -136,7 +140,7 @@ def test_a_collapse_stays_in_its_playing_field(margin):
 
 
 # ---------------------------------------------------------------- bindings
-@pytest.mark.parametrize("kind", fx.MATERIALS)
+@pytest.mark.parametrize("kind", MATERIALS)
 @pytest.mark.parametrize("margin", [0, 1])
 def test_juggling_turns_one_pile_into_the_next(kind, margin):
     field = {"margin": margin}
@@ -186,7 +190,7 @@ def test_juggling_between_texts_and_in_place():
 
 @pytest.mark.parametrize("kind", ["wipe", "dissolve", "juggle", "morph", "sand_slow", "snow"])
 def test_transitions_lead_to_the_next_start(kind):
-    change = rise(kind, frames=30) if kind in fx.MATERIALS else block(kind, frames=30)
+    change = rise(kind, frames=30) if kind in MATERIALS else block(kind, frames=30)
     result = plan(text("ABC"), change, text("XYZ", outline="solid"))
     assert differences(frames_of(result, 1)[-1], frames_of(result, 2)[0]) <= 12
 
@@ -246,7 +250,7 @@ def test_blinking_runs_across_blocks():
     assert sum(lit(f) == 0 for f in one) == 12
 
 
-@pytest.mark.parametrize("style", fx.BORDERS)
+@pytest.mark.parametrize("style", BORDERS)
 def test_borders_run_on_when_the_show_repeats(style):
     def segment(i):
         return {"style": style, "from": {"block": i}, "to": {"block": i}}
@@ -321,7 +325,7 @@ def test_transitions_take_borders_with_some_sides_along(kind, sides):
 
 
 def test_the_border_presets_are_certain_dashes():
-    for name, preset in fx.BORDER_PRESETS.items():
+    for name, preset in BORDER_PRESETS.items():
         assert plan(text(), looks=whole("border", style=name)).frames == plan(text(), looks=whole("border", style="dashes", **preset)).frames
     assert plan(text(), looks=whole("border", style="ants", border_dash=9)).frames == plan(
         text(), looks=whole("border", style="dashes", border_dash=9)).frames  # fmt: skip
@@ -427,7 +431,7 @@ def test_waves_run_to_the_chosen_side_as_high_as_chosen():
     assert tops == {1: 2, 2: 1, 3: 0}
 
 
-@pytest.mark.parametrize("strength", fx.GLITCHES)
+@pytest.mark.parametrize("strength", GLITCHES)
 def test_glitches_are_short_and_leave_the_ends_clear(strength):
     still = plan(text()).frames[0]
     for seed in range(20):
@@ -471,7 +475,7 @@ def test_every_motion_works_with_two_texts(motion, second):
 # ---------------------------------------------------------------- everything together
 @pytest.mark.parametrize("content", ["", " ", "I", "Hello World, what a long text"])
 def test_every_combination_compiles(content):
-    styles = itertools.cycle(itertools.product((None, *fx.BORDERS), (None, *fx.OUTLINES), (None, *fx.INVERSIONS)))
+    styles = itertools.cycle(itertools.product((None, *BORDERS), (None, *OUTLINES), (None, *INVERSIONS)))
     for motion, font, kind in itertools.product(settings.TEXT_MOTIONS, FONTS, settings.TRANSITIONS):
         border, outline, invert = next(styles)
         looks = (whole("border", style=border) if border else {}) | (whole("invert", style=invert) if invert else {})
@@ -521,7 +525,7 @@ def test_every_setting_of_a_transition_has_an_effect(kind, key, value):
 
 
 def parts_of(frame):
-    return [len(line) for line in fx._letters_of(fx.to_pixels(frame))]
+    return [len(line) for line in _letters_of(to_pixels(frame))]
 
 
 @pytest.mark.parametrize("font", FONTS)
@@ -598,7 +602,7 @@ def test_unknown_settings_of_transitions_are_refused(kind):
             change(kind, BLANK, BLANK, **{key: "magic"})
 
 
-@pytest.mark.parametrize("kind", fx.MATERIALS)
+@pytest.mark.parametrize("kind", MATERIALS)
 def test_wind_blows_the_pile_to_one_side(kind):
     a = picture("HELLO")
     left, calm, right = (middle(change("grains", a, BLANK, material=kind, wind=wind)[-1]) for wind in ("left", "none", "right"))

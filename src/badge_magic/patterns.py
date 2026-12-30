@@ -2,7 +2,7 @@
 
 import random
 
-from .picture import H, W, Grid
+from .picture import H, W, Grid, from_rows
 from .seeds import rng as seeded
 
 GOSPER_GUN = [
@@ -142,3 +142,37 @@ def scene(name: str) -> Grid:
                 if cell == "#":
                     grid[(y + dy) % h][(x + dx) % w] = 1
     return grid
+
+
+# ---------------------------------------------------------------- the frames of a Game of Life block
+def life_frames(c: dict, previous: Grid | None) -> list[Grid]:
+    """The frames of a Game of Life block as settings.parse_block() returns it; `previous` is the end of the
+    block before, if it starts from there."""
+    start = c["start"]
+    from_previous = start == "previous" and previous is not None
+    count = c["generations"]  # shown ones, so this is the number of frames
+    every, skip, stop, wrap = c["every"], c["skip"], c["stop_on_repeat"], c["wrap"]
+    p = 0
+    if start in SCENES:
+        grid, wrap = scene(start), True
+    else:
+        grid = previous if from_previous else from_rows(c["grid"])
+        if not wrap:
+            p = 60  # hidden border so patterns can leave the view
+            side, above = [0] * p, [[0] * (W + 2 * p)] * p
+            grid = above + [side + row + side for row in grid] + above
+    for _ in range(skip or (every if from_previous else 0)):  # the previous block has shown the start already
+        grid = life_step(grid, wrap)
+    frames, seen = [], set()
+    while True:
+        view = [row[p : p + W] for row in grid[p : p + H]]
+        key = tuple(map(tuple, view))
+        if stop and key in seen:
+            break
+        seen.add(key)
+        frames.append(view)
+        if len(frames) == count:
+            break
+        for _ in range(every):
+            grid = life_step(grid, wrap)
+    return frames + frames[-2::-1] if c["backwards"] and len(frames) > 1 else frames

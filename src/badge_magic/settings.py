@@ -13,13 +13,14 @@ Parsing is idempotent: a parsed show parses to itself.
 
 from dataclasses import dataclass
 
-from .effects import GLITCHES, MATERIALS, OUTLINES
+from .glitches import GLITCHES
 from .font import FONTS
 from .games import ENDINGS, LOSERS
 from .generators import GENERATOR_OPTIONS, GENERATORS
 from .patterns import SCENES
 from .picture import H, W, from_rows
 from .protocol import BRIGHTNESS
+from .transitions import MATERIALS
 
 MAX_BLOCKS = 60
 MAX_TOTAL_FRAMES = 400  # generous editing limit; the badge itself plays fewer
@@ -41,6 +42,7 @@ GAMES = ("pong", "snake")
 MADE = (*GAMES, "generator")  # blocks that make their frames by themselves from a few settings
 CONTENT_TYPES = ("text", "drawing", "life", "hold", *MADE)
 SIDES = ("left", "right")  # where a text comes from
+OUTLINES = ("solid", "ants", "blink")  # of the letters of a text (see looks.outline)
 SECOND_TEXTS = ("alternate", "line")
 TEXT_MOTIONS = ("still", "scroll_in", "scroll_through", "typewriter", "run", "jump", "pixels", "wave", "glitch")
 # Settings of text motions with a choice: name -> (default, choices)

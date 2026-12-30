@@ -117,13 +117,19 @@ The commands replace the former `--pattern` option:
 src/badge_magic/
   protocol.py   badge data format and paced BLE upload
   usb.py        USB upload
+  picture.py    the display, pictures and the playing field
+  seeds.py      how a seed decides what is random
   font.py       bitmap fonts
-  effects.py    moving letters, falling and rising pictures, outline, border, inversion
+  text.py       text blocks: letters laid out in a font, and how they move
+  transitions.py transitions, sand and snow, juggling, letter rain
+  glitches.py   glitching texts and the glitch transition
+  looks.py      look lanes: border, inversion, blink, and a text's outline
   patterns.py   Game of Life, glider scenes
   games.py      Pong and Snake that play themselves
   generators.py Matrix rain, starfield, fireworks, equalizer
   creatures.py  eyes, the Nyan cat and other animals
-  timeline.py   blocks and look lanes -> frames
+  settings.py   the settings of every block, and parsing a show
+  timeline.py   resolves what each block takes from its neighbours: blocks and look lanes -> frames
   show.py       a show -> frames, badge messages and the exact payload
   uploader.py   getting a payload onto the badge: USB or Bluetooth, waiting, retries
   catalogue.py  options, labels, limits and defaults that the web app offers

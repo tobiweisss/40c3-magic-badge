@@ -1,4 +1,5 @@
-"""Moving letters, falling and rising pictures, and layers (outline, border, inversion).
+"""Transitions: the frames that lead from one picture (the end of the block before) into another (the start of the
+block after), and the sand and snow that collapses into a pile or rises from one.
 
 Pictures are sets of lit pixels (x, y) here, which may lie outside the display while something moves in or out.
 Functions that need randomness take a seeded generator, so the same show always gives the same frames.
@@ -9,176 +10,238 @@ import random
 from collections.abc import Callable
 from typing import NamedTuple
 
-from .picture import H, W, Grid, Pixels, blank, in_field, on_display, shifted, to_grid, to_pixels
+from .glitches import glitch_over
+from .picture import H, W, Grid, Pixels, blank, hop, in_field, middle, on_display, shifted, to_grid, to_pixels
+from .seeds import rng as seeded
 
 
-BORDERS = ("solid", "dashes", "blink")
-# Names for certain moving dashes; settings of the look take precedence.
-BORDER_PRESETS = {
-    "ants": {"border_dash": 2, "border_gap": 2, "border_speed": 1},
-    "chase": {"border_dash": 16, "border_gap": 37, "border_speed": 3.25},
-}
-BORDER_SIDES = ("top", "bottom", "left", "right")  # that solid and blinking borders can have
-BORDER_DIRECTIONS = ("clockwise", "counterclockwise")
-OUTLINES = ("solid", "ants", "blink")
-INVERSIONS = ("solid", "blink", "wipe")
+OPPOSITE = {"top": "bottom", "bottom": "top", "left": "right", "right": "left"}
 
 
-def join(parts) -> Pixels:
-    return set().union(*parts)
+def _ease(t: float) -> float:
+    return t * t * (3 - 2 * t)
 
 
-# ---------------------------------------------------------------- letters
-def run(letters: list[Pixels], hold: int, move: int, from_right: bool) -> list[Pixels]:
-    """The letters run in one after the other, stay, and run out on the other side."""
-    order = letters if from_right else letters[::-1]  # the one that goes furthest starts
-    sign = -1 if from_right else 1
-    entering = move // 2
-    leaving = move - entering
-
-    def progress(step: int, steps: int, number: int) -> float:
-        duration = max(3, steps // 2) if len(order) > 1 else steps
-        start = (steps - duration) * number / max(1, len(order) - 1)
-        return min(1.0, max(0.0, (step - start) / duration))
-
-    def distance(letter: Pixels, incoming: bool) -> int:
-        xs = [x for x, _ in letter]
-        return W + 1 - min(xs) if incoming == from_right else max(xs) + 2  # with room for an outline
-
-    came_in = [
-        join(shifted(p, round(-sign * distance(p, True) * (1 - progress(t, entering, i)))) for i, p in enumerate(order))
-        for t in range(entering)
-    ]
-    goes_out = [
-        join(shifted(p, round(sign * distance(p, False) * progress(t, leaving, i))) for i, p in enumerate(order))
-        for t in range(1, leaving + 1)
-    ]
-    return came_in + [join(letters)] * hold + goes_out
+def _lit(g: Grid) -> list[tuple[int, int]]:
+    return [(x, y) for y in range(H) for x in range(W) if g[y][x]]
 
 
-def _hop(step: float, duration: float, height: int) -> int:
-    """Height above the ground of something that started to hop `step` frames ago."""
-    u = step / duration
-    return round(4 * height * u * (1 - u)) if 0 < u < 1 else 0
+def transition(t: dict, a: Grid, b: Grid, inset: int = 0) -> list[Grid]:
+    """Frames strictly between a (the previous end) and b (the next start), of a transition block as
+    settings.parse_block() returns it.
 
-
-def _on_ground(letters: list[Pixels], inset: int) -> list[Pixels]:
-    """Move the text down to make room for hops."""
-    low = max(y for letter in letters for _, y in letter)
-    return [shifted(letter, 0, H - 1 - inset - low) for letter in letters]
-
-
-def jump(letters: list[Pixels], hold: int, move: int, inset: int) -> list[Pixels]:
-    """The letters stand on the ground and jump one after the other, like a wave."""
-    letters = _on_ground(letters, inset)
-    room = max(2, min(y for letter in letters for _, y in letter) - inset)  # high letters leave the display a little
-    duration = max(3, min(8, move // 2))
-    delay = (move - duration) / max(1, len(letters) - 1)
-    pictures = [
-        join(shifted(p, 0, -_hop(t - i * delay, duration, room)) for i, p in enumerate(letters)) for t in range(move)
-    ]
-    return [join(letters)] * hold + pictures
-
-
-def pixels(letters: list[Pixels], hold: int, move: int, inset: int, rng: random.Random) -> list[Pixels]:
-    """The text stands on the ground; single pixels jump out of it and fall back."""
-    text = join(_on_ground(letters, inset))
-    hops = []
-    for x, y in sorted(text):
-        duration = min(move, rng.randint(4, 7))
-        hops.append((x, y, rng.uniform(0, move - duration), duration, rng.randint(2, 5)))
-    pictures = [{(x, y - _hop(t - start, n, height)) for x, y, start, n, height in hops} for t in range(move)]
-    return [text] * hold + pictures
-
-
-def _middle(letter: Pixels) -> float:
-    xs = [x for x, _ in letter]
-    return (min(xs) + max(xs)) / 2
-
-
-def wave(letters: list[Pixels], hold: int, move: int, inset: int, height: int | None, length: int, every: int, left: bool) -> list[Pixels]:
-    """The letters stand still, then bob up and down in a wave that runs to the left or right.
-
-    A wave is `length` pixels long and passes about every `every` frames. Without `height`, it is as high as
-    fits. The wave repeats without a jump; if the letters stand still before, it swells and calms down.
+    Pictures collapse, rise and juggle inside a margin of `inset` pixels.
     """
-    if height is None:
-        ys = [y for letter in letters for _, y in letter]
-        height = max(1, min(3, min(ys) - inset, H - 1 - inset - max(ys)))
-    waves = max(1, round(move / every))
-    swell = max(1, min(move / 3, every / 2)) if hold else 0
-
-    def lift(letter: Pixels, t: int) -> int:
-        turn = waves * t % move / move + (_middle(letter) if left else -_middle(letter)) / length
-        strength = min(1, t / swell, (move - t) / swell) if swell else 1
-        return round(height * strength * math.sin(2 * math.pi * turn))
-
-    return [join(letters)] * hold + [join(shifted(p, 0, -lift(p, t)) for p in letters) for t in range(move)]
-
-
-GLITCHES = {  # strength -> shifted bands, by how many pixels, lost rows, stray dashes, inverted blocks
-    "light": (1, 3, 0, 1, 0),
-    "medium": (2, 7, 1, 4, 0),
-    "strong": (4, 14, 2, 8, 1),
-}
-
-
-def _distorted(picture: Pixels, strength: str, rng: random.Random, share: float = 1) -> Pixels:
-    """`share` is the part of the strength to use, above 0."""
-    bands, furthest, lost, dashes, blocks = (math.ceil(v * share) for v in GLITCHES[strength])
-    rows = sorted({y for _, y in picture if 0 <= y < H}) or list(range(H))
-    for _ in range(bands):
-        top, dx = rng.choice(rows), rng.choice((-1, 1)) * rng.randint(1, furthest)
-        band = range(top, top + rng.randint(1, 3))
-        picture = {(x + dx if y in band else x, y) for x, y in picture}
-    for y in rng.sample(rows, min(lost, len(rows) - 1)):
-        picture = {p for p in picture if p[1] != y}
-    for _ in range(dashes):
-        x, y = rng.randrange(W), rng.randrange(H)
-        picture = picture | {(x + k, y) for k in range(rng.randint(1, 5))}
-    for _ in range(blocks):
-        x, y, w, h = rng.randrange(W - 6), rng.randrange(H - 2), rng.randint(6, 16), rng.randint(2, 4)
-        picture = picture ^ {(x + i, y + j) for i in range(w) for j in range(h)}
-    return picture
-
-
-def glitch(pictures: list[Pixels], every: int, strength: str, rng: random.Random, changes: list[int]) -> list[Pixels]:
-    """Disturb the pictures about every `every` frames for a moment, and also at `changes`, where another text appears.
-
-    The first and the last picture stay as they are, so transitions begin and end with a clear text."""
-    n, disturbed = len(pictures), set()
-    count = max(1, round(n / every))
-    for i in range(count):
-        start, end = 1 + (n - 2) * i // count, 1 + (n - 2) * (i + 1) // count  # one glitch somewhere in this part
-        size = min(rng.choice((1, 2, 2, 3)), max(1, end - start - 1))
-        begin = rng.randint(start, max(start, end - size))
-        disturbed |= set(range(begin, begin + size))
-    disturbed |= {k for change in changes for k in (change - 1, change)}
-    return [_distorted(p, strength, rng) if i in disturbed and 0 < i < n - 1 else p for i, p in enumerate(pictures)]
+    kind, n, direction = t["type"], t["frames"], t["direction"]
+    rng = seeded(t["seed"])
+    if kind == "grains":
+        rises, start = t["way"] == "rises", t["start"]
+        if rises:  # what appears first is what would fall last
+            start = OPPOSITE.get(start, start)
+        wind = {"none": 0, "left": -1, "right": 1}[t["wind"]]
+        stays = {"little": 0.15, "medium": 0.35, "all": 1}[t["stays"]]
+        pictures = collapse(t["material"], b if rises else a, n, rng, inset, wind, start, stays)
+        return pictures[::-1] if rises else pictures  # a rise is a collapse backwards
+    if kind == "juggle":
+        return juggle(a, b, n, rng, inset, height=t["height"], air=t["air"], order=t["order"], path=t["path"], bounces=int(t["bounces"]))
+    if kind == "glitch":
+        return glitch_over(a, b, n, rng, strength=t["strength"], change=t["change"])
+    if kind == "rain":
+        return rain(a, b, n, rng, by=t["by"], start=t["start"], bounces=int(t["bounces"]), old=t["old"])
+    ts = [(k + 1) / (n + 1) for k in range(n)]
+    if kind == "wipe":
+        if t["edge"] == "pacman":
+            return _pacman(a, b, ts, direction, t["lanes"] == "alternating", int(t["clearance"]))
+        return _wipe(a, b, ts, direction, t["edge"], t["front"], int(t["clearance"]), rng)
+    if kind == "push":
+        return _push(a, b, ts, direction)
+    if kind == "dissolve":
+        cells = [(x, y) for y in range(H) for x in range(W)]
+        rng.shuffle(cells)
+        order = {cell: i for i, cell in enumerate(cells)}
+        return [_mix(a, b, lambda x, y: order[x, y] < round(t_ * len(cells))) for t_ in ts]
+    if kind == "morph":
+        if not _lit(a) or not _lit(b):
+            return transition({**t, "type": "dissolve"}, a, b)
+        return _morph(a, b, ts, t["path"], t["timing"] == "one_by_one")
+    if kind == "blinds":
+        width = int(t["width"])
+        vertical = t["stripes"] == "vertical"
+        return [_mix(a, b, lambda x, y: (x if vertical else y) % width < math.ceil(t_ * width)) for t_ in ts]
+    if kind == "iris":
+        return _iris(a, b, ts, t["shape"], t["motion"] == "close")
+    return _flash(a, b, n, t["flashes"])
 
 
-def glitch_over(a: Grid, b: Grid, n: int, rng: random.Random, strength: str, change: str) -> list[Grid]:
-    """n distorted frames in which `a` becomes `b`; the distortion is strongest in the middle.
+def _mix(a: Grid, b: Grid, new: Callable[[int, int], bool]) -> Grid:
+    """b where new(x, y), else a."""
+    return [[(b if new(x, y) else a)[y][x] for x in range(W)] for y in range(H)]
 
-    `change` is how: "torn" shows rows of both, "flicker" one or the other, "once" switches in the middle.
-    """
-    old, new = to_pixels(a), to_pixels(b)
+
+def _ways(direction: str) -> dict[tuple[int, int], tuple[int, int]]:
+    """Of each pixel: how far along the direction of a wipe it lies, and where across it."""
+    return {
+        (x, y): {"left": (W - 1 - x, y), "right": (x, y), "up": (H - 1 - y, x), "down": (y, x)}[direction]
+        for y in range(H) for x in range(W)
+    }  # fmt: skip
+
+
+def _wipe(
+    a: Grid, b: Grid, ts: list[float], direction: str, edge: str, front: str, clearance: int, rng: random.Random
+) -> list[Grid]:
+    """The new picture comes behind an edge that runs across the display. The edge can be drawn, as a line or as
+    a solid shape, with `clearance` dark pixels on both sides."""
+    size, breadth = (W, H) if direction in ("left", "right") else (H, W)
+    behind, latest = {}, 0.0  # pixels that the edge goes until it reaches a pixel; how much later it arrives at most
+    ways = _ways(direction)
+    for y in range(H):
+        for x in range(W):
+            along, across = ways[x, y]
+            late = 0.0
+            if edge == "diagonal":
+                late, latest = (across, H) if size == W else (across / 4, W / 4)
+            elif edge == "jagged":
+                depth = 2 if size == W else 1
+                late, latest = abs(across % 4 - 2) * depth, 2 * depth
+            elif edge == "soft":
+                latest = size / 3
+                late = rng.random() * latest
+            elif edge in ("arrow", "chevron"):  # the tip leads in the middle, or the outer ends do
+                slope = 2 if size == W else 1 / 3
+                latest = (breadth - 1) / 2 * slope
+                late = abs(across - (breadth - 1) / 2) * slope
+                if edge == "chevron":
+                    late = latest - late
+            behind[x, y] = along + late
+    if front == "hidden" or edge == "soft":
+        when = {cell: way / (size + latest) for cell, way in behind.items()}
+        return [_mix(a, b, lambda x, y: when[x, y] < _ease(t)) for t in ts]
+    steep = size == W and edge != "straight" and edge != "diagonal"  # rows are far apart along the edge
+    flat = front == "solid" and edge in ("arrow", "chevron", "jagged")  # filled up to a straight back
+    if flat:
+        thick = latest + (2 if edge == "arrow" else 3)
+    else:
+        thick = (4 if edge != "jagged" and steep else 2) if front == "line" else 4 if size == W else 3
+    before = clearance * (2 if steep else 1)
+    after = clearance if flat else before
     out = []
-    for k in range(n):
-        t = (k + 1) / (n + 1)
-        chance = t * t * (3 - 2 * t)  # of seeing the new picture
-        if change == "torn":
-            rows: list[bool] = []
-            while len(rows) < H:
-                rows += [rng.random() < chance] * rng.randint(1, 3)
+    for t in ts:
+        reached = _ease(t) * (before + size + latest * (not flat) + thick + after) - before
+        frame = blank()
+        for (x, y), way in behind.items():
+            into = reached - way  # pixels that the edge has passed; negative ahead of it
+            left = into - thick if not flat else reached - ways[x, y][0] - thick  # and that its back has passed
+            if into <= -before:
+                frame[y][x] = a[y][x]
+            elif left >= after:
+                frame[y][x] = b[y][x]
+            else:
+                frame[y][x] = int(into > 0 and left <= 0)
+        out.append(frame)
+    return out
+
+
+def _pacman(a: Grid, b: Grid, ts: list[float], direction: str, alternating: bool, clearance: int) -> list[Grid]:
+    """Pac-Man eats the old picture and leaves the new one behind. Upwards and downwards there are four of them, side
+    by side; `alternating` sends every other one the opposite way."""
+    size = W if direction in ("left", "right") else H
+    middle = (H - 1) // 2
+    radius = middle if size == W else middle - 1  # side by side they need a gap
+    reach = radius + 1.5 + clearance  # from its center to where nothing is seen of it any more
+    ways = _ways(direction)
+    if alternating and size == H:
+        ways = {cell: (size - 1 - along if across // H % 2 else along, across) for cell, (along, across) in ways.items()}
+    out = []
+    for k, t in enumerate(ts):
+        center = t * (size - 1 + 2 * reach) - reach
+        mouth = (0.85, 0.4, 0.0, 0.4)[k % 4]  # how far it is open: pixels up and down per pixel ahead
+        frame = blank()
+        for (x, y), (along, across) in ways.items():
+            u, v = along - center, across % H - middle
+            away = math.hypot(u, v)
+            if away <= radius + 0.4:
+                eye, bite = abs(u - 0.5) <= 0.5 and v == 2 - radius, u > -0.5 and abs(v) < (u + 1) * mouth
+                frame[y][x] = int(not eye and not bite)
+            elif away > radius + 0.5 + clearance:  # the ring around it is dark
+                frame[y][x] = (a if u > 0 else b)[y][x]
+        out.append(frame)
+    return out
+
+
+def _push(a: Grid, b: Grid, ts: list[float], direction: str) -> list[Grid]:
+    out = []
+    for t in ts:
+        if direction in ("left", "right"):
+            off = round(_ease(t) * W)
+            rows = [(ra + rb)[off : off + W] if direction == "left" else (rb + ra)[W - off : 2 * W - off]
+                    for ra, rb in zip(a, b)]  # fmt: skip
         else:
-            rows = [rng.random() < chance if change == "flicker" else t >= 0.5] * H
-        picture = {p for p in old if not rows[p[1]]} | {p for p in new if rows[p[1]]}
-        out.append(to_grid(_distorted(picture, strength, rng, 0.4 + 0.6 * (1 - abs(2 * t - 1)))))
+            off = round(_ease(t) * H)
+            rows = (a + b)[off : off + H] if direction == "up" else (b + a)[H - off : 2 * H - off]
+        out.append([row[:] for row in rows])
+    return out
+
+
+def _morph(a: Grid, b: Grid, ts: list[float], path: str, one_by_one: bool) -> list[Grid]:
+    """Lit pixels travel to their places in the new picture."""
+    pa, pb = sorted(_lit(a)), sorted(_lit(b))
+    m = max(len(pa), len(pb))
+    pairs = [(pa[i * len(pa) // m], pb[i * len(pb) // m]) for i in range(m)]
+    cx, cy, stretch = (W - 1) / 2, (H - 1) / 2, W / H
+    out = []
+    for t in ts:
+        f = blank()
+        for i, ((ax, ay), (bx, by)) in enumerate(pairs):
+            # One by one, each pixel takes half of the time.
+            e = _ease(min(1, max(0, 2 * t - i / m))) if one_by_one else _ease(t)
+            x, y = ax + (bx - ax) * e, ay + (by - ay) * e
+            if path == "arc":
+                height = min((ay + by) / 2, 2 + math.hypot(bx - ax, by - ay) / 3)  # not above the display
+                y -= 4 * height * e * (1 - e)
+            elif path == "swirl":  # once around the middle, on an ellipse
+                turn = 2 * math.pi * e
+                dx, dy = x - cx, (y - cy) * stretch
+                x = cx + dx * math.cos(turn) - dy * math.sin(turn)
+                y = cy + (dx * math.sin(turn) + dy * math.cos(turn)) / stretch
+            if 0 <= round(x) < W and 0 <= round(y) < H:
+                f[round(y)][round(x)] = 1
+        out.append(f)
+    return out
+
+
+def _iris(a: Grid, b: Grid, ts: list[float], shape: str, closes: bool) -> list[Grid]:
+    """A shape with the new picture opens, or one with the old picture closes."""
+    cx, cy = (W - 1) / 2, (H - 1) / 2
+    distance, largest = {
+        "circle": (lambda dx, dy: math.hypot(dx, dy * 2), (math.hypot(cx, cy) + 1) * 1.2),
+        "diamond": (lambda dx, dy: dx + 2 * dy, cx + 2 * cy),
+        "rectangle": (lambda dx, dy: max(dx, dy * cx / cy), cx),
+    }[shape]
+    out = []
+    for t in ts:
+        size = (1 - _ease(t) if closes else _ease(t)) * largest
+        out.append(_mix(a, b, lambda x, y: (distance(abs(x - cx), abs(y - cy)) <= size) != closes))
+    return out
+
+
+def _flash(a: Grid, b: Grid, n: int, flashes: str) -> list[Grid]:
+    def inverse(g: Grid) -> Grid:
+        return [[1 - v for v in row] for row in g]
+
+    if flashes == "classic":
+        sequence = [inverse(a), blank(), inverse(b)]
+        return [sequence[i % 3] for i in range(n)]
+    parts = 2 * min(int(flashes), (n + 1) // 2) - 1  # inverted, normal, inverted, ...
+    out = []
+    for i in range(n):
+        picture = a if 2 * i + 1 < n else b
+        out.append(picture if i * parts // n % 2 else inverse(picture))
     return out
 
 
 # ---------------------------------------------------------------- letter rain
+
+
 def _letters_of(picture: Pixels) -> list[list[Pixels]]:
     """The parts of a finished picture that look like letters, by line: first what spans the display (a border),
     then the lower line, then the upper one."""
@@ -224,7 +287,7 @@ def _falling_order(picture: Pixels, by: str, start: str, rng: random.Random) -> 
         return {"left": x / W, "right": 1 - x / W, "middle": abs(x - (W - 1) / 2) / (W / 2)}[start]
 
     if by == "letters":
-        parts = [p for line in _letters_of(picture) for p in sorted(line, key=lambda p: place(_middle(p)))]
+        parts = [p for line in _letters_of(picture) for p in sorted(line, key=lambda p: place(middle(p)))]
         return [(p, i / max(1, len(parts) - 1)) for i, p in enumerate(parts)]
     late = {(x, y): 0.5 * place(x) + 0.3 * (H - 1 - y) / H + 0.2 * rng.random() for x, y in sorted(picture)}
     for x in {x for x, _ in late}:  # each column fills from the bottom
@@ -263,7 +326,7 @@ def rain(a: Grid, b: Grid, n: int, rng: random.Random, by: str, start: str, boun
         t -= fall
         for share, high in zip(shares[1:], (3, 1)):
             if t < fall * share:
-                return _hop(t, fall * share, high)
+                return hop(t, fall * share, high)
             t -= fall * share
         return 0
 
@@ -285,6 +348,8 @@ def rain(a: Grid, b: Grid, n: int, rng: random.Random, by: str, start: str, boun
 
 
 # ---------------------------------------------------------------- falling and rising
+
+
 def _fall(falling: Pixels, blocked: Pixels, w: int, h: int, rng: random.Random, spreads: bool) -> Pixels:
     """Move every falling pixel by one step: down, else diagonally; if it spreads like water, also sideways."""
     done: Pixels = set()
@@ -459,15 +524,15 @@ def _hopping_change(
     for t in range(1, steps):
         picture = common | {p for p in surplus if t <= left[p]} | {p for p in missing if t >= landed[p]}
         for x, y, start, high in hops:
-            hop = _hop(t - start, 6, high)
-            if hop:
-                picture = picture - {(x, y)} | {(x, y - hop)}
+            lift = hop(t - start, 6, high)
+            if lift:
+                picture = picture - {(x, y)} | {(x, y - lift)}
         for start, _, (x, y), high in jumps if bounces else ():
             start += duration
             for share, lower in zip(shares[1:], (0.4, 0.15)):
-                hop = _hop(t - start, duration * share, max(1, round(high * lower)))
-                if hop and (x, y - 1) not in picture:  # nothing has landed on it yet
-                    picture = picture - {(x, y)} | {(x, max(0, y - hop))}
+                lift = hop(t - start, duration * share, max(1, round(high * lower)))
+                if lift and (x, y - 1) not in picture:  # nothing has landed on it yet
+                    picture = picture - {(x, y)} | {(x, max(0, y - lift))}
                 start += duration * share
         for start, (x0, y0), (x1, y1), high in jumps:
             u = (t - start) / duration
@@ -499,96 +564,3 @@ def juggle(a: Grid, b: Grid, n: int, rng: random.Random, inset: int = 0, **optio
     """n frames in which the pixels of `a` hop to their places in `b`; those that have a place already hop there."""
     pictures = _hopping_change(in_field(a, inset), in_field(b, inset), n, W - 2 * inset, rng, **options)
     return [on_display(p, inset) for p in pictures]
-
-
-# ---------------------------------------------------------------- layers
-class Border(NamedTuple):
-    """A line around the display. Settings that its style does not use are 0, so equal borders look the same."""
-
-    style: str
-    dash: int = 0  # lengths in pixels
-    gap: int = 0
-    speed: float = 0  # pixels per frame, clockwise; negative: counterclockwise
-    blink: int = 0  # frames from one blink to the next
-    sides: tuple[str, ...] = BORDER_SIDES  # in this order; the picture stays visible at the other ones
-
-
-class Inversion(NamedTuple):
-    style: str
-    period: int = 0  # frames from one blink or sweep to the next
-
-
-def _dash(position: float, period: float, frame: int, frames: int, share: float = 0.5) -> bool:
-    """A moving dashed line. It moves by about a pixel per frame, and by whole periods per loop, so it is seamless."""
-    periods = max(1, round(frames / period))
-    return (position / period - periods * frame / frames) % 1 < share
-
-
-def _blink(frame: int, frames: int, every: int) -> bool:
-    """Whether something that blinks about every `every` frames, but a whole number of times per loop, is on."""
-    return _dash(0, every, frames - frame, frames)
-
-
-RING = (
-    [(x, 0) for x in range(W - 1)]
-    + [(W - 1, y) for y in range(H - 1)]
-    + [(x, H - 1) for x in range(W - 1, 0, -1)]
-    + [(0, y) for y in range(H - 1, 0, -1)]
-)  # the outermost pixels, clockwise
-SIDE_PIXELS = {
-    "top": {(x, 0) for x in range(W)},
-    "bottom": {(x, H - 1) for x in range(W)},
-    "left": {(0, y) for y in range(H)},
-    "right": {(W - 1, y) for y in range(H)},
-}
-
-
-def outline(picture: Pixels, style: str, frame: int, frames: int, blink: int = 8) -> Pixels:
-    """Replace the letters by a line around them."""
-    if style == "blink" and not _blink(frame, frames, blink):
-        return picture
-    line = {(x + dx, y + dy) for x, y in picture for dx in (-1, 0, 1) for dy in (-1, 0, 1)} - picture
-    if style == "ants":
-        return {(x, y) for x, y in line if _dash(x + y, 8, frame, frames, share=0.75)}
-    return line
-
-
-def _moving_dashes(border: Border, frame: int, frames: int) -> Pixels:
-    """The lit part of the ring: a whole number of dashes, which move by whole periods per loop."""
-    count = max(1, round(len(RING) / (border.dash + border.gap)))
-    period, share = len(RING) / count, border.dash / (border.dash + border.gap)
-    turns = max(1, round(abs(border.speed) * frames / period)) if border.speed else 0
-    moved = (turns if border.speed > 0 else -turns) * frame / frames
-    # The tiny offset keeps rounding errors from changing the length of a dash.
-    return {p for i, p in enumerate(RING) if (i / period - moved + 1e-9) % 1 < share}
-
-
-def with_border(grid: Grid, border: Border, frame: int, frames: int) -> Grid:
-    """Draw a line around the display. The badge's own marquee would restart with every message of a split show."""
-    line = set().union(*(SIDE_PIXELS[side] for side in border.sides))
-    if border.style == "solid":
-        lit = line
-    elif border.style == "blink":
-        lit = line if _blink(frame, frames, border.blink) else set()
-    else:
-        lit = _moving_dashes(border, frame, frames)
-    out = [row[:] for row in grid]
-    for x, y in line:
-        out[y][x] = int((x, y) in lit)
-    return out
-
-
-def blinked(grid: Grid, every: int, frame: int, frames: int) -> Grid:
-    """Dark about every `every` frames, a whole number of times per run of frames."""
-    return blank() if _blink(frame, frames, every) else grid
-
-
-def inverted(grid: Grid, inversion: Inversion, frame: int, frames: int) -> Grid:
-    """Swap lit and dark pixels: always, now and then, or in a band that sweeps across the display."""
-    if inversion.style == "blink" and not _blink(frame, frames, inversion.period):
-        return grid
-    left, right = 0, W
-    if inversion.style == "wipe":
-        right = 2 * W * (frame * max(1, round(frames / inversion.period)) / frames % 1)
-        left = right - W
-    return [[1 - v if left <= x < right else v for x, v in enumerate(row)] for row in grid]
