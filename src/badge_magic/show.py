@@ -17,10 +17,9 @@ that is too long; `payload` raises them.
 from dataclasses import dataclass, field
 
 from .protocol import (
-    ANIMATION_FPS, MAX_ANIMATION_FRAMES, MAX_BYTES, MAX_MESSAGES, Grid, Message, animation_frames_that_fit,
-    build_payload, payload_size,
+    ANIMATION_FPS, BRIGHTNESS, MAX_ANIMATION_FRAMES, MAX_BYTES, MAX_MESSAGES, Grid, Message, build_payload, payload_size,
 )  # fmt: skip
-from .timeline import RANGES, _int, compile_timeline
+from .timeline import RANGES, _bool, _int, compile_timeline
 
 
 @dataclass(frozen=True)
@@ -50,11 +49,6 @@ class CompiledShow:
         return payload_size(self.messages)
 
     @property
-    def max_frames(self) -> int:
-        """Frames the badge's memory holds."""
-        return animation_frames_that_fit()
-
-    @property
     def seconds(self) -> float:
         return len(self.frames) / ANIMATION_FPS[self.speed - 1]
 
@@ -69,7 +63,7 @@ class CompiledShow:
         """One line per badge message, for logs."""
         out = []
         for i, (p, m) in enumerate(zip(self.parts, self.messages), 1):
-            out.append(f"message {i}: mode={m.mode} speed={m.speed} {p.length} frames")
+            out.append(f"message {i}: speed={m.speed} {p.length} frames")
         return out
 
     def to_json(self) -> dict:
@@ -79,7 +73,6 @@ class CompiledShow:
             "segments": self.segments,
             "parts": [p.to_json() for p in self.parts],
             "bytes": self.bytes,
-            "maxFrames": self.max_frames,
             "problems": self.problems,
         }
 
@@ -99,7 +92,7 @@ def _layout(show: dict, frames: list[Grid], segments: list[dict]) -> list[Part]:
     if show.get("messages", "auto") != "manual":
         return [Part(s, n) for s, n in _chunks(0, len(frames))] if frames else []
     blocks = show["timeline"]["blocks"]
-    cuts = sorted({0, len(frames)} | {seg["start"] for seg in segments if seg["index"] and blocks[seg["index"]].get("new_message")})
+    cuts = sorted({0, len(frames)} | {seg["start"] for seg in segments if seg["index"] and _bool(blocks[seg["index"]], "new_message", False)})
     return [Part(a, b - a) for a, b in zip(cuts, cuts[1:]) if b > a]
 
 
@@ -127,6 +120,9 @@ def compile_show(show: dict) -> CompiledShow:
     speed = _int(show, "speed", 4, *RANGES["speed"])
     parts = _layout(show, frames, segments)
     messages = [Message.animation(frames[p.start : p.start + p.length], speed) for p in parts]
-    compiled = CompiledShow(frames, segments, parts, messages, _int(show, "brightness", 100, 0, 100), speed)
+    brightness = show.get("brightness", 100)
+    if brightness not in BRIGHTNESS or isinstance(brightness, bool):
+        raise ValueError(f"brightness must be one of {', '.join(map(str, BRIGHTNESS))}")
+    compiled = CompiledShow(frames, segments, parts, messages, brightness, speed)
     compiled.problems = _problems(parts, compiled.bytes, segments)
     return compiled

@@ -2,10 +2,10 @@ import asyncio
 
 import pytest
 from badge_magic import protocol, uploader
-from badge_magic.protocol import MODES, Message, build_payload
+from badge_magic.protocol import Message, build_payload
 from badge_magic.uploader import Policy, UploadError, upload_to_badge
 
-PAYLOAD = build_payload([Message(bytes(11 * 6), MODES["left"])])
+PAYLOAD = build_payload([Message(bytes(11 * 6))])
 FAST = Policy(wait_for_badge=1, rounds=3, retry_pause=0)
 
 
@@ -127,7 +127,7 @@ def test_a_drop_after_all_data_counts_as_success(monkeypatch):
         return once
 
     monkeypatch.setattr(protocol, "_upload_once", dropping_at(real))  # only padding was missing
-    asyncio.run(protocol.upload(PAYLOAD, "badge", attempts=1))
+    asyncio.run(protocol.upload(PAYLOAD, "badge"))
     monkeypatch.setattr(protocol, "_upload_once", dropping_at(real - 16))
     with pytest.raises(RuntimeError, match="link dropped"):
-        asyncio.run(protocol.upload(PAYLOAD, "badge", attempts=1))
+        asyncio.run(protocol.upload(PAYLOAD, "badge"))

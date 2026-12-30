@@ -211,6 +211,9 @@ def test_a_look_segment_can_end_at_either_edge_of_a_block():
     assert framed("end", "start") == [False] * 20  # the same moment: nothing
     with pytest.raises(ValueError):
         plan(*blocks, looks={"border": [{"style": "solid", "from": {"block": 1, "edge": "middle"}}]})
+    for where in ({"block": 4}, {"block": -1}, {"edge": "end"}):  # no such block
+        with pytest.raises(ValueError, match="must name one of the 4 blocks"):
+            plan(*blocks, looks={"border": [{"style": "solid", "to": where}]})
 
 
 def test_looks_stay_in_place_during_transitions():

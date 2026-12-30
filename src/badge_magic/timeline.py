@@ -165,6 +165,16 @@ def _int(d: dict, key: str, default: int, lo: int, hi: int) -> int:
     return max(lo, min(hi, v))
 
 
+def _bool(d: dict, key: str, default: bool) -> bool:
+    """A setting that is on or off. A text such as "false" is an error, not a non-empty text that counts as on."""
+    v = d.get(key)
+    if v is None:
+        return default
+    if not isinstance(v, bool):
+        raise ValueError(f"{key} must be true or false")
+    return v
+
+
 def _float(d: dict, key: str, default: float, lo: float, hi: float) -> float:
     try:
         v = float(d.get(key, default))
@@ -334,8 +344,8 @@ def _life_block(c: dict, previous: Grid | None) -> list[Grid]:
     count = _int(c, "generations", 20, *RANGES["generations"])  # shown ones, so this is the number of frames
     every = _int(c, "every", 1, *RANGES["every"])
     skip = _int(c, "skip", 0, *RANGES["skip"])
-    stop = bool(c.get("stop_on_repeat", True))
-    wrap = bool(c.get("wrap", True))
+    stop = _bool(c, "stop_on_repeat", True)
+    wrap = _bool(c, "wrap", True)
     p = 0
     if start in SCENES:
         grid, wrap = scene(start), True
@@ -359,7 +369,7 @@ def _life_block(c: dict, previous: Grid | None) -> list[Grid]:
             break
         for _ in range(every):
             grid = life_step(grid, wrap)
-    return frames + frames[-2::-1] if c.get("backwards") and len(frames) > 1 else frames
+    return frames + frames[-2::-1] if _bool(c, "backwards", False) and len(frames) > 1 else frames
 
 
 # ---------------------------------------------------------------- games and generators
@@ -387,7 +397,7 @@ def _remembered_block(settings: str, inset: int) -> list[Grid]:
     every = _int(c, "every", 1, *RANGES["every"])
     if c["type"] == "pong":
         _choice(c, "loser", games.LOSERS)
-        return games.pong(c, length, every, inset, paddle=_int(c, "paddle", 3, *RANGES["paddle"]), net=bool(c.get("net", True)))
+        return games.pong(c, length, every, inset, paddle=_int(c, "paddle", 3, *RANGES["paddle"]), net=_bool(c, "net", True))
     return games.snake(c, length, every, inset, start_length=_int(c, "start_length", 4, *RANGES["start_length"]))
 
 
@@ -398,11 +408,6 @@ def _ease(t: float) -> float:
 
 def _lit(g: Grid) -> list[tuple[int, int]]:
     return [(x, y) for y in range(H) for x in range(W) if g[y][x]]
-
-
-def transition_options(t: dict, kind: str) -> dict[str, str]:
-    """The settings of a transition besides frames, direction and seed."""
-    return _options(t, TRANSITION_OPTIONS.get(kind, {}))
 
 
 def transition(t: dict, a: Grid, b: Grid, inset: int = 0) -> list[Grid]:
@@ -417,7 +422,7 @@ def transition(t: dict, a: Grid, b: Grid, inset: int = 0) -> list[Grid]:
     direction = t.get("direction", "left")
     if direction not in DIRECTIONS:
         raise ValueError(f"unknown direction {direction!r}")
-    options = transition_options(t, kind)
+    options = _options(t, TRANSITION_OPTIONS.get(kind, {}))  # the settings besides frames, direction and seed
     rng = random.Random(seed_of(t))
     if kind == "grains":
         rises, start = options["way"] == "rises", options["start"]
@@ -641,7 +646,6 @@ class Blink(NamedTuple):
 
 Look = tuple[Border | None, Inversion | None, Blink | None]  # one per lane
 Phase = tuple[int, int]  # a frame's number in a run of frames with the same style, and the length of this run
-NO_LOOK: Look = (None, None, None)
 
 
 def border_style(seg: dict) -> Border | None:
@@ -685,7 +689,9 @@ def _anchor(seg: dict, key: str, spans: list[tuple[int, int]], total: int) -> in
         return 0 if key == "from" else total
     if not isinstance(where, dict):
         raise ValueError(f"a look segment's {key} must be an object")
-    i = _int(where, "block", 0, 0, len(spans) - 1)
+    i = _int(where, "block", -1, -1, len(spans))
+    if not 0 <= i < len(spans):  # the editor leaves such an end out when it opens the show
+        raise ValueError(f"a look segment's {key} must name one of the {len(spans)} blocks")
     start, length = spans[i]
     edge = _choice(where, "edge", EDGES) if "edge" in where else ("start" if key == "from" else "end")
     return max(0, min(total, (start if edge == "start" else start + length) + _int(where, "offset", 0, *RANGES["offset"])))
@@ -776,7 +782,7 @@ class _Compiler:
 
     def takes_looks(self, i: int) -> bool:
         b = self.blocks[i]
-        return b["type"] in TRANSITIONS and bool(b.get("take_looks"))
+        return b["type"] in TRANSITIONS and _bool(b, "take_looks", False)
 
     def run(self, known: tuple | None) -> tuple[list[list[Grid]], dict[int, str]]:
         """The frames of each block without looks, and the blocks whose bindings go round in a circle.

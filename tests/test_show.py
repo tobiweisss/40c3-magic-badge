@@ -55,13 +55,14 @@ def test_bindings_in_a_circle_are_problems():
 
 def test_everything_is_drawn_into_the_frames():
     compiled = compile_show(show(still(12), speed=8))
-    assert compiled.messages[0].speed == 8 and not compiled.messages[0].blink and not compiled.messages[0].marquee
+    assert compiled.messages[0].speed == 8 and compiled.payload[6:8] == b"\0\0"  # neither the badge's blink nor its marquee
     assert compiled.seconds == pytest.approx(12 / 15.0)
+    assert compiled.describe() == ["message 1: speed=8 12 frames"]  # what the server logs on upload
 
 
 def test_json_for_the_web_app():
     data = compile_show(show(still(2), {"type": "dissolve", "frames": 3})).to_json()
-    assert set(data) == {"frames", "segments", "parts", "bytes", "maxFrames", "problems"}
+    assert set(data) == {"frames", "segments", "parts", "bytes", "problems"}
     assert data["frames"][0][0] == "0" * 44
     assert data["parts"] == [{"start": 0, "length": 5}]
     assert [(s["index"], s["type"], s["start"], s["length"], s["needs"]) for s in data["segments"]] == [
@@ -73,3 +74,18 @@ def test_malformed_shows_raise():
                 {"timeline": {"blocks": [still(1)], "looks": {"sparkles": []}}}):  # fmt: skip
         with pytest.raises(ValueError):
             compile_show(bad)
+
+
+def test_brightness_is_one_of_the_four_levels_of_the_badge():
+    assert compile_show(show(still(4), brightness=25)).brightness == 25
+    for wrong in (60, 0, "100", True):
+        with pytest.raises(ValueError, match="brightness must be one of 25, 50, 75, 100"):
+            compile_show(show(still(4), brightness=wrong))
+
+
+def test_a_setting_that_is_on_or_off_takes_no_text():
+    life = {"type": "life", "rows": ["0" * 44] * 11, "generations": 4}
+    for key in ("stop_on_repeat", "wrap"):
+        with pytest.raises(ValueError, match=f"{key} must be true or false"):
+            compile_show(show(life | {key: "false"}))
+    assert compile_show(show(life | {"wrap": False, "stop_on_repeat": None})).frames

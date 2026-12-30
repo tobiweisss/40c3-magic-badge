@@ -48,7 +48,7 @@ const state = {
   inEditor: false,              // whether the user was last busy in the pixel editor
   history: new History(), uploading: false,
 };
-const emptyPlan = () => ({frames: [], segments: [], parts: [], bytes: 64, maxFrames: INFO.maxShowFrames, problems: [], error: null});
+const emptyPlan = () => ({frames: [], segments: [], parts: [], bytes: 64, problems: [], error: null});
 let plan = null; // last /api/render result
 const pending = {timer: null, seq: 0, promise: Promise.resolve(), waiting: []};
 
@@ -604,7 +604,7 @@ function renderTimeline() {
   drawPins();
 
   // budget: frames of the whole show and badge messages
-  const n = frames.length, max = plan?.maxFrames || INFO.maxAnimationFrames, probs = problems();
+  const n = frames.length, max = INFO.maxShowFrames, probs = problems();
   $('#budgetText').textContent = !plan ? 'Computing frames…' : plan.error ? `Problem: ${plan.error}`
     : probs.length ? `Problem: ${probs[0]}` : `${n} / ${max} frames · ${parts.length} / ${INFO.maxMessages} messages`;
   $('#budget').classList.toggle('over', probs.length > 0);
@@ -1517,7 +1517,8 @@ function setupEditor() {
       const t = prompt('Text to place:', 'Hi');
       if (!t) { sel.value = ''; return; }
       fetch('/api/text-image', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({text: t})})
-        .then(r => r.json()).then(d => setStamp(fromRows(d.rows), `“${t}”`))
+        .then(async r => { const d = await r.json(); if (!r.ok) throw new Error(d.detail || r.statusText); return d; })
+        .then(d => setStamp(fromRows(d.rows), `“${t}”`))
         .catch(err => showStatus(`Could not make the text: ${err.message}`, 'error', 4000));
       return;
     }
@@ -1633,9 +1634,12 @@ function blockFields(b) {
         ? 'The first frame is dark, then the first rocket goes up. All sparks are gone in the end; if the block is too short for that, the last ones are cut off.'
         : 'It loops without a jump: the last frame leads smoothly into the first.'}</p>`);
   }
-  return group('Pause', selectField('Show', 'show', PAUSE_SHOWS, b.show),
-    `<p class="hint">${b.show === 'next' ? 'Shows the first picture of the next block, for example the pile that it rises from. After the last block comes the first one.'
-      : 'Freezes the last picture of the block before, for example the pile after a collapse.'}</p>`);
+  if (b.type === 'hold') {
+    return group('Pause', selectField('Show', 'show', PAUSE_SHOWS, b.show),
+      `<p class="hint">${b.show === 'next' ? 'Shows the first picture of the next block, for example the pile that it rises from. After the last block comes the first one.'
+        : 'Freezes the last picture of the block before, for example the pile after a collapse.'}</p>`);
+  }
+  return ''; // a kind of block without settings of its own
 }
 
 function transitionOptionFields(t) {

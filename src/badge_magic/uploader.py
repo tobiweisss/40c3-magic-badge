@@ -87,7 +87,7 @@ class BleTransport:
         return await find_badge(timeout=timeout, address=address)
 
     async def send(self, device, payload: bytes, progress) -> None:
-        await upload(payload, device, progress, attempts=1)
+        await upload(payload, device, progress)
 
 
 async def find_badges(timeout: float = 6.0) -> dict:

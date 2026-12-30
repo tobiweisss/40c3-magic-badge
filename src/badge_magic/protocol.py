@@ -26,19 +26,13 @@ FRAME_BYTES = FRAME_W // 8 * 11  # one animation frame in the bitmap
 SERVICE_UUID = "0000fee0-0000-1000-8000-00805f9b34fb"
 CHAR_UUID = "0000fee1-0000-1000-8000-00805f9b34fb"
 
-MODES = {
-    "left": 0, "right": 1, "up": 2, "down": 3, "fixed": 4,
-    "animation": 5, "snowflake": 6, "picture": 7, "laser": 8,
-}  # fmt: skip
+ANIMATION_MODE = 5  # the badge plays the frames of a message one after the other
 
 # Percent -> header byte. The badge has one brightness for all messages.
 BRIGHTNESS = {25: 0x30, 50: 0x20, 75: 0x10, 100: 0x00}
 
 # Approximate animation fps per speed 1..8 for 48 px frames (lednamebadge docs).
 ANIMATION_FPS = (1.2, 1.3, 2.0, 2.4, 2.8, 4.5, 7.5, 15.0)
-# Columns per second of the badge's own scroll effects, timed on real badges: speeds 1, 3, 5, 7 (and roughly 8) by
-# https://github.com/nghorbani/led-badge, 4 and 6 by https://github.com/dlehmann/ledbadge; 2 lies in between.
-SCROLL_PPS = (5.2, 7.5, 10.6, 13, 19.3, 30, 45.7, 95)
 
 Grid = list[list[int]]
 log = logging.getLogger("badge")
@@ -69,11 +63,6 @@ def frames_to_strip(frames: list[Grid]) -> Grid:
     return strip
 
 
-def bitmap_bytes(width: int) -> int:
-    """Size of an image of this width in the bitmap (8 px column blocks)."""
-    return -(-width // 8) * H
-
-
 def payload_size(messages: list["Message"]) -> int:
     """Exact size of build_payload(messages), padding included."""
     data = HEADER_BYTES + sum(len(m.bitmap) for m in messages)
@@ -93,15 +82,14 @@ def data_length(payload: bytes) -> int:
 
 @dataclass
 class Message:
+    """One badge message: an animation. The badge's own scrolling, blinking and marquee are not used."""
+
     bitmap: bytes
-    mode: int = MODES["left"]
     speed: int = 4  # 1..8
-    blink: bool = False
-    marquee: bool = False
 
     @classmethod
-    def animation(cls, frames: list[Grid], speed: int, blink: bool = False) -> "Message":
-        return cls(grid_to_bitmap(frames_to_strip(frames)), MODES["animation"], speed, blink)
+    def animation(cls, frames: list[Grid], speed: int) -> "Message":
+        return cls(grid_to_bitmap(frames_to_strip(frames)), speed)
 
 
 def build_payload(messages: list[Message], brightness: int = 100) -> bytes:
@@ -115,9 +103,7 @@ def build_payload(messages: list[Message], brightness: int = 100) -> bytes:
     for i, m in enumerate(messages):
         if not 1 <= m.speed <= 8:
             raise ValueError("speed must be 1..8")
-        h[6] |= m.blink << i
-        h[7] |= m.marquee << i
-        h[8 + i] = ((m.speed - 1) << 4) | m.mode
+        h[8 + i] = ((m.speed - 1) << 4) | ANIMATION_MODE
         n_cols = len(m.bitmap) // H
         h[16 + 2 * i], h[17 + 2 * i] = n_cols >> 8, n_cols & 0xFF
     now = datetime.now()
@@ -141,27 +127,23 @@ async def find_badge(timeout: float = 15, address: str | None = None):
     return await BleakScanner.find_device_by_filter(is_badge, timeout=timeout)
 
 
-async def upload(payload: bytes, target, progress=None, attempts: int = 2) -> None:
-    """Upload, reconnecting and restarting from byte 0 if the link drops."""
-    for attempt in range(attempts):
-        sent = [0]
+async def upload(payload: bytes, target, progress=None) -> None:
+    """Upload once. A link that drops after all real data went out counts as success: the badge drops it as soon
+    as it has everything. Trying again after a drop is up to the caller (see uploader.py)."""
+    sent = [0]
 
-        def track(done: int, total: int):
-            sent[0] = done
-            if progress:
-                progress(done, total)
+    def track(done: int, total: int):
+        sent[0] = done
+        if progress:
+            progress(done, total)
 
-        try:
-            return await _upload_once(payload, target, track)
-        except Exception as e:
-            if sent[0] >= data_length(payload):
-                # All real data went out; the badge drops the link once it has it all.
-                log.info("link dropped after all data was sent (%s); treating as success", e)
-                return
-            log.warning("upload attempt %d failed after %d/%d bytes: %s", attempt + 1, sent[0], len(payload), e)
-            if attempt == attempts - 1:
-                raise
-            await asyncio.sleep(1.0)
+    try:
+        await _upload_once(payload, target, track)
+    except Exception as e:
+        if sent[0] < data_length(payload):
+            log.warning("upload failed after %d/%d bytes: %s", sent[0], len(payload), e)
+            raise
+        log.info("link dropped after all data was sent (%s); treating as success", e)
 
 
 async def _upload_once(payload: bytes, target, progress=None) -> None:

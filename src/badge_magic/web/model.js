@@ -10,6 +10,8 @@
 export let INFO = null;
 export let W = 44, H = 11;
 
+const VERSION = 5, LED_COLOR = '#ff3b30'; // the format of saved projects, and the LED color they start with
+
 /** Call once with the server's /api/info before using anything else. */
 export function init(info) {
   INFO = info;
@@ -86,7 +88,7 @@ export function newShow(blocks, speed = 4) {
   return {speed, brightness: 100, messages: 'auto', timeline: {blocks, looks: Object.fromEntries(Object.keys(INFO.lanes).map(l => [l, []]))}};
 }
 export function newProject() {
-  return {version: 5, ledColor: '#ff3b30', show: newShow([newBlock('text')])};
+  return {version: VERSION, ledColor: LED_COLOR, show: newShow([newBlock('text')])};
 }
 
 /** The edge of its block that an end of a look is attached to. */
@@ -400,7 +402,7 @@ export function showFromJSON(o = {}) {
   return s;
 }
 export function serialize(p) {
-  return JSON.stringify({version: 5, ledColor: p.ledColor, show: showToJSON(p.show)});
+  return JSON.stringify({version: VERSION, ledColor: p.ledColor, show: showToJSON(p.show)});
 }
 /** A saved project, a show exported for the command line, or a bare timeline. */
 export function deserialize(text) {
@@ -410,7 +412,7 @@ export function deserialize(text) {
   else if (raw?.timeline?.blocks) s = showFromJSON(raw);
   else if (Array.isArray(raw?.blocks)) s = showFromJSON({timeline: raw});
   else throw new Error('not a Badge Studio project of this version');
-  return {version: 5, ledColor: raw.ledColor || '#ff3b30', show: s};
+  return {version: VERSION, ledColor: raw.ledColor || LED_COLOR, show: s};
 }
 
 /* ================================================================ moving through the frames */

@@ -209,7 +209,7 @@ _MAKE = {"matrix": _matrix, "starfield": _starfield, "fireworks": _fireworks, "e
 
 
 def generate(c: dict, length: int, inset: int) -> list[Grid]:
-    """The frames of a generator clip; with inset 1 inside a border."""
+    """The frames of a generator clip, inside a playing field `inset` pixels from the edge of the display."""
     kind = c.get("effect", "matrix")
     if kind not in GENERATORS:
         raise ValueError(f"unknown effect {kind!r}")
