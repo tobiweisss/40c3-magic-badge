@@ -6,7 +6,7 @@ from .catalogue import BLOCK_DEFAULTS, PICKER, random_picture
 from .patterns import GOSPER_GUN, SCENES
 from .picture import H, W, Grid, from_rows, to_rows
 from .show import compile_show
-from .timeline import CHANGES
+from .settings import CHANGES
 
 
 def _text(text: str, **settings) -> dict:

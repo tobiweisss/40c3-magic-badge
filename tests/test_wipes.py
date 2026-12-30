@@ -3,11 +3,12 @@
 import itertools
 
 import pytest
+from badge_magic import settings
 from badge_magic import timeline as tl
 from badge_magic.picture import H, W
 
 DARK, FULL = [[0] * W for _ in range(H)], [[1] * W for _ in range(H)]
-SHAPES, FRONTS, _, CLEARANCES = (choices for _, choices in tl.TRANSITION_OPTIONS["wipe"].values())
+SHAPES, FRONTS, _, CLEARANCES = (choices for _, choices in settings.TRANSITION_OPTIONS["wipe"].values())
 
 
 def picture(text):
@@ -29,7 +30,7 @@ def differences(a, b):
 @pytest.mark.parametrize(("edge", "front"), list(itertools.product(SHAPES, FRONTS)))
 def test_every_shape_leads_from_the_old_picture_to_the_new_one(edge, front):
     a, b = picture("HELLO"), picture("BADGE")
-    for direction in tl.DIRECTIONS:
+    for direction in settings.DIRECTIONS:
         fs = wipe(a, b, 60, direction, edge=edge, front=front)
         assert len(fs) == 60
         across = H if direction in ("left", "right") else W
@@ -104,7 +105,7 @@ def test_pac_men_can_go_up_and_down_in_turn(direction, first):
 
 
 @pytest.mark.parametrize(("edge", "front"), [("arrow", "solid"), ("chevron", "solid"), ("chevron", "line"), ("straight", "line"), ("pacman", "hidden")])
-@pytest.mark.parametrize("direction", tl.DIRECTIONS)
+@pytest.mark.parametrize("direction", settings.DIRECTIONS)
 def test_the_gap_around_a_shape(edge, front, direction):
     """In a picture that is lit everywhere, only the gap is dark; without one, only what belongs to Pac-Man."""
     dark = []

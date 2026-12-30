@@ -31,7 +31,7 @@ def test_malformed_shows_are_explained(client, show):
 
 def test_text_image(client):
     assert len(client.post("/api/text-image", json={"text": "HI"}).json()["rows"]) == 11
-    assert client.post("/api/text-image", json={"text": "HI", "raise": None}).status_code == 400
+    assert client.post("/api/text-image", json={"text": "HI", "raise": "high"}).status_code == 400
 
 
 def test_scan_without_bluetooth(client, monkeypatch):

@@ -42,7 +42,8 @@ A "text" block can have a second text, "text2". With "second": "alternate", both
 it is a second line. Two lines need the small font and fill the display, so there is no outline.
 
 The motions of a text and their settings: "hold" and "move" are frames in which it stands and moves;
-"wave" and "glitch" have more (TEXT_OPTIONS and RANGES).
+"wave" and "glitch" have more. Every setting of every kind of block, its range and default, is in settings.py;
+compile_timeline() parses the show with it first, so the code here reads settled values.
 
 A "seed" decides everything random in a block; the same seed always makes the same frames. It is a number
 or any other text.
@@ -62,161 +63,40 @@ from functools import lru_cache
 from typing import NamedTuple
 
 from . import effects, games, generators
-from .effects import (
-    BORDER_DIRECTIONS, BORDER_PRESETS, BORDER_SIDES, BORDERS, INVERSIONS, MATERIALS, OUTLINES, Border, Inversion, join,
-)  # fmt: skip
-from .font import FONTS, render_letters
+from .effects import BORDER_DIRECTIONS, BORDER_PRESETS, BORDER_SIDES, BORDERS, INVERSIONS, Border, Inversion, join
+from .font import render_letters
 from .patterns import SCENES, life_step, scene
 from .picture import H, W, Grid, Pixels, blank, from_rows, shifted, to_grid, to_rows
 from .seeds import rng as seeded
+from .settings import (
+    CHANGES, MADE, MAX_TOTAL_FRAMES, RANGES, TRANSITION_OPTIONS, TRANSITIONS, choice, number, parse_block, parse_show,
+)  # fmt: skip
 
-MAX_BLOCKS = 60
-MAX_TOTAL_FRAMES = 400  # generous editing limit; the badge itself plays fewer
-MAX_TEXT = 200
-# Number settings: name -> (lowest, highest). The web app offers the same ranges.
-RANGES = {
-    "gap": (0, 8), "raise": (-3, 3), "step": (1, 8), "hold": (0, 200), "move": (4, 120), "frames": (1, 200),
-    "generations": (1, MAX_TOTAL_FRAMES), "every": (1, 8), "skip": (0, 2000), "speed": (1, 8),
-    "transition_frames": (1, 60), "swap": (1, 100), "outline_blink": (2, 60), "border_dash": (1, 50),
-    "border_gap": (1, 50), "border_speed": (0, 8), "border_blink": (2, 60), "invert_blink": (2, 60),
-    "invert_sweep": (8, 120),
-    "wave_height": (1, 5), "wave_length": (8, 120), "wave_every": (4, 60), "glitch_every": (4, 100),
-    "length": (20, MAX_TOTAL_FRAMES), "paddle": (2, 5), "start_length": (2, 20), "margin": (0, 3),
-    "offset": (-MAX_TOTAL_FRAMES, MAX_TOTAL_FRAMES), "blink_every": (2, 60),
-}  # fmt: skip
 # Settings of look segments: lengths in pixels, border_speed in pixels per frame, the rest in frames per blink or sweep.
 LOOK_DEFAULTS = {"border_dash": 2, "border_gap": 2, "border_speed": 1, "border_direction": "clockwise", "border_blink": 8,
                  "border_sides": list(BORDER_SIDES),
                  "invert_blink": 8, "invert_sweep": 32, "blink_every": 8}  # fmt: skip
 LANES = ("border", "invert", "blink")
-
-GAMES = ("pong", "snake")
-MADE = (*GAMES, "generator")  # blocks that make their frames by themselves from a few settings
-CONTENT_TYPES = ("text", "drawing", "life", "hold", *MADE)
-SIDES = ("left", "right")  # where a text comes from
 EDGES = ("start", "end")  # where an end of a look segment is attached to its block
-SECOND_TEXTS = ("alternate", "line")
-TEXT_MOTIONS = ("still", "scroll_in", "scroll_through", "typewriter", "run", "jump", "pixels", "wave", "glitch")
-# Settings of text motions with a choice: name -> (default, choices)
-TEXT_OPTIONS = {
-    "glitch_strength": ("medium", tuple(effects.GLITCHES)),
-}
-WAYS = ("falls", "rises")  # of sand and snow: the previous picture collapses, or the next one rises
-# from the previous into the next
-CHANGES = ("wipe", "push", "dissolve", "morph", "juggle", "blinds", "iris", "flash", "glitch", "rain")
-TRANSITIONS = (*CHANGES, "grains")
-BLOCK_TYPES = (*CONTENT_TYPES, *TRANSITIONS)
-DIRECTIONS = ("left", "right", "up", "down")
-DEFAULT_TRANSITION_FRAMES = {"wipe": 5, "push": 5, "dissolve": 5, "morph": 6, "juggle": 16, "blinds": 4,
-                             "iris": 5, "flash": 2, "glitch": 8, "rain": 16, "grains": 14}  # fmt: skip
-# Block types of older shows: what they are now.
-FORMER_TYPES = {
-    prefix + material: {"type": "grains", "way": way, "material": material, "frames": 12 if material == "sand" else 14}
-    for prefix, way in (("", "falls"), ("rise_", "rises"))
-    for material in MATERIALS
-}
-
-# Further settings by type of transition: name -> (default, choices)
 OPPOSITE = {"top": "bottom", "bottom": "top", "left": "right", "right": "left"}
-TRANSITION_OPTIONS = {
-    "wipe": {
-        "edge": ("straight", ("straight", "diagonal", "jagged", "soft", "arrow", "chevron", "pacman")),
-        "front": ("hidden", ("hidden", "line", "solid")),  # how the edge itself is drawn
-        "lanes": ("together", ("together", "alternating")),  # the ways of the four Pac-Men that go up or down
-        "clearance": ("1", ("0", "1", "2", "3", "4", "6", "8")),  # dark pixels between the shape and the pictures
-    },
-    "morph": {"path": ("straight", ("straight", "arc", "swirl")), "timing": ("together", ("together", "one_by_one"))},
-    "juggle": {
-        "height": ("medium", ("low", "medium", "high")),
-        "air": ("medium", ("few", "medium", "many")),
-        "order": ("top", ("top", "left", "right", "middle", "random")),
-        "path": ("mixed", ("mixed", "near", "across")),
-        "bounces": ("0", ("0", "1", "2")),
-    },
-    "blinds": {"stripes": ("horizontal", ("horizontal", "vertical")), "width": ("3", ("2", "3", "4", "5", "8"))},
-    "iris": {"motion": ("open", ("open", "close")), "shape": ("circle", ("circle", "diamond", "rectangle"))},
-    "flash": {"flashes": ("classic", ("classic", "1", "2", "3", "4", "5"))},
-    "glitch": {"change": ("torn", ("torn", "flicker", "once")), "strength": ("medium", tuple(effects.GLITCHES))},
-    "rain": {
-        "by": ("letters", ("letters", "grains")),
-        "start": ("left", ("left", "right", "middle", "random")),
-        "bounces": ("1", ("0", "1", "2")),
-        "old": ("falls", ("falls", "covered", "gone")),
-    },
-    "grains": {
-        "way": ("falls", WAYS),
-        "material": ("sand", tuple(MATERIALS)),
-        "start": ("auto", ("auto", "top", "bottom", "left", "right", "random")),  # what falls first, or appears first
-        "wind": ("none", ("none", "left", "right")),
-        "stays": ("medium", ("little", "medium", "all")),
-    },
-}
-
-
-def _int(d: dict, key: str, default: int, lo: int, hi: int) -> int:
-    try:
-        v = int(d.get(key, default))
-    except (TypeError, ValueError, OverflowError):
-        raise ValueError(f"{key} must be a number") from None
-    return max(lo, min(hi, v))
-
-
-def _bool(d: dict, key: str, default: bool) -> bool:
-    """A setting that is on or off. A text such as "false" is an error, not a non-empty text that counts as on."""
-    v = d.get(key)
-    if v is None:
-        return default
-    if not isinstance(v, bool):
-        raise ValueError(f"{key} must be true or false")
-    return v
-
-
-def _float(d: dict, key: str, default: float, lo: float, hi: float) -> float:
-    try:
-        v = float(d.get(key, default))
-    except (TypeError, ValueError, OverflowError):
-        raise ValueError(f"{key} must be a number") from None
-    return max(lo, min(hi, v))
-
-
-def _choice(d: dict, key: str, options: tuple[str, ...]) -> str | None:
-    """One of the options, or None if it is not set."""
-    value = d.get(key) or "none"
-    if value != "none" and value not in options:
-        raise ValueError(f"unknown {key} {value!r}")
-    return None if value == "none" else value
-
-
-def _options(d: dict, known: dict[str, tuple[str, tuple[str, ...]]]) -> dict[str, str]:
-    """Settings that always have a value: name -> (default, choices)."""
-    options = {}
-    for key, (default, choices) in known.items():
-        options[key] = str(d.get(key) or default)
-        if options[key] not in choices:
-            raise ValueError(f"unknown {key} {options[key]!r}")
-    return options
 
 
 # ---------------------------------------------------------------- text
 def _letters(c: dict, text: str, room: int | None = None) -> tuple[list[Pixels], int]:
     """Lit pixels of each letter and the width of the text. An automatic gap makes outlined letters fit into `room`."""
-    font = c.get("font") or "normal"
-    if font not in FONTS:
-        raise ValueError(f"unknown font {font!r}")
-    if c.get("gap") not in (None, ""):
-        letters, width = render_letters(text, font, _int(c, "gap", 1, *RANGES["gap"]))
+    if c["gap"] is not None:
+        letters, width = render_letters(text, c["font"], c["gap"])
     else:
-        for gap in (3, 2, 1) if _choice(c, "outline", OUTLINES) else (1,):
-            letters, width = render_letters(text, font, gap)
+        for gap in (3, 2, 1) if c["outline"] else (1,):
+            letters, width = render_letters(text, c["font"], gap)
             if room is None or width <= room:
                 break
-    up = _int(c, "raise", 0, *RANGES["raise"])
-    return [shifted(letter, 0, -up) for letter in letters], width
+    return [shifted(letter, 0, -c["raise"]) for letter in letters], width
 
 
 def _centered(c: dict, text: str, room: int | None) -> tuple[list[Pixels], int, int]:
     """The letters in the middle of the display, and the text's first column and the one after its last."""
-    letters, width = _letters(c, text[:MAX_TEXT], room)
+    letters, width = _letters(c, text, room)
     left = (W - width) // 2
     return [shifted(letter, left) for letter in letters], left, left + width
 
@@ -229,12 +109,8 @@ def _two_lines(c: dict, texts: list[str], room: int | None) -> tuple[list[Pixels
 
 
 def _text_block(c: dict, margin: int) -> list[Grid]:
-    motion = c.get("motion", "still")
-    if motion not in TEXT_MOTIONS:
-        raise ValueError(f"unknown text motion {motion!r}")
-    second = _choice(c, "second", SECOND_TEXTS)
-    style = _choice(c, "outline", OUTLINES)
-    texts = [str(c.get("text", "")), str(c.get("text2", ""))]
+    motion, second, style = c["motion"], c["second"], c["outline"]
+    texts = [c["text"], c["text2"]]
     room = None if motion == "scroll_through" else W - 2
     if second == "line":
         c, style = {**c, "outline": None}, None  # no room for an outline
@@ -249,10 +125,8 @@ def _text_block(c: dict, margin: int) -> list[Grid]:
     around = 1 if style else 0
     inset = 0 if second == "line" else margin + around
 
-    step, hold, move = _int(c, "step", 3, *RANGES["step"]), _int(c, "hold", 6, *RANGES["hold"]), _int(c, "move", 24, *RANGES["move"])
-    swap = _int(c, "swap", 6, *RANGES["swap"])
-    options = _options(c, TEXT_OPTIONS)
-    from_right = _choice(c, "from", SIDES) != "left"
+    step, hold, move, swap = c["step"], c["hold"], c["move"], c["swap"]
+    from_right = c["from"] != "left"
     start = W - left + around if from_right else -(right + around)  # just outside the display
     towards = -step if from_right else step
 
@@ -283,45 +157,38 @@ def _text_block(c: dict, margin: int) -> list[Grid]:
             if motion == "jump":
                 return effects.jump(ls, hold, move, inset)
             if motion == "wave":
-                high = None if c.get("wave_height") in (None, "") else _int(c, "wave_height", 2, *RANGES["wave_height"])
-                length, every = _int(c, "wave_length", 30, *RANGES["wave_length"]), _int(c, "wave_every", 12, *RANGES["wave_every"])
-                return effects.wave(ls, hold, move, inset, high, length, every, from_right)
-            return effects.pixels(ls, hold, move, inset, seeded(c.get("seed")))
+                return effects.wave(ls, hold, move, inset, c["wave_height"], c["wave_length"], c["wave_every"], from_right)
+            return effects.pixels(ls, hold, move, inset, seeded(c["seed"]))
 
         both = [moved(ls) for ls in letters]
         pictures = [both[turn(i)][i] for i in range(hold + move)]
     if style:
-        blink = _int(c, "outline_blink", 8, *RANGES["outline_blink"])
-        pictures = [effects.outline(p, style, i, len(pictures), blink) for i, p in enumerate(pictures)]
+        pictures = [effects.outline(p, style, i, len(pictures), c["outline_blink"]) for i, p in enumerate(pictures)]
     if motion == "glitch":
         changes = [i for i in range(1, len(pictures)) if turn(i) != turn(i - 1)]
-        pictures = effects.glitch(pictures, _int(c, "glitch_every", 10, *RANGES["glitch_every"]), options["glitch_strength"], seeded(c.get("seed")), changes)
+        pictures = effects.glitch(pictures, c["glitch_every"], c["glitch_strength"], seeded(c["seed"]), changes)
     return [to_grid(p) for p in pictures]
 
 
 def text_picture(c: dict) -> Grid:
     """A text as one picture as wide as the text, e.g. to stamp it into a drawing."""
-    letters, width = _letters({**c, "outline": None}, str(c.get("text", ""))[:MAX_TEXT])
+    c = parse_block({**c, "type": "text"})
+    letters, width = _letters({**c, "outline": None}, c["text"])
     lit = join(letters)
     return [[int((x, y) in lit) for x in range(max(1, width))] for y in range(H)]
 
 
 # ---------------------------------------------------------------- life
 def _life_block(c: dict, previous: Grid | None) -> list[Grid]:
-    start = c.get("start", "own")
-    if start not in ("own", "previous", *SCENES):
-        raise ValueError(f"unknown start {start!r}")
+    start = c["start"]
     from_previous = start == "previous" and previous is not None
-    count = _int(c, "generations", 20, *RANGES["generations"])  # shown ones, so this is the number of frames
-    every = _int(c, "every", 1, *RANGES["every"])
-    skip = _int(c, "skip", 0, *RANGES["skip"])
-    stop = _bool(c, "stop_on_repeat", True)
-    wrap = _bool(c, "wrap", True)
+    count = c["generations"]  # shown ones, so this is the number of frames
+    every, skip, stop, wrap = c["every"], c["skip"], c["stop_on_repeat"], c["wrap"]
     p = 0
     if start in SCENES:
         grid, wrap = scene(start), True
     else:
-        grid = previous if from_previous else from_rows(c.get("grid", ["0" * W] * H))
+        grid = previous if from_previous else from_rows(c["grid"])
         if not wrap:
             p = 60  # hidden border so patterns can leave the view
             side, above = [0] * p, [[0] * (W + 2 * p)] * p
@@ -340,36 +207,25 @@ def _life_block(c: dict, previous: Grid | None) -> list[Grid]:
             break
         for _ in range(every):
             grid = life_step(grid, wrap)
-    return frames + frames[-2::-1] if _bool(c, "backwards", False) and len(frames) > 1 else frames
+    return frames + frames[-2::-1] if c["backwards"] and len(frames) > 1 else frames
 
 
 # ---------------------------------------------------------------- games and generators
-GAME_SETTINGS = ("type", "length", "every", "paddle", "net", "ending", "loser", "seed", "start_length")
-
-
 def _made_block(c: dict, margin: int) -> list[Grid]:
     """A game that plays itself or a generator, in its playing field. Fast if its settings have not changed,
     since every edit compiles the whole show again. The frames must not be modified."""
-    if c["type"] == "generator":
-        kind = c.get("effect", "matrix")
-        keys = ("type", "effect", "length", "seed", *generators.GENERATOR_OPTIONS.get(kind, ()))
-    else:
-        keys = GAME_SETTINGS
-    return list(_remembered_block(json.dumps({k: c.get(k) for k in keys if k in c}, sort_keys=True), margin))
+    game = {k: v for k, v in c.items() if k not in ("margin", "new_message")}  # the margin is the cache's inset
+    return list(_remembered_block(json.dumps(game, sort_keys=True), margin))
 
 
 @lru_cache(maxsize=64)
 def _remembered_block(settings: str, inset: int) -> list[Grid]:
     c = json.loads(settings)
     if c["type"] == "generator":
-        return generators.generate(c, _int(c, "length", 40, *RANGES["length"]), inset)
-    _choice(c, "ending", games.ENDINGS)
-    length = _int(c, "length", 60, *RANGES["length"])
-    every = _int(c, "every", 1, *RANGES["every"])
+        return generators.generate(c, c["length"], inset)
     if c["type"] == "pong":
-        _choice(c, "loser", games.LOSERS)
-        return games.pong(c, length, every, inset, paddle=_int(c, "paddle", 3, *RANGES["paddle"]), net=_bool(c, "net", True))
-    return games.snake(c, length, every, inset, start_length=_int(c, "start_length", 4, *RANGES["start_length"]))
+        return games.pong(c, c["length"], c["every"], inset, paddle=c["paddle"], net=c["net"])
+    return games.snake(c, c["length"], c["every"], inset, start_length=c["start_length"])
 
 
 # ---------------------------------------------------------------- transitions
@@ -386,15 +242,12 @@ def transition(t: dict, a: Grid, b: Grid, inset: int = 0) -> list[Grid]:
 
     Pictures collapse, rise and juggle inside a margin of `inset` pixels.
     """
-    kind = t.get("type")
-    if kind not in TRANSITIONS:
-        raise ValueError(f"unknown transition {kind!r}")
-    n = _int(t, "frames", DEFAULT_TRANSITION_FRAMES[kind], *RANGES["transition_frames"])
-    direction = t.get("direction", "left")
-    if direction not in DIRECTIONS:
-        raise ValueError(f"unknown direction {direction!r}")
-    options = _options(t, TRANSITION_OPTIONS.get(kind, {}))  # the settings besides frames, direction and seed
-    rng = seeded(t.get("seed"))
+    if t.get("type") not in TRANSITIONS:
+        raise ValueError(f"unknown transition {t.get('type')!r}")
+    t = parse_block(t)
+    kind, n, direction = t["type"], t["frames"], t["direction"]
+    options = {key: t[key] for key in TRANSITION_OPTIONS.get(kind, {})}  # the settings besides frames, direction and seed
+    rng = seeded(t["seed"])
     if kind == "grains":
         rises, start = options["way"] == "rises", options["start"]
         if rises:  # what appears first is what would fall last
@@ -621,15 +474,15 @@ Phase = tuple[int, int]  # a frame's number in a run of frames with the same sty
 
 def border_style(seg: dict) -> Border | None:
     """The border a look segment draws."""
-    style = _choice(seg, "style", (*BORDERS, *BORDER_PRESETS))
+    style = choice(seg, "style", (*BORDERS, *BORDER_PRESETS))
     seg = LOOK_DEFAULTS | BORDER_PRESETS.get(style, {}) | seg
     if style == "dashes" or style in BORDER_PRESETS:
-        direction = _choice(seg, "border_direction", BORDER_DIRECTIONS)
-        speed = _float(seg, "border_speed", 1, *RANGES["border_speed"])
-        dash, gap = (_int(seg, k, LOOK_DEFAULTS[k], *RANGES[k]) for k in ("border_dash", "border_gap"))
+        direction = choice(seg, "border_direction", BORDER_DIRECTIONS)
+        speed = number(seg, "border_speed", 1, *RANGES["border_speed"], integer=False)
+        dash, gap = (number(seg, k, LOOK_DEFAULTS[k], *RANGES[k]) for k in ("border_dash", "border_gap"))
         return Border("dashes", dash, gap, -speed if direction == "counterclockwise" else speed, sides=_border_sides(seg))
     if style == "blink":
-        return Border(style, blink=_int(seg, "border_blink", 8, *RANGES["border_blink"]), sides=_border_sides(seg))
+        return Border(style, blink=number(seg, "border_blink", 8, *RANGES["border_blink"]), sides=_border_sides(seg))
     return Border(style, sides=_border_sides(seg)) if style else None
 
 
@@ -641,13 +494,13 @@ def _border_sides(seg: dict) -> tuple[str, ...]:
 
 
 def inversion_style(seg: dict) -> Inversion | None:
-    style = _choice(seg, "style", INVERSIONS)
+    style = choice(seg, "style", INVERSIONS)
     period = {"blink": "invert_blink", "wipe": "invert_sweep"}.get(style)
-    return Inversion(style, _int(seg, period, LOOK_DEFAULTS[period], *RANGES[period]) if period else 0) if style else None
+    return Inversion(style, number(seg, period, LOOK_DEFAULTS[period], *RANGES[period]) if period else 0) if style else None
 
 
 def blink_style(seg: dict) -> Blink:
-    return Blink(_int(seg, "blink_every", 8, *RANGES["blink_every"]))
+    return Blink(number(seg, "blink_every", 8, *RANGES["blink_every"]))
 
 
 LANE_STYLES = {"border": border_style, "invert": inversion_style, "blink": blink_style}
@@ -660,12 +513,12 @@ def _anchor(seg: dict, key: str, spans: list[tuple[int, int]], total: int) -> in
         return 0 if key == "from" else total
     if not isinstance(where, dict):
         raise ValueError(f"a look segment's {key} must be an object")
-    i = _int(where, "block", -1, -1, len(spans))
+    i = number(where, "block", -1, -1, len(spans))
     if not 0 <= i < len(spans):  # the editor leaves such an end out when it opens the show
         raise ValueError(f"a look segment's {key} must name one of the {len(spans)} blocks")
     start, length = spans[i]
-    edge = _choice(where, "edge", EDGES) if "edge" in where else ("start" if key == "from" else "end")
-    return max(0, min(total, (start if edge == "start" else start + length) + _int(where, "offset", 0, *RANGES["offset"])))
+    edge = choice(where, "edge", EDGES) if "edge" in where else ("start" if key == "from" else "end")
+    return max(0, min(total, (start if edge == "start" else start + length) + number(where, "offset", 0, *RANGES["offset"])))
 
 
 def _phases(styles: list) -> list[Phase]:
@@ -706,14 +559,12 @@ def needs(b: dict) -> tuple[bool, bool]:
     """Whether a block takes the previous block's end, and whether it takes the next block's start."""
     kind = b["type"]
     if kind == "grains":
-        rises = _choice(b, "way", WAYS) == "rises"
-        return not rises, rises
+        return b["way"] == "falls", b["way"] == "rises"
     if kind in CHANGES:
         return True, True
     if kind == "hold":
-        shows = _choice(b, "show", ("previous", "next")) or "previous"
-        return shows == "previous", shows == "next"
-    return kind == "life" and b.get("start") == "previous", False
+        return b["show"] == "previous", b["show"] == "next"
+    return kind == "life" and b["start"] == "previous", False
 
 
 class TooLong(ValueError):
@@ -724,23 +575,11 @@ class TooLong(ValueError):
         self.lengths = lengths  # of the blocks
 
 
-def modern(b):
-    """A block of an older show as it is written now."""
-    former = FORMER_TYPES.get(str(b.get("type"))) if isinstance(b, dict) else None
-    return {**former, **b, "type": former["type"]} if former else b
-
-
 class _Compiler:
     def __init__(self, show: dict):
-        timeline = show["timeline"]
-        blocks = timeline.get("blocks", [])
-        if not isinstance(blocks, list) or not 1 <= len(blocks) <= MAX_BLOCKS:
-            raise ValueError(f"a timeline needs 1..{MAX_BLOCKS} blocks")
-        self.blocks = blocks = [modern(b) for b in blocks]
-        for i, b in enumerate(blocks, 1):
-            if not isinstance(b, dict) or b.get("type") not in BLOCK_TYPES:
-                raise ValueError(f"block {i}: unknown type")
-        lanes = timeline.get("looks") or {}
+        """`show`: as parse_show() returns it."""
+        self.blocks = show["timeline"]["blocks"]
+        lanes = show["timeline"]["looks"]
         if not isinstance(lanes, dict) or set(lanes) - set(LANES):
             raise ValueError(f"looks must have the lanes {', '.join(LANES)}")
         self.lanes: dict[str, list[tuple[dict, object]]] = {}
@@ -753,7 +592,7 @@ class _Compiler:
 
     def takes_looks(self, i: int) -> bool:
         b = self.blocks[i]
-        return b["type"] in TRANSITIONS and _bool(b, "take_looks", False)
+        return b["type"] in TRANSITIONS and b["take_looks"]
 
     def run(self, known: tuple | None) -> tuple[list[list[Grid]], dict[int, str]]:
         """The frames of each block without looks, and the blocks whose bindings go round in a circle.
@@ -803,7 +642,7 @@ class _Compiler:
         key = i, str(a), str(z)
         if key in self.bodies:
             return self.bodies[key]
-        kind, margin = b["type"], _int(b, "margin", 0, *RANGES["margin"])
+        kind, margin = b["type"], b.get("margin", 0)
         if kind == "text":
             out = _text_block(b, margin)
         elif kind == "life":
@@ -811,15 +650,12 @@ class _Compiler:
         elif kind in MADE:
             out = _made_block(b, margin)
         elif kind == "hold":
-            out = [a if a is not None else z] * _int(b, "frames", 4, *RANGES["frames"])
+            out = [a if a is not None else z] * b["frames"]
         elif kind in TRANSITIONS:
             # A collapse leaves its own pile behind, a rise begins with its own pile.
             out = _transition(b, a if a is not None else blank(), z if z is not None else blank(), margin) or [a or z]
         else:
-            drawn = b.get("frames") or []
-            if not isinstance(drawn, list):
-                raise ValueError(f"block {i + 1}: frames must be a list")
-            out = [from_rows(f) for f in drawn[:MAX_TOTAL_FRAMES]] or [blank()]
+            out = [from_rows(f) for f in b["frames"]]
         self.bodies[key] = out
         return out
 
@@ -852,10 +688,9 @@ def _segments(compiler: _Compiler, bodies: list[list[Grid]], spans, issues: dict
 
 def compile_timeline(show: dict) -> tuple[list[Grid], list[dict]]:
     """Return (frames, segments). A segment tells where a block's frames are, which neighbours it takes
-    pictures from ("needs"), its last picture without looks, and an "issue" if a binding goes round in a circle."""
-    if not isinstance(show, dict) or not isinstance(show.get("timeline"), dict):
-        raise ValueError("a show needs a timeline")
-    compiler, known = _Compiler(show), None
+    pictures from ("needs"), its last picture without looks, and an "issue" if a binding goes round in a circle.
+    Raises ValueError if the show is malformed (see settings.parse_show)."""
+    compiler, known = _Compiler(parse_show(show)), None
     # Blocks that take looks along need the looks at their ends, which depend on where the blocks are,
     # and some transitions end early depending on the picture. So repeat until nothing changes.
     for _ in range(4):

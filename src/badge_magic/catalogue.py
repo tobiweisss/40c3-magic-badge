@@ -16,10 +16,11 @@ from .picture import to_rows
 from .protocol import (
     ANIMATION_FPS, BRIGHTNESS, FRAME_W, H, MAX_ANIMATION_FRAMES, MAX_BYTES, MAX_MESSAGES, W, animation_frames_that_fit,
 )  # fmt: skip
-from .timeline import (
-    BLOCK_TYPES, CHANGES, CONTENT_TYPES, DEFAULT_TRANSITION_FRAMES, FORMER_TYPES, LANES, LOOK_DEFAULTS, MAX_BLOCKS,
-    MAX_TEXT, RANGES, SECOND_TEXTS, TEXT_MOTIONS, TEXT_OPTIONS, TRANSITION_OPTIONS, TRANSITIONS,
+from .settings import (
+    BLOCK_TYPES, CHANGES, CONTENT_TYPES, FORMER_TYPES, LIFE_STARTS, MAX_BLOCKS, MAX_TEXT, RANGES, SECOND_TEXTS, TEXT_MOTIONS,
+    TEXT_OPTIONS, TRANSITION_OPTIONS, TRANSITIONS, editor_defaults,
 )  # fmt: skip
+from .timeline import LANES, LOOK_DEFAULTS
 
 # type -> (name, description)
 CONTENT_INFO = {
@@ -175,26 +176,7 @@ LOSER_LABELS = {"random": "Whichever fits best", "left": "Left paddle", "right":
 PAUSE_SHOW_LABELS = {"previous": "End of the previous block", "next": "Start of the next block"}
 
 
-def _transition_defaults(kind: str) -> dict:
-    options = {key: default for key, (default, _) in TRANSITION_OPTIONS.get(kind, {}).items()}
-    return {"frames": DEFAULT_TRANSITION_FRAMES[kind], "direction": "left", "seed": 1, "margin": 0, "take_looks": False} | options
-
-
-# Settings of a new block in the editor (without id).
-BLOCK_DEFAULTS = {
-    "text": {"text": "Hello", "font": "normal", "gap": "", "raise": 0, "outline": "none", "motion": "still",
-             "from": "right", "step": 3, "hold": 8, "move": 24, "outline_blink": 8, "second": "none", "text2": "",
-             "swap": 6, "margin": 0, "wave_height": "", "wave_length": 30, "wave_every": 12, "glitch_every": 10, "seed": 1}
-            | {key: default for key, (default, _) in TEXT_OPTIONS.items()},
-    "drawing": {},
-    "life": {"start": "previous", "generations": 20, "wrap": True, "every": 1, "skip": 0, "stop_on_repeat": True,
-             "backwards": False, "density": 0.25, "seed": ""},
-    "hold": {"show": "previous", "frames": 6},
-    "pong": {"length": 60, "every": 2, "paddle": 3, "net": True, "ending": "fails", "loser": "random", "seed": "", "margin": 0},
-    "snake": {"length": 60, "every": 1, "start_length": 4, "ending": "fails", "seed": "", "margin": 0},
-    "generator": {"effect": "matrix", "length": 40, "seed": "", "margin": 0,
-                  **{k: default for options in GENERATOR_OPTIONS.values() for k, (default, _) in options.items()}},
-} | {kind: _transition_defaults(kind) for kind in TRANSITIONS}  # fmt: skip
+BLOCK_DEFAULTS = editor_defaults()  # settings of a new block in the editor (without id)
 # When the frames of a block depend on its seed: if all settings of one of the cases are as here. (Game of Life
 # is missing: its seed makes the start picture, see random_picture.)
 RANDOM_WHEN = {
@@ -216,7 +198,6 @@ LANE_DEFAULTS = {
     "invert": {"style": "solid", "invert_blink": LOOK_DEFAULTS["invert_blink"], "invert_sweep": LOOK_DEFAULTS["invert_sweep"]},
     "blink": {"blink_every": LOOK_DEFAULTS["blink_every"]},
 }
-DENSITY = (0.05, 0.8)  # share of living cells offered for random pictures
 
 
 def _gun_rows() -> list[str]:
@@ -262,7 +243,7 @@ def info() -> dict:
         "maxShowFrames": animation_frames_that_fit(),
         "maxBlocks": MAX_BLOCKS,
         "maxText": MAX_TEXT,
-        "ranges": {k: list(v) for k, v in RANGES.items()} | {"density": list(DENSITY)},
+        "ranges": {k: list(v) for k, v in RANGES.items()},
         "animationFps": ANIMATION_FPS,
         "brightness": sorted(BRIGHTNESS),
         "transitions": TRANSITIONS,
@@ -304,7 +285,7 @@ def info() -> dict:
 
 def random_picture(density: float, seed: str = "") -> dict:
     """A random start picture for the Game of Life and its seed: the one that was typed, or else a lively new one."""
-    lo, hi = DENSITY
+    lo, hi = RANGES["density"]
     density = max(lo, min(hi, float(density)))
     if not str(seed).strip():
         seed = lively_seed(density)
@@ -328,7 +309,7 @@ def check() -> list[str]:
         ("picker", {*BLOCK_TYPES} - {*CHANGES} | {"wipe"}, {kind for _, entries in PICKER for kind, _ in entries}),
         ("picker effects", set(GENERATORS), {s["effect"] for _, entries in PICKER for kind, s in entries if kind == "generator"}),
         ("materials", set(MATERIALS), set(TRANSITION_OPTION_LABELS["material"][1])),
-        ("life starts", {"previous", "own", *SCENES}, set(LIFE_START_LABELS)),
+        ("life starts", set(LIFE_STARTS), set(LIFE_START_LABELS)),
         ("pong endings", set(ENDINGS), set(GAME_ENDING_LABELS["pong"])),
         ("snake endings", set(ENDINGS), set(GAME_ENDING_LABELS["snake"])),
         ("losers", set(LOSERS), set(LOSER_LABELS)),

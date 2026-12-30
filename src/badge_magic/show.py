@@ -18,9 +18,10 @@ from dataclasses import dataclass, field
 
 from .picture import to_rows
 from .protocol import (
-    ANIMATION_FPS, BRIGHTNESS, MAX_ANIMATION_FRAMES, MAX_BYTES, MAX_MESSAGES, Grid, Message, build_payload, payload_size,
+    ANIMATION_FPS, MAX_ANIMATION_FRAMES, MAX_BYTES, MAX_MESSAGES, Grid, Message, build_payload, payload_size,
 )  # fmt: skip
-from .timeline import RANGES, _bool, _int, compile_timeline
+from .settings import parse_show
+from .timeline import compile_timeline
 
 
 @dataclass(frozen=True)
@@ -90,10 +91,10 @@ def _chunks(start: int, n: int) -> list[tuple[int, int]]:
 
 
 def _layout(show: dict, frames: list[Grid], segments: list[dict]) -> list[Part]:
-    if show.get("messages", "auto") != "manual":
+    if show["messages"] != "manual":
         return [Part(s, n) for s, n in _chunks(0, len(frames))] if frames else []
     blocks = show["timeline"]["blocks"]
-    cuts = sorted({0, len(frames)} | {seg["start"] for seg in segments if seg["index"] and _bool(blocks[seg["index"]], "new_message", False)})
+    cuts = sorted({0, len(frames)} | {seg["start"] for seg in segments if seg["index"] and blocks[seg["index"]]["new_message"]})
     return [Part(a, b - a) for a, b in zip(cuts, cuts[1:]) if b > a]
 
 
@@ -117,13 +118,12 @@ def _problems(parts: list[Part], size: int, segments: list[dict]) -> list[str]:
 
 def compile_show(show: dict) -> CompiledShow:
     """Compile a show and lay it out as badge messages. Raises ValueError for malformed shows."""
+    show = parse_show(show)
     frames, segments = compile_timeline(show)
-    speed = _int(show, "speed", 4, *RANGES["speed"])
+    speed = show["speed"]
     parts = _layout(show, frames, segments)
     messages = [Message.animation(frames[p.start : p.start + p.length], speed) for p in parts]
-    brightness = show.get("brightness", 100)
-    if brightness not in BRIGHTNESS or isinstance(brightness, bool):
-        raise ValueError(f"brightness must be one of {', '.join(map(str, BRIGHTNESS))}")
+    brightness = show["brightness"]
     compiled = CompiledShow(frames, segments, parts, messages, brightness, speed)
     compiled.problems = _problems(parts, compiled.bytes, segments)
     return compiled

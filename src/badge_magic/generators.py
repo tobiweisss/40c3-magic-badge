@@ -41,17 +41,6 @@ _AMOUNT = {"few": 0.5, "medium": 1.0, "many": 2.0}
 _TEMPO = TEMPO
 
 
-def options(c: dict, kind: str) -> dict[str, str]:
-    """The settings of a generator clip, checked; missing ones have their default."""
-    out = {}
-    for key, (default, choices) in GENERATOR_OPTIONS[kind].items():
-        value = str(c.get(key, default))
-        if value not in choices:
-            raise ValueError(f"unknown {key} {value!r}")
-        out[key] = value
-    return out
-
-
 @dataclass
 class _Particle:
     start: float  # the frame it appears in
@@ -210,10 +199,9 @@ _MAKE = {"matrix": _matrix, "starfield": _starfield, "fireworks": _fireworks, "e
 
 
 def generate(c: dict, length: int, inset: int) -> list[Grid]:
-    """The frames of a generator clip, inside a playing field `inset` pixels from the edge of the display."""
-    kind = c.get("effect", "matrix")
-    if kind not in GENERATORS:
-        raise ValueError(f"unknown effect {kind!r}")
+    """The frames of a generator block as settings.parse_block() returns it, inside a playing field `inset`
+    pixels from the edge of the display."""
+    kind = c["effect"]
     w, h = W - 2 * inset, H - 2 * inset
-    rng = seeded(c.get("seed"), kind)
-    return [on_display(cells, inset) for cells in _MAKE[kind](length, w, h, rng, options(c, kind))]
+    options = {key: c[key] for key in GENERATOR_OPTIONS[kind]}
+    return [on_display(cells, inset) for cells in _MAKE[kind](length, w, h, seeded(c["seed"], kind), options)]

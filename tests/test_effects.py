@@ -2,6 +2,7 @@ import itertools
 
 import pytest
 from badge_magic import effects as fx
+from badge_magic import settings
 from badge_magic import timeline as tl
 from badge_magic.font import FONTS, render_letters
 from badge_magic.picture import H, W
@@ -14,8 +15,8 @@ def text(content="HELLO", **options):
     return {"type": "text", "text": content, "hold": 3} | options
 
 
-def plan(*blocks, looks=None, **settings):
-    return compile_show({"timeline": {"blocks": list(blocks), "looks": looks or {}}} | settings)
+def plan(*blocks, looks=None, **playback):
+    return compile_show({"timeline": {"blocks": list(blocks), "looks": looks or {}}} | playback)
 
 
 def lit(frame):
@@ -44,9 +45,9 @@ def rise(material="sand", **options):
     return fall(material, way="rises") | options
 
 
-def whole(lane, **settings):
+def whole(lane, **look):
     """Looks with one segment over the whole show."""
-    return {lane: [settings]}
+    return {lane: [look]}
 
 
 def ring(frame):
@@ -320,8 +321,8 @@ def test_transitions_take_borders_with_some_sides_along(kind, sides):
 
 
 def test_the_border_presets_are_certain_dashes():
-    for name, settings in fx.BORDER_PRESETS.items():
-        assert plan(text(), looks=whole("border", style=name)).frames == plan(text(), looks=whole("border", style="dashes", **settings)).frames
+    for name, preset in fx.BORDER_PRESETS.items():
+        assert plan(text(), looks=whole("border", style=name)).frames == plan(text(), looks=whole("border", style="dashes", **preset)).frames
     assert plan(text(), looks=whole("border", style="ants", border_dash=9)).frames == plan(
         text(), looks=whole("border", style="dashes", border_dash=9)).frames  # fmt: skip
 
@@ -416,13 +417,13 @@ def test_waves_swell_from_standing_letters():
 
 
 def test_waves_run_to_the_chosen_side_as_high_as_chosen():
-    settings = {"motion": "wave", "hold": 0, "move": 12, "font": "small"}
+    wave = {"motion": "wave", "hold": 0, "move": 12, "font": "small"}
     for side, step in (("right", -1), ("left", 1)):
-        frames = plan(text("H" * 10, wave_length=44, **settings, **{"from": side})).frames
+        frames = plan(text("H" * 10, wave_length=44, **wave, **{"from": side})).frames
         crests = [[x for x, v in enumerate(f[0]) if v] for f in frames]  # letters that touch the upper edge
         moves = [sum(b) / len(b) - sum(a) / len(a) for a, b in zip(crests, crests[1:]) if a and b]
         assert sum(m * step > 0 for m in moves) >= 8  # else it enters again on the other side
-    tops = {h: min(y for f in plan(text(**settings, wave_height=h)).frames for y in range(H) if any(f[y])) for h in (1, 2, 3)}
+    tops = {h: min(y for f in plan(text(**wave, wave_height=h)).frames for y in range(H) if any(f[y])) for h in (1, 2, 3)}
     assert tops == {1: 2, 2: 1, 3: 0}
 
 
@@ -457,8 +458,8 @@ def test_waves_stay_in_their_playing_field():
     assert not any(any(f[0]) or any(f[H - 1]) for f in frames) and any(any(f[1]) for f in frames)
 
 
-@pytest.mark.parametrize("motion", tl.TEXT_MOTIONS)
-@pytest.mark.parametrize("second", tl.SECOND_TEXTS)
+@pytest.mark.parametrize("motion", settings.TEXT_MOTIONS)
+@pytest.mark.parametrize("second", settings.SECOND_TEXTS)
 def test_every_motion_works_with_two_texts(motion, second):
     for a, b in [("", ""), ("HI", ""), ("", "HI"), ("HELLO WORLD, HELLO", "I")]:
         for margin in (0, 1):
@@ -471,7 +472,7 @@ def test_every_motion_works_with_two_texts(motion, second):
 @pytest.mark.parametrize("content", ["", " ", "I", "Hello World, what a long text"])
 def test_every_combination_compiles(content):
     styles = itertools.cycle(itertools.product((None, *fx.BORDERS), (None, *fx.OUTLINES), (None, *fx.INVERSIONS)))
-    for motion, font, kind in itertools.product(tl.TEXT_MOTIONS, FONTS, tl.TRANSITIONS):
+    for motion, font, kind in itertools.product(settings.TEXT_MOTIONS, FONTS, settings.TRANSITIONS):
         border, outline, invert = next(styles)
         looks = (whole("border", style=border) if border else {}) | (whole("invert", style=invert) if invert else {})
         clip = text(content, motion=motion, font=font, hold=1, move=4, step=8, outline=outline)
@@ -480,14 +481,14 @@ def test_every_combination_compiles(content):
         assert {v for f in frames for row in f for v in row} <= {0, 1}
 
 
-@pytest.mark.parametrize("key", ["font", "outline", "from", "motion", "second", *tl.TEXT_OPTIONS])
+@pytest.mark.parametrize("key", ["font", "outline", "from", "motion", "second", *settings.TEXT_OPTIONS])
 def test_unknown_options_are_refused(key):
     with pytest.raises(ValueError, match="unknown"):
         plan(text(motion="scroll_in") | {key: "sparkles"})
 
 
 # ---------------------------------------------------------------- settings of transitions
-OPTIONS = [(kind, key, value) for kind, options in tl.TRANSITION_OPTIONS.items()
+OPTIONS = [(kind, key, value) for kind, options in settings.TRANSITION_OPTIONS.items()
            for key, (_, choices) in options.items() for value in choices]  # fmt: skip
 
 
@@ -509,7 +510,7 @@ def test_every_setting_of_a_transition_has_an_effect(kind, key, value):
     a, b = picture("HELLO"), picture("BADGE")
     others = {"material": "snow"} if key in ("start", "stays") and kind == "grains" else {}  # it has all settings
     others |= {"edge": "pacman", "direction": "up"} if key in ("lanes", "clearance") else {}
-    default = tl.TRANSITION_OPTIONS[kind][key][0]
+    default = settings.TRANSITION_OPTIONS[kind][key][0]
     frames = change(kind, a, b, **others | {key: value})
     assert (frames == change(kind, a, b, **others)) == (value == default or (default, value) == ("auto", "top"))
     for n in (1, 2, 60):
@@ -536,7 +537,7 @@ def test_letters_are_found_in_two_lines():
     assert parts_of(BLANK) == [0, 0]
 
 
-@pytest.mark.parametrize("by, start, old", list(itertools.product(*(tl.TRANSITION_OPTIONS["rain"][k][1] for k in ("by", "start", "old")))))
+@pytest.mark.parametrize("by, start, old", list(itertools.product(*(settings.TRANSITION_OPTIONS["rain"][k][1] for k in ("by", "start", "old")))))
 def test_rain_fills_the_new_picture(by, start, old):
     a, b = picture("HELLO"), picture("BADGE")
     for before in (a, BLANK):
@@ -590,9 +591,9 @@ def test_a_glitch_leads_from_one_picture_to_the_other():
         assert way != "flicker" or sum(x != y for x, y in zip(nearer, nearer[1:])) > 1
 
 
-@pytest.mark.parametrize("kind", tl.TRANSITION_OPTIONS)
+@pytest.mark.parametrize("kind", settings.TRANSITION_OPTIONS)
 def test_unknown_settings_of_transitions_are_refused(kind):
-    for key in tl.TRANSITION_OPTIONS[kind]:
+    for key in settings.TRANSITION_OPTIONS[kind]:
         with pytest.raises(ValueError, match=key):
             change(kind, BLANK, BLANK, **{key: "magic"})
 
@@ -644,9 +645,9 @@ def test_number_of_flashes(flashes):
     assert sum(now and not before for before, now in zip([False, *bright], bright)) == flashes
 
 
-@pytest.mark.parametrize("former", tl.FORMER_TYPES)
+@pytest.mark.parametrize("former", settings.FORMER_TYPES)
 def test_older_shows_still_play(former):
-    now = tl.FORMER_TYPES[former]
+    now = settings.FORMER_TYPES[former]
     old = plan(text("ABC"), block(former, seed=5, wind="left"), text("XYZ"))
     assert old == plan(text("ABC"), now | {"seed": 5, "wind": "left"}, text("XYZ")) and not old.problems
     assert old.segments[1]["needs"] == ["next" if former.startswith("rise") else "previous"]
