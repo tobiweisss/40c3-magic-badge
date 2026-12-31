@@ -1,44 +1,20 @@
-"""Blocks that make their pictures by themselves: Matrix rain, a starfield, fireworks and an equalizer,
-and the eyes and animals of creatures.py.
-
-Every block loops without a jump. Drops, stars and rockets appear at random moments on a circle of
-`length` frames: what a particle shows only depends on its age, counted around that circle, so one
-that is still on its way at the end of the block carries on at its start. The bars of the equalizer
-move with waves that fit a whole number of times into the block.
-
-Fireworks can also begin and end on a dark display: then no rocket goes past the end.
-
-The same seed always makes the same pictures.
-"""
+"""Matrix rain, a starfield and fireworks: particles that appear at random moments on a circle of `length` frames."""
 
 import math
 import random
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
-from .creatures import CREATURE_OPTIONS, CREATURES, TEMPO
-from .picture import H, W, Grid, on_display
-from .seeds import rng as seeded
+from ..picture import W
+from .shapes import TEMPO as _TEMPO
+from .shapes import Cell
 
-Cell = tuple[int, int]
 
-GENERATORS = ("matrix", "starfield", "fireworks", "equalizer", *CREATURES)
-_AMOUNTS = ("few", "medium", "many")
-_TEMPOS = tuple(TEMPO)
+AMOUNTS = ("few", "medium", "many")
 # Sizes of the bursts of fireworks: each rocket takes one of them
-_BURSTS = {"small": ("small",), "medium": ("medium",), "large": ("large",), "small_medium": ("small", "medium"),
-           "medium_large": ("medium", "large"), "mixed": ("small", "medium", "large")}  # fmt: skip
-# Settings by kind of generator: name -> (default, choices)
-GENERATOR_OPTIONS = {
-    "matrix": {"amount": ("medium", _AMOUNTS), "tempo": ("medium", _TEMPOS), "trail": ("medium", ("short", "medium", "long"))},
-    "starfield": {"motion": ("warp", ("warp", "left", "right")), "amount": ("medium", _AMOUNTS), "tempo": ("medium", _TEMPOS)},
-    "fireworks": {"amount": ("medium", _AMOUNTS), "tempo": ("medium", _TEMPOS), "size": ("medium", tuple(_BURSTS)),
-                  "begin": ("running", ("running", "dark"))},
-    "equalizer": {"bars": ("2", ("1", "2", "3", "4")), "tempo": ("medium", _TEMPOS), "peaks": ("on", ("on", "off"))},
-    **CREATURE_OPTIONS,
-}  # fmt: skip
+BURSTS = {"small": ("small",), "medium": ("medium",), "large": ("large",), "small_medium": ("small", "medium"),
+          "medium_large": ("medium", "large"), "mixed": ("small", "medium", "large")}  # fmt: skip
 _AMOUNT = {"few": 0.5, "medium": 1.0, "many": 2.0}
-_TEMPO = TEMPO
 
 
 @dataclass
@@ -66,7 +42,7 @@ def _count(n: int, per_frame: float) -> int:
     return max(1, round(n * per_frame))
 
 
-def _matrix(n: int, w: int, h: int, rng: random.Random, o: dict) -> list[set[Cell]]:
+def matrix(n: int, w: int, h: int, rng: random.Random, o: dict) -> list[set[Cell]]:
     trails = {"short": (2, 3), "medium": (3, 6), "long": (5, 9)}[o["trail"]]
     tempo = _TEMPO[o["tempo"]]
     particles = []
@@ -81,7 +57,7 @@ def _matrix(n: int, w: int, h: int, rng: random.Random, o: dict) -> list[set[Cel
     return _around(n, particles)
 
 
-def _starfield(n: int, w: int, h: int, rng: random.Random, o: dict) -> list[set[Cell]]:
+def starfield(n: int, w: int, h: int, rng: random.Random, o: dict) -> list[set[Cell]]:
     tempo, visible = _TEMPO[o["tempo"]], 9 * _AMOUNT[o["amount"]] * w / W
     particles = []
     if o["motion"] == "warp":
@@ -122,9 +98,9 @@ def _starfield(n: int, w: int, h: int, rng: random.Random, o: dict) -> list[set[
     return _around(n, particles)
 
 
-def _fireworks(n: int, w: int, h: int, rng: random.Random, o: dict) -> list[set[Cell]]:
+def fireworks(n: int, w: int, h: int, rng: random.Random, o: dict) -> list[set[Cell]]:
     tempo = _TEMPO[o["tempo"]]
-    sizes = _BURSTS[o["size"]]
+    sizes = BURSTS[o["size"]]
     gravity = 0.07 * tempo * tempo
     particles = []
     for _ in range(_count(n, _AMOUNT[o["amount"]] * tempo / 6)):
@@ -155,53 +131,3 @@ def _fireworks(n: int, w: int, h: int, rng: random.Random, o: dict) -> list[set[
         first = min(particles, key=lambda p: p.start)
         first.start = 1.0  # do not wait for it
     return _around(n, particles, wrap=o["begin"] == "running")
-
-
-def _equalizer(n: int, w: int, h: int, rng: random.Random, o: dict) -> list[set[Cell]]:
-    width, tempo = int(o["bars"]), _TEMPO[o["tempo"]]
-    count = (w + 1) // (width + 1)
-    left = (w - (count * (width + 1) - 1)) // 2
-    beats = max(1, round(n * tempo / 8))  # a whole number of beats, so the loop has no jump
-    offset = rng.randrange(n)  # the beat does not always kick at the start
-
-    def beat(t: int) -> float:
-        return max(0.0, 1 - ((t + offset) * beats / n % 1) * 4)
-
-    heights = []
-    for i in range(count):
-        low = 1 - i / max(1, count - 1)  # bass on the left: higher, and it kicks with the beat
-        base = h * (0.25 + 0.25 * low)
-        waves = [(h * rng.uniform(0.12, 0.25), max(1, round(n * tempo / rng.uniform(4, 10))), rng.uniform(0, 2 * math.pi)) for _ in range(2)]
-        heights.append([max(0, min(h, round(base + h * 0.4 * low * beat(t) + sum(a * math.sin(2 * math.pi * f * t / n + p) for a, f, p in waves))))
-                        for t in range(n)])  # fmt: skip
-    peaks = [[0.0] * n for _ in range(count)]
-    if o["peaks"] == "on":  # a dot that is pushed up by its bar and sinks slowly
-        for i in range(count):
-            p = 0.0
-            for t in [*range(n)] * 3:  # around the loop until it settles
-                p = max(float(heights[i][t]), p - 0.5)
-                peaks[i][t] = p
-    frames = []
-    for t in range(n):
-        cells = set()
-        for i in range(count):
-            x0 = left + i * (width + 1)
-            top = h - heights[i][t]
-            cells.update((x0 + k, y) for k in range(width) for y in range(top, h))
-            peak = int(peaks[i][t])
-            if peak >= heights[i][t] and 0 < peak < h:
-                cells.update((x0 + k, h - 1 - peak) for k in range(width))
-        frames.append(cells)
-    return frames
-
-
-_MAKE = {"matrix": _matrix, "starfield": _starfield, "fireworks": _fireworks, "equalizer": _equalizer, **CREATURES}
-
-
-def generate(c: dict, length: int, margin: int) -> list[Grid]:
-    """The frames of a generator block as settings.parse_block() returns it, inside a playing field `margin`
-    pixels from the edge of the display."""
-    kind = c["effect"]
-    w, h = W - 2 * margin, H - 2 * margin
-    options = {key: c[key] for key in GENERATOR_OPTIONS[kind]}
-    return [on_display(cells, margin) for cells in _MAKE[kind](length, w, h, seeded(c["seed"], kind), options)]

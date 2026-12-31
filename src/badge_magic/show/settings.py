@@ -16,8 +16,8 @@ from dataclasses import dataclass
 from .showfile import migrate
 from ..device.protocol import BRIGHTNESS
 from ..drawing.font import FONTS
-from ..drawing.games import ENDINGS, LOSERS
-from ..drawing.generators import GENERATOR_OPTIONS, GENERATORS
+from ..drawing.games.common import ENDINGS, LOSERS
+from ..drawing.effects import GENERATOR_OPTIONS, GENERATORS
 from ..drawing.glitches import GLITCHES
 from ..drawing.patterns import SCENES
 from ..drawing.picture import H, W, from_rows

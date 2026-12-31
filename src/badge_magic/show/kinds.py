@@ -18,8 +18,9 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 from .settings import CHANGES, SETTINGS
-from ..drawing import games, generators, text, transitions
-from ..drawing.generators import GENERATORS
+from ..drawing import effects, text, transitions
+from ..drawing.effects import GENERATORS
+from ..drawing.games import pong, snake
 from ..drawing.patterns import life_frames
 from ..drawing.picture import Grid, blank, from_rows
 
@@ -67,13 +68,13 @@ CONTENT = {
                  lambda b, a, z, margin: [a if a is not None else z] * b["frames"],
                  previous=({"show": "previous"},), next=({"show": "next"},), remember=False),
     "pong": Kind("Pong", "A game of Pong that plays itself.",
-                 lambda b, a, z, margin: games.pong(b, b["length"], b["every"], margin, paddle=b["paddle"], net=b["net"]),
+                 lambda b, a, z, margin: pong.frames(b, b["length"], b["every"], margin, paddle=b["paddle"], net=b["net"]),
                  random=ALWAYS, own_seed=True),
     "snake": Kind("Snake", "A snake that hunts for food by itself.",
-                  lambda b, a, z, margin: games.snake(b, b["length"], b["every"], margin, start_length=b["start_length"]),
+                  lambda b, a, z, margin: snake.frames(b, b["length"], b["every"], margin, start_length=b["start_length"]),
                   random=ALWAYS, own_seed=True),
     "generator": Kind("Effect", "Matrix rain, fireworks, eyes, animals and more.",
-                      lambda b, a, z, margin: generators.generate(b, b["length"], margin),
+                      lambda b, a, z, margin: effects.generate(b, b["length"], margin),
                       random=(*({"effect": effect} for effect in GENERATORS if effect != "animals"), {"effect": "animals", "scenery": "on"}),
                       own_seed=True),
 }  # fmt: skip

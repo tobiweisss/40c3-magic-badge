@@ -8,8 +8,8 @@ every option has a label, so the two cannot drift apart.
 import itertools
 
 from ..drawing.font import FONTS
-from ..drawing.games import ENDINGS, LOSERS
-from ..drawing.generators import GENERATOR_OPTIONS, GENERATORS
+from ..drawing.games.common import ENDINGS, LOSERS
+from ..drawing.effects import GENERATOR_OPTIONS, GENERATORS
 from ..drawing.patterns import GOSPER_GUN, SCENES, random_start
 from ..drawing.picture import to_rows
 from ..show import showfile

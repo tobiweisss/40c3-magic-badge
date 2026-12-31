@@ -1,9 +1,10 @@
-"""Transitions: collapse and rise, juggling, letter rain, and what every setting does (transitions.py)."""
+"""Transitions: collapse and rise, juggling, letter rain, and what every setting does (drawing/transitions/)."""
 import itertools
 
 import pytest
 from badge_magic.drawing.picture import to_pixels
-from badge_magic.drawing.transitions import MATERIALS, _letters_of
+from badge_magic.drawing.transitions import MATERIALS
+from badge_magic.drawing.transitions.rain import _letters_of
 from badge_magic.show import settings
 from badge_magic.drawing.font import FONTS
 from badge_magic.drawing.picture import H, W

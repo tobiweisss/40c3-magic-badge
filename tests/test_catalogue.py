@@ -6,8 +6,8 @@ from badge_magic.studio import catalogue
 from badge_magic.studio import samples
 from badge_magic.show import settings
 from badge_magic.show import timeline as tl
-from badge_magic.drawing.games import ENDINGS
-from badge_magic.drawing.generators import GENERATORS
+from badge_magic.drawing.games.common import ENDINGS
+from badge_magic.drawing.effects import GENERATORS
 from badge_magic.drawing.patterns import GOSPER_GUN
 from badge_magic.drawing.picture import H, W
 from badge_magic.device.protocol import MAX_BYTES

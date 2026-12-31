@@ -1,7 +1,8 @@
 import random
 
 import pytest
-from badge_magic.drawing import games
+from badge_magic.drawing.games import pong, snake
+from badge_magic.drawing.games.common import MIN_BLINK
 from badge_magic.drawing.picture import H, W
 from badge_magic.show.compile import compile_show
 from badge_magic.show.timeline import compile_timeline
@@ -17,7 +18,7 @@ def column(frame, x):
     return [row[x] for row in frame]
 
 
-def blinks_at_the_end(fs, count=games.MIN_BLINK):
+def blinks_at_the_end(fs, count=MIN_BLINK):
     """The last frames alternate between two pictures."""
     end = fs[-count:]
     return all(a != b for a, b in zip(end, end[1:])) and all(a == b for a, b in zip(end, end[2:]))
@@ -46,7 +47,7 @@ def test_a_clip_too_short_for_a_mistake_gets_longer(kind):
 @pytest.mark.parametrize("kind", ["pong", "snake"])
 def test_with_a_margin_the_game_stays_inside(kind):
     for seed in SEEDS:
-        game = games.pong if kind == "pong" else games.snake
+        game = pong.frames if kind == "pong" else snake.frames
         extra = {"paddle": 3, "net": True} if kind == "pong" else {"start_length": 4}
         for f in game({"seed": seed}, 60, 2, 1, **extra):
             ring = f[0] + f[-1] + column(f, 0) + column(f, W - 1)
@@ -67,7 +68,7 @@ def test_games_fit_into_a_show():
 
 # ---------------------------------------------------------------- pong
 def run_pong(seed, steps=400, paddle=3):
-    game = games._Pong(W, H, paddle, seed, None)
+    game = pong._Pong(W, H, paddle, seed, None)
     for _ in range(steps):
         game.step()
         yield game
@@ -106,8 +107,8 @@ def test_pong_that_plays_on_loops_without_a_jump(every):
 
 def test_the_cycle_ends_where_it_began():
     for aims in [(0,), (2,), (0, 2), (1, 0, 2)]:
-        game = games._Pong(W, H, 3, 0, None, aims=aims)
-        cycle = games._pong_cycle(W, H, 3, aims, 1, 400)
+        game = pong._Pong(W, H, 3, 0, None, aims=aims)
+        cycle = pong._pong_cycle(W, H, 3, aims, 1, 400)
         for _ in range(500):
             if game.cells(net=False) == cycle[0]:
                 break
@@ -130,7 +131,7 @@ def test_the_chosen_paddle_misses_and_blinks(loser):
         assert blinks_at_the_end(fs)
         assert sorted(sum(column(f, x)) for f in fs[-2:]) == [0, 3]  # the loser blinks
         assert all(sum(column(f, other)) == 3 for f in fs[-6:])  # the winner stays
-        assert all(sum(map(sum, f)) <= 6 for f in fs[-games.MIN_BLINK :])  # the ball is gone
+        assert all(sum(map(sum, f)) <= 6 for f in fs[-MIN_BLINK :])  # the ball is gone
 
 
 def test_a_miss_comes_shortly_before_the_end():
@@ -143,7 +144,7 @@ def test_a_miss_comes_shortly_before_the_end():
 # ---------------------------------------------------------------- snake
 def test_the_snake_does_not_crash_by_itself():
     for seed in SEEDS:
-        game = games._Snake(W, H, 4, random.Random(seed))
+        game = snake._Snake(W, H, 4, random.Random(seed))
         eaten = 0
         for _ in range(600):
             food = game.food
@@ -155,7 +156,7 @@ def test_the_snake_does_not_crash_by_itself():
 
 
 def test_the_snake_grows_when_it_eats():
-    game = games._Snake(W, H, 4, random.Random(1))
+    game = snake._Snake(W, H, 4, random.Random(1))
     while game.food is not None and len(game.body) == 4:
         game.step()
     assert len(game.body) == 5
@@ -163,18 +164,18 @@ def test_the_snake_grows_when_it_eats():
 
 def test_the_crash_distance_is_exact():
     for seed in range(3):
-        game = games._Snake(W, H, 4, random.Random(seed))
+        game = snake._Snake(W, H, 4, random.Random(seed))
         for _ in range(120):
-            for heading in games._MOVES:
+            for heading in snake._MOVES:
                 if heading == (-game.heading[0], -game.heading[1]):
                     continue
-                probe = games._Snake(W, H, 4, random.Random(0))
+                probe = snake._Snake(W, H, 4, random.Random(0))
                 probe.body, probe.heading, probe.food = type(game.body)(game.body), game.heading, game.food
                 steps = 0
                 while not probe.crashed:
                     probe.step(heading)
                     steps += 1
-                assert games._straight(game, heading) == steps
+                assert snake._straight(game, heading) == steps
             game.step()
 
 
@@ -183,7 +184,7 @@ def test_the_snake_crashes_shortly_before_the_end():
         for every in (1, 2):
             fs = frames(type="snake", seed=seed, every=every, length=80)
             assert len(fs) == 80 and blinks_at_the_end(fs) and not blinks_at_the_end(fs, 12)
-            assert fs[-games.MIN_BLINK - 1] != fs[0]  # it moved
+            assert fs[-MIN_BLINK - 1] != fs[0]  # it moved
 
 
 def test_a_snake_that_plays_on_does_not_blink():
@@ -194,17 +195,17 @@ def test_a_snake_that_plays_on_does_not_blink():
 def test_a_paddle_gets_out_of_the_way_instead_of_letting_the_ball_through(monkeypatch):
     played = []
 
-    class Recorded(games._Pong):
+    class Recorded(pong._Pong):
         def __init__(self, *args, **kwargs):
             super().__init__(*args, **kwargs)
             played.append(self)
 
-    monkeypatch.setattr(games, "_Pong", Recorded)
+    monkeypatch.setattr(pong, "_Pong", Recorded)
     for seed in range(20):
         for every in (1, 2, 3):
             for length in (20, 30, 60):
                 played.clear()
-                games.pong({"seed": seed}, length, every, 0, paddle=3, net=True)
+                pong.frames({"seed": seed}, length, every, 0, paddle=3, net=True)
                 assert played[-1].fail and played[-1].missed and played[-1].clean, (seed, every, length)
 
 
@@ -221,7 +222,7 @@ def test_the_snake_does_not_always_turn_the_same_way():
     """Food diagonally ahead: both ways there are equally short, and the seed picks one."""
     first_moves = set()
     for seed in range(30):
-        game = games._Snake(W, H, 4, random.Random(seed))
+        game = snake._Snake(W, H, 4, random.Random(seed))
         x, y = game.body[0]
         game.food = (x + 5, y + 3)
         first_moves.add(game.choose())

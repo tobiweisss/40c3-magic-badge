@@ -1,8 +1,8 @@
 import itertools
 
 import pytest
-from badge_magic.drawing import creatures
-from badge_magic.drawing import generators as gen
+from badge_magic.drawing import effects as gen
+from badge_magic.drawing.effects import animals, eyes
 from badge_magic.drawing.picture import H, W
 from badge_magic.show.settings import parse_block
 from badge_magic.show.timeline import _remembered, compile_timeline
@@ -141,21 +141,21 @@ def mirrored(frame):
     return [row[::-1] for row in frame]
 
 
-@pytest.mark.parametrize("settings", [{"effect": "nyan"}, *({"effect": "animals", "animal": a} for a in creatures.ANIMALS)])
+@pytest.mark.parametrize("settings", [{"effect": "nyan"}, *({"effect": "animals", "animal": a} for a in animals.ANIMALS)])
 @pytest.mark.parametrize("path", ["across", "stays"])
 def test_animals_face_the_way_they_go(settings, path):
     right, left = (frames(**settings, path=path, facing=facing, seed=1) for facing in ("right", "left"))
     assert [mirrored(f) for f in right] == left != right
 
 
-@pytest.mark.parametrize("animal", creatures.ANIMALS)
+@pytest.mark.parametrize("animal", animals.ANIMALS)
 def test_animals_cross_the_whole_display(animal):
     fs = frames(effect="animals", animal=animal, scenery="off", length=120, seed=1)
     for x in range(W):
         assert any(f[y][x] for f in fs for y in range(H - 2)), x  # above the water
 
 
-@pytest.mark.parametrize("kind", creatures.EYES)
+@pytest.mark.parametrize("kind", eyes.EYES)
 def test_eyes_look_around_and_blink(kind):
     fs = frames(effect="eyes", eyes=kind, length=60, seed=3)
     assert len({str(f) for f in fs}) >= 4
@@ -172,7 +172,7 @@ def test_eyes_blink_more_often_if_asked():
     assert blinks("rarely") < blinks("sometimes") < blinks("often")
 
 
-@pytest.mark.parametrize("kind", creatures.EYES)
+@pytest.mark.parametrize("kind", eyes.EYES)
 def test_all_eyes_follow_the_chosen_look(kind):
-    runs = [frames(effect="eyes", eyes=kind, gaze=gaze, length=60, seed=3) for gaze in creatures.GAZES]
+    runs = [frames(effect="eyes", eyes=kind, gaze=gaze, length=60, seed=3) for gaze in eyes.GAZES]
     assert runs[0] != runs[1] != runs[2] != runs[0]

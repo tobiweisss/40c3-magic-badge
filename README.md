@@ -124,7 +124,7 @@ Contributions and feature requests are welcome: open an [issue](https://github.c
 
 - Run the tests with `uv run pytest` (it also runs the JavaScript tests in `tests/js`, if node is installed).
 - [CONTEXT.md](CONTEXT.md) explains the words used in the code (block, look lane, playing field, ...), and [docs/adr](docs/adr) the main design decisions.
-- A new effect or transition needs no JavaScript: declare its settings in `show/settings.py`, draw it in `drawing/generators.py` or `drawing/transitions.py`, and give its options labels in `studio/catalogue.py`; Badge Studio builds its options from them. A new kind of block is declared in `show/kinds.py`.
+- A new effect or transition needs no JavaScript: declare its settings in `show/settings.py`, draw it in a new file in `drawing/effects/` or `drawing/transitions/`, and give its options labels in `studio/catalogue.py`; Badge Studio builds its options from them. A new kind of block is declared in `show/kinds.py`.
 
 <details>
 <summary><b>Project layout</b></summary>
@@ -141,13 +141,12 @@ src/badge_magic/
     seeds.py          how a seed decides what is random
     font.py           bitmap fonts
     text.py           text blocks: letters laid out in a font, and how they move
-    transitions.py    transitions, sand and snow, juggling, letter rain
+    transitions/      one file per kind: the plain ones (wipe, push, morph, ...), sand and snow, juggle, letter rain
     glitches.py       glitching texts and the glitch transition
     looks.py          look lanes: border, inversion, blink, and a text's outline
     patterns.py       Game of Life, glider scenes
-    games.py          Pong and Snake that play themselves
-    generators.py     Matrix rain, starfield, fireworks, equalizer
-    creatures.py      eyes, the Nyan cat and other animals
+    games/            Pong and Snake that play themselves, one file each
+    effects/          Matrix rain, starfield and fireworks (particles), equalizer, eyes, the Nyan cat, animals
   show/             a show: its file, its settings, and how it becomes frames
     showfile.py       the show file shared by Badge Studio and the command line, and its format version
     settings.py       the settings of every block and look, parsing and opening a show
