@@ -16,7 +16,7 @@ dependencies = [
 
 [project.scripts]
 badge = "badge_magic.cli:main"
-badge-web = "badge_magic.server:main"
+badge-web = "badge_magic.studio.server:main"
 
 [build-system]
 requires = ["hatchling"]

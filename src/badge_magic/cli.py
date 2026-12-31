@@ -6,13 +6,17 @@ import json
 import os
 import sys
 
-from . import timeline as tl
-from .effects import BORDER_DIRECTIONS, BORDER_PRESETS, BORDER_SIDES, BORDERS, INVERSIONS, MATERIALS, OUTLINES
-from .font import FONTS
-from .patterns import GOSPER_GUN, SCENES, lively_seed, random_grid
-from .protocol import BRIGHTNESS, H, W, Grid
-from .show import compile_show
-from .uploader import CONNECTIONS, UploadError, upload_to_badge
+from .show import settings, showfile
+from .studio import samples
+from .device.protocol import BRIGHTNESS
+from .device.uploader import CONNECTIONS, UploadError, upload_to_badge
+from .drawing.font import FONTS
+from .drawing.patterns import SCENES, random_start
+from .drawing.picture import Grid, to_rows
+from .drawing.transitions import MATERIALS
+from .show.compile import compile_show
+from .drawing.looks import BORDER_DIRECTIONS, BORDER_PRESETS, BORDER_SIDES, BORDERS, INVERSIONS
+from .show.settings import OUTLINES
 
 SPEED = {"text": 7, "life": 6}
 BORDER_SETTINGS = ("border_dash", "border_gap", "border_speed", "border_direction", "border_blink", "border_sides")
@@ -25,15 +29,15 @@ MOTION_NUMBERS = {  # settings of text motions: name -> help
 
 # ---------------------------------------------------------------- shows
 def text_show(args) -> dict:
-    clip = {"type": "text", "text": args.text, "font": args.font, "gap": args.gap, "outline": args.outline,
+    block = {"type": "text", "text": args.text, "font": args.font, "gap": args.gap, "outline": args.outline,
             "motion": args.motion, "from": args.from_, "hold": args.hold, "move": args.move, "step": args.step,
             "outline_blink": args.outline_blink, "swap": args.swap, "seed": args.seed}  # fmt: skip
-    clip |= {k: v for k in (*tl.TEXT_OPTIONS, *MOTION_NUMBERS) if (v := getattr(args, k)) is not None}
+    block |= {k: v for k in (*settings.TEXT_OPTIONS, *MOTION_NUMBERS) if (v := getattr(args, k)) is not None}
     if args.alternate is not None:
-        clip |= {"second": "alternate", "text2": args.alternate}
+        block |= {"second": "alternate", "text2": args.alternate}
     elif args.second_line is not None:
-        clip |= {"second": "line", "text2": args.second_line}
-    blocks = [clip]
+        block |= {"second": "line", "text2": args.second_line}
+    blocks = [block]
     if args.collapse:
         blocks.append({"type": "grains", "way": "falls", "material": args.collapse, "seed": args.seed})
     if args.collapse and args.rise:  # from one pile to the other
@@ -44,31 +48,24 @@ def text_show(args) -> dict:
 
 
 def life_show(args) -> dict:
-    clip = {"type": "life", "start": args.start, "every": args.every, "backwards": args.backwards}
-    frames = 40
     if args.start in SCENES:
-        frames = SCENES[args.start][1]
+        block = samples.scene_block(args.start)
     elif args.start == "gun":
-        grid = [[int((x - 1, y) in GOSPER_GUN) for x in range(W)] for y in range(H)]
-        clip |= {"wrap": False, "skip": 120}  # until the first gliders have left the display
-        frames = 30
+        block = samples.gun_block()
     else:
-        seed = lively_seed(args.density) if args.seed is None else args.seed
+        grid, seed = random_start(args.density, args.seed)
         print(f"Random start: --seed {seed} --density {args.density} shows it again")
-        grid = random_grid(args.density, seed)
-    if args.start not in SCENES:
-        clip |= {"start": "own", "grid": ["".join(map(str, row)) for row in grid]}
-    return {"timeline": {"blocks": [clip | {"generations": args.frames or frames}]}}
+        block = {"type": "life", "start": "own", "grid": to_rows(grid), "generations": 40}
+    block |= {"every": args.every, "backwards": args.backwards}
+    return {"timeline": {"blocks": [block | ({"generations": args.frames} if args.frames else {})]}}
 
 
 def file_show(args) -> dict:
     try:
         with open(args.file) as f:
-            data = json.load(f)
-        data = data.get("show", data)  # a project exported from the web app contains the show
-    except (OSError, ValueError, AttributeError) as e:
+            return showfile.open_file(json.load(f))["show"]  # a show file, e.g. exported from the web app
+    except (OSError, ValueError) as e:
         raise SystemExit(f"Cannot read {args.file}: {e}")
-    return data if "timeline" in data else {"timeline": data}
 
 
 def add_looks(timeline: dict, args) -> None:
@@ -109,7 +106,7 @@ def show_event(event: dict) -> None:
 
 def send(payload: bytes, connection: str, address: str | None) -> None:
     asyncio.run(upload_to_badge(payload, connection, address, show_event))
-    print(f"Uploaded {len(payload)} bytes.")
+    print(f"\rUploaded {len(payload)} bytes.")  # over the last percentage: the badge may drop the link before 100 %
 
 
 # ---------------------------------------------------------------- arguments
@@ -141,7 +138,7 @@ def parser() -> argparse.ArgumentParser:
     g.add_argument("-I", "--invert", choices=INVERSIONS, help="swap lit and dark pixels")
 
     def look(key: str, kind, text: str):
-        g.add_argument(f"--{key.replace('_', '-')}", type=number(*tl.RANGES[key], kind), help=text)
+        g.add_argument(f"--{key.replace('_', '-')}", type=number(*settings.RANGES[key], kind), help=text)
 
     look("border_dash", int, "pixels of each dash")
     look("border_gap", int, "pixels between the dashes")
@@ -152,7 +149,7 @@ def parser() -> argparse.ArgumentParser:
                    help="sides of the border: top, bottom, left, right (default: all)")  # fmt: skip
     look("invert_blink", int, "frames per blink of the inversion (default: 8)")
     look("invert_sweep", int, "frames per sweep of the inverted band (default: 32)")
-    g.add_argument("--blink", type=number(*tl.RANGES["blink_every"]), metavar="FRAMES",
+    g.add_argument("--blink", type=number(*settings.RANGES["blink_every"]), metavar="FRAMES",
                    help="let the whole display blink about every FRAMES frames")  # fmt: skip
     g = common.add_argument_group("upload")
     g.add_argument("-c", "--connection", choices=CONNECTIONS, default="auto",
@@ -167,22 +164,22 @@ def parser() -> argparse.ArgumentParser:
     c = commands.add_parser("text", parents=[common], help="show an animated text")
     c.set_defaults(show=text_show)
     c.add_argument("text")
-    c.add_argument("-m", "--motion", choices=tl.TEXT_MOTIONS, default="still", help="default: still")
+    c.add_argument("-m", "--motion", choices=settings.TEXT_MOTIONS, default="still", help="default: still")
     c.add_argument("-f", "--font", choices=FONTS, default="large", help="default: large")
     c.add_argument("-g", "--gap", type=number(0, 8), help="columns between letters (default: chosen automatically)")
     c.add_argument("-O", "--outline", choices=OUTLINES, help="draw only a line around the letters")
-    c.add_argument("--outline-blink", type=number(*tl.RANGES["outline_blink"]), default=8,
+    c.add_argument("--outline-blink", type=number(*settings.RANGES["outline_blink"]), default=8,
                    help="frames per blink of the outline (default: 8)")  # fmt: skip
     second = c.add_mutually_exclusive_group()
     second.add_argument("-a", "--alternate", metavar="TEXT", help="a second text that takes turns with the first")
     second.add_argument("-l", "--second-line", metavar="TEXT", help="a second line (both in the small font)")
-    c.add_argument("--swap", type=number(*tl.RANGES["swap"]), default=6, help="frames until the texts swap (default: 6)")
-    c.add_argument("--from", dest="from_", choices=tl.SIDES, default="right", help="side to enter from")
+    c.add_argument("--swap", type=number(*settings.RANGES["swap"]), default=6, help="frames until the texts swap (default: 6)")
+    c.add_argument("--from", dest="from_", choices=settings.SIDES, default="right", help="side to enter from")
     c.add_argument("-H", "--hold", type=number(0, 200), default=12, help="frames the text stands still (default: 12)")
     c.add_argument("--move", type=number(4, 120), default=24, help="frames for run, jump, pixels and wave (default: 24)")  # fmt: skip
     for key, text in MOTION_NUMBERS.items():
-        c.add_argument(f"--{key.replace('_', '-')}", type=number(*tl.RANGES[key]), help=text)
-    for key, (default, choices) in tl.TEXT_OPTIONS.items():
+        c.add_argument(f"--{key.replace('_', '-')}", type=number(*settings.RANGES[key]), help=text)
+    for key, (default, choices) in settings.TEXT_OPTIONS.items():
         c.add_argument(f"--{key.replace('_', '-')}", choices=choices, help=f"default: {default}")
     c.add_argument("--step", type=number(1, 8), default=3, help="pixels per frame when scrolling (default: 3)")
     c.add_argument("--collapse", choices=MATERIALS, help="let the text fall down in the end")
@@ -206,9 +203,6 @@ def parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> None:
     argv = sys.argv[1:] if argv is None else argv
-    if any(arg.startswith("--pattern") for arg in argv):
-        raise SystemExit("--pattern is gone. Use: badge life, badge life gun, badge text TEXT --collapse sand, "
-                         "or badge show FILE. See badge --help.")  # fmt: skip
     args = parser().parse_args(argv)
     show = args.show(args)
     show["speed"] = args.speed or show.get("speed") or SPEED.get(args.command, 4)

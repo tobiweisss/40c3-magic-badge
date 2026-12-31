@@ -27,6 +27,10 @@ _Avoid_: Image, slide
 One piece of the timeline that makes frames: a text, a drawing, a simulation, an effect, a pause or a transition. Every block has a **start** and an **end**.
 _Avoid_: Clip (the former name), segment
 
+**Block span**:
+Where a block's frames are in the compiled show: its first frame and how many there are, with what it takes from its neighbours and whether that is a **binding problem**.
+_Avoid_: Segment (that is a **look segment**)
+
 **Start** / **End**:
 The first and last picture of a block. Each is either the block's **own**, **from previous** (the end of the block before) or **into next** / **from next** (the start of the block after).
 
@@ -88,6 +92,15 @@ A setting of transitions, collapses and rises: the looks at their start and end 
 **Badge message**:
 One of the badge's 8 slots, at most 42 frames. A show is split into badge messages that play one after another without a gap.
 _Avoid_: Slot, message (alone, it is ambiguous)
+
+### Files
+
+**Show file**:
+The one file the web app saves, imports and exports and the command line plays: a **format version**, the show, and the LED color of the preview. A show may leave settings out: a missing setting always means the same value, wherever the file is opened.
+_Avoid_: Project file, save file
+
+**Format version**:
+The number of the show file's format; it belongs to the whole file, not to the show. A file without one is version 1. Older files are brought up to date step by step when they are opened, and a file of a newer version is refused.
 
 ## Example dialogue
 

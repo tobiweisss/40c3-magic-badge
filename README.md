@@ -1,143 +1,190 @@
+<div align="center">
+
 # 40c3 Magic Badge
 
-Do more with a [Badge Magic](https://badgemagic.fossasia.com) LED name badge (11×44 pixels) than the Android app offers: Conway's Game of Life, jumping letters, text that collapses into sand and rises again, and a web editor for your own animations. Everything is uploaded over USB or Bluetooth Low Energy with the **stock firmware**: no flashing.
+**Animated shows for the Badge Magic LED name badge, built in your browser.**<br>
+Text, games, effects and transitions, uploaded over USB or Bluetooth with the stock firmware: no flashing.
 
-## Requirements
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+![Python 3.14+](https://img.shields.io/badge/python-3.14%2B-3776ab.svg)
+[![uv](https://img.shields.io/badge/runs%20with-uv-de5fe9.svg)](https://docs.astral.sh/uv/)
+![Stock firmware](https://img.shields.io/badge/firmware-stock-ff3b30.svg)
 
-- For Bluetooth: Linux with BlueZ (or another OS supported by [bleak](https://github.com/hbldh/bleak))
-- For USB: a data cable. On Linux, allow your user to access the badge once, then plug it in again:
+<img src="docs/images/collapse-and-rise.gif" alt="A text collapses into sand, the grains juggle, and the next text rises from the pile" width="480">
 
-  ```sh
-  sudo cp udev/99-badge-magic.rules /etc/udev/rules.d/
-  sudo udevadm control --reload
-  ```
-- [uv](https://docs.astral.sh/uv/) and Python ≥ 3.14
-- A Badge Magic badge (USB ID `0416:5020`; over Bluetooth it advertises as `LSLED`)
+[Getting started](#getting-started) · [Badge Studio](#badge-studio) · [Command line](#command-line) · [Contributing](#contributing)
 
-## Quick start
+</div>
 
-### Web app (Badge Studio)
+---
+
+A small fun project, started during [40C3](https://events.ccc.de/congress/2026/infos/startpage.html), the 40th Chaos Communication Congress: do more with a [Badge Magic](https://badgemagic.fossasia.org) LED name badge (11×44 pixels) than the Android app offers. **Badge Studio**, a web app on your own computer, lets you build animated shows out of text, games, effects and transitions, and uploads them to the badge.
+
+<p align="center">
+  <img src="docs/images/badge-studio.png" alt="Badge Studio: the preview of the badge, the timeline with blocks and look lanes, and the settings of the selected block">
+</p>
+
+## Getting started
+
+You need [uv](https://docs.astral.sh/uv/) (it brings Python ≥ 3.14 along) and a Badge Magic badge (USB ID `0416:5020`; over Bluetooth it advertises as `LSLED`).
+
+1. Start Badge Studio:
+
+   ```sh
+   uv run badge-web
+   ```
+2. Open <http://127.0.0.1:8000>.
+3. Pick a ready-made show from the *File* menu, or start your own.
+4. Click **Upload to badge**.
+
+**USB:** use a data cable. On Linux, allow your user to access the badge once, then plug it in again:
 
 ```sh
-uv run badge-web
+sudo cp udev/99-badge-magic.rules /etc/udev/rules.d/
+sudo udevadm control --reload
 ```
 
-Open <http://127.0.0.1:8000>. You build one **show**: a row of **blocks**, with **look lanes** below them. The show loops: after the last block comes the first.
+**Bluetooth:** Linux with BlueZ, or another OS that [bleak](https://github.com/hbldh/bleak) supports. Press the badge button when Badge Studio asks for it: the badge is only visible for a few seconds.
 
-- **Content blocks**
-  - *Text:* four fonts, letter gap, outline (solid, marching ants, blinking). It stands still, scrolls, is typed, the letters run in and out or jump one after the other, single pixels jump out of them, the letters bob in a wave, or glitch now and then. A second text can take turns with the first, or be a second line (in the small font). Long scrolling texts need many frames; the badge's own scrolling is not used.
-  - *Drawing:* your own frames
-  - *Effects:* Matrix rain, fireworks, a starfield (warp or sideways), or an equalizer. Each loops without a jump; amount, tempo and a few more settings are yours to choose. Fireworks can mix bursts of different sizes, and begin and end on a dark display.
-  - *Eyes* that look around and blink: human, cute, a cat's, a robot's, hearts, angry or sleepy.
-  - *Nyan cat* and other *animals:* a cat, dog, bunny, duck, fish, bird or snail. They cross the display, or stay in the middle while the world moves past.
-- **Simulations**
-  - *Game of Life:* from your own or a random start picture, from the last picture of the block before, or one of three streams of gliders that never collide. It can show several generations per frame and play backwards.
-  - *Pong* and *Snake:* games that play themselves. Optionally the player fails shortly before the end of the block (a paddle misses, the snake crashes) and the loser blinks. The same seed always plays the same game.
-  - *Sand and snow:* the picture before collapses into a pile, or the next picture rises from its pile. It is made of fast sand, slow sand or snow. You choose what falls or appears first, how much snow stays, and whether wind blows it to one side.
-- **Between blocks**
-  - *Pause:* holds how the block before ended, or how the block after begins.
-  - *Transition:* add one, then choose its kind: wipe, push, dissolve, morph, juggle (the pixels hop to their new places), blinds, iris, flash, glitch, or letter rain (the new letters fall from above into their places). Most have settings, e.g. the shape of an iris, the path of morphing pixels, or how high, in which order and how often juggled pixels hop and bounce. A wipe can have a straight, diagonal, jagged or soft edge, or be an arrow, a chevron or Pac-Man, who eats the old picture; all of them face the direction of the wipe. The edge can be invisible, a line or solid, with a gap of your choice around it. Up and down there are four Pac-Men, which can also take turns in going up and down.
+## Badge Studio
 
-  Transitions, like sand and snow, take their pictures from the blocks next to them (the marks < and > on the block show which), so transitions can follow each other directly, as long as there is a picture to go to. Text, sand collapse, juggle, sand rise and back to the text needs no pauses in between. If blocks wait for each other in a circle (for example a wipe straight into a collapse), the block is marked and the upload is blocked.
-- **Playing field:** texts, games, effects, sand and snow, and juggling can keep 0 to 3 pixels away from the edge, for example to leave room for a border.
-- **Look lanes:** a border (solid, moving dashes, blinking), inversion (always, blinking, sweeping band) and blinking of the whole display. A look is shown on the whole show, on some blocks, or on some frames; it stays with its blocks when they move or change their length. For a look on some frames, two pins in the timeline show which block edge each end moves with: the nearest one, or another one that you drag the pin to. The look runs on smoothly across the blocks. You choose the length, gap, direction and speed of the dashes (marching ants and chasing lines are presets), on which sides the border appears (e.g. only top and bottom, around a scrolling text), and how fast things blink and sweep. A transition can *take the looks along*, so a border falls with the sand.
-- **Seeds:** whatever is random in a block (games, effects, glitches, falling grains, ...) is decided by its seed, which you can see and edit. The same seed and settings always give the same animation, so note it down to get a certain one again; *Shuffle* takes a new one.
-- **Whole show:** speed, brightness
-- **Preview speed:** the published frame rates are rough. If your badge plays faster or slower, open *Preview faster or slower than the badge?* below the timeline and tap along with the badge; the preview then uses the measured speed.
+You build one **show**: a row of **blocks** on a timeline, with **look lanes** below them. The show loops: after the last block comes the first. The preview above the timeline plays it as the badge will.
 
-The timeline shows the blocks, each with its frames, below the badge messages that they are stored in, and the look lanes below the frames. Drag blocks to rearrange them (or press Ctrl+Shift+Left or Right), or the right end of a block to change how long it lasts (or type its length in the panel on the right). Click + between two blocks (or press A) and pick a block in the panel on the right; a dashed block shows where it will go. Drag across a lane to add a look on those frames, or click to cover one block. Drag a look to move it, or its ends to any frame; hold Shift to cover whole blocks. Drag the handle of the playhead to move through the show, or click a frame to stop there. Space plays and pauses, the arrow keys step through the frames, with Ctrl through the blocks, and Del deletes the selected blocks or look. Settings of the whole show are below the timeline.
+<table>
+  <tr>
+    <td align="center"><img src="docs/images/party.gif" alt="Fireworks, a bouncing text and an equalizer" width="260"><br><sub>Party</sub></td>
+    <td align="center"><img src="docs/images/arcade.gif" alt="Pong and Snake that play themselves" width="260"><br><sub>Arcade</sub></td>
+    <td align="center"><img src="docs/images/glider-gun.gif" alt="Conway's Game of Life: a glider gun" width="260"><br><sub>Glider gun</sub></td>
+  </tr>
+</table>
 
-- **Several blocks:** Ctrl+click adds a block to the selection, Shift+click selects all up to it, Ctrl+A selects every block. You can then move, copy (Ctrl+C, Ctrl+V), duplicate (Ctrl+D), loop or delete them together, or give them all the same length; blocks of the same kind can also share their other settings. Looks that lie on copied blocks come along.
-- **Right-click** a block, a look or an empty spot in a lane (or press Shift+F10) for everything else, such as splitting a block at a frame or a look over the whole show.
-- **Undo and redo** with the two arrows next to the play button (Ctrl+Z, Ctrl+Shift+Z).
-- **Problems** that prevent the upload are shown above the timeline, with a button that repairs them: *Fit to badge* shortens all blocks by about the same share, *Fix it* resolves a circle of waiting blocks, and *Other ways* offers alternatives.
-- **File menu:** ready-made shows to open or to add to yours, starting over, importing, and exporting.
+### Blocks
 
-Click **Upload to badge**: if the badge is plugged in, the show is sent over USB, else over Bluetooth (press the badge button when asked). The menu next to the button selects one of them, or a certain badge.
+| Block | What it does |
+| --- | --- |
+| **Text** | Four fonts, letter gap and an outline (solid, marching ants, blinking). It stands still, scrolls, is typed, its letters run in and out, jump, bob in a wave or glitch now and then, or single pixels jump out of them. A second text can take turns with the first, or be a second line. |
+| **Drawing** | Your own frames, drawn pixel by pixel, with lines, rectangles, fill, stamps and text. |
+| **Game of Life** | From your own or a random start picture, from the last picture of the block before, or one of three streams of gliders. Several generations per frame, or backwards. |
+| **Pong and Snake** | Games that play themselves. Optionally a player fails shortly before the end of the block, and the loser blinks. |
+| **Effects** | Matrix rain, fireworks, a starfield, an equalizer, eyes that look around and blink, a Nyan cat and other animals that cross the display. Each loops without a jump. |
+| **Sand and snow** | The picture before collapses into a pile, or the next picture rises from its pile. Fast sand, slow sand or snow, with wind if you like. |
+| **Transitions** | Wipe, push, dissolve, morph, juggle (the pixels hop to their new places), blinds, iris, flash, glitch, or letter rain. Most have settings, e.g. the edge of a wipe: straight, jagged, soft, an arrow, or Pac-Man, who eats the old picture. |
+| **Pause** | Holds how the block before ended, or how the block after begins. |
 
-On upload the show is split into badge messages: automatically, or at breaks you set yourself (manual mode).
+Transitions, sand and snow take their pictures from the blocks next to them (the marks < and > on a block show which), so they can follow each other directly: text, sand collapse, juggle, sand rise and back to the text needs no pauses in between.
 
-### Command line
+Texts, games and effects can keep up to 3 pixels away from the edge (the **playing field**), for example to leave room for a border. Whatever is random in a block is decided by its **seed**: the same seed and settings always give the same animation, and *Shuffle* takes a new one.
+
+### Look lanes
+
+A **border** (solid, moving dashes, blinking, on some or all sides), **inversion** (always, blinking, a sweeping band) and **blinking** of the whole display. A look covers the whole show, some blocks or some frames, stays with its blocks when they move, and runs on smoothly across them. A transition can *take the looks along*, so a border falls with the sand.
+
+### Working with the timeline
+
+| To | Do |
+| --- | --- |
+| Add a block | Click + between two blocks (or press A) and pick one in the panel on the right |
+| Move blocks | Drag them, or Ctrl+Shift+Left/Right |
+| Change a block's length | Drag its right end, or type it in the panel on the right |
+| Add a look | Drag across a lane, or click it to cover one block; drag the look or its ends to change it |
+| Select several blocks | Ctrl+click, Shift+click, Ctrl+A; then move, copy (Ctrl+C, Ctrl+V), duplicate (Ctrl+D), loop or delete them together |
+| Play and step | Space; the arrow keys step through frames, with Ctrl through blocks |
+| Everything else | Right-click a block, a look or a lane (or Shift+F10), e.g. to split a block at a frame |
+| Undo and redo | Ctrl+Z, Ctrl+Shift+Z |
+
+Problems that prevent the upload are shown above the timeline, with a button that repairs them, e.g. *Fit to badge* when the show is too long. The show's speed and brightness are set below the timeline. If the preview runs faster or slower than your badge, open *Preview faster or slower than the badge?* and tap along with it.
+
+### Uploading and show files
+
+**Upload to badge** sends the show over USB if the badge is plugged in, else over Bluetooth; the menu next to the button chooses one of them, or a certain badge. Your show is kept in the browser. The *File* menu exports and imports **show files** (`{"version": 1, "ledColor": ..., "show": {...}}`), which the command line plays as well.
+
+> [!TIP]
+> **Long shows.** A badge message holds at most 42 frames, so longer shows are split into several messages automatically. Press the badge button until it briefly shows `M1-8`: then it plays the messages one after the other without a pause, and the split is invisible.
+
+> [!NOTE]
+> A whole show must fit into 8 KB, about 123 frames. Long scrolling texts need many of them: every frame is drawn by Badge Studio, the badge's own scrolling is not used.
+
+## Command line
+
+Everything Badge Studio uploads can also be sent from the terminal:
 
 ```sh
+uv run badge show badge-show.json               # a show file exported from Badge Studio
 uv run badge text "Hello" --motion jump --border ants
 uv run badge text "Hello" --collapse sand_slow --rise snow
-uv run badge text "Hello" --border solid --blink 20
-uv run badge text "A long text" --motion scroll_through --border solid --border-sides top,bottom
-uv run badge text "Hello" --alternate "World" --swap 4
-uv run badge text "Hello" --motion wave     # or glitch
-uv run badge text "Two" --second-line "lines" --motion typewriter
-uv run badge text "Hello" --border dashes --border-dash 8 --border-gap 4 --border-speed 2 --border-direction counterclockwise
-uv run badge life                               # a lively random start
-uv run badge life crossing --brightness 50      # or gun, squadron, opposing
-uv run badge show badge-show.json               # exported from the web app (File menu)
+uv run badge life crossing --brightness 50      # or gun, squadron, opposing; without one a random start
 uv run badge text "Hello" --dry-run             # preview in the terminal, no upload
 ```
 
-`uv run badge text --help` (or `life`, `show`) lists all options. These work with every command:
+`uv run badge --help` and `uv run badge text --help` (or `life`, `show`) list all options, e.g. speed, brightness, borders, inversion, and USB or Bluetooth.
 
-| Option | Values | Default |
-| --- | --- | --- |
-| `-s`, `--speed` | 1 (slow) to 8 (fast) | text 7, life 6, show: as in the file |
-| `-b`, `--brightness` | 25, 50, 75, 100 | 100 |
-| `-B`, `--border` | solid, dashes, blink, or the presets ants and chase | none |
-| `--border-dash`, `--border-gap` | pixels, 1 to 50 | 2 |
-| `--border-speed` | pixels per frame, 0 to 8 | 1 |
-| `--border-sides` | top, bottom, left, right, separated by commas | all |
-| `--border-direction` | clockwise, counterclockwise | clockwise |
-| `-I`, `--invert` | solid, blink, wipe | none |
-| `--border-blink`, `--invert-blink`, `--invert-sweep` | frames per blink or sweep | 8, 8, 32 |
-| `--blink` | the whole display goes dark every so many frames | off |
-| `-c`, `--connection` | auto (USB if plugged in, else Bluetooth), usb, ble | auto |
-| `--address` | Bluetooth address of your badge | `$BADGE_ADDRESS`, else the first one found |
-| `-n`, `--dry-run` | | |
+## Contributing
 
-The commands replace the former `--pattern` option:
+Contributions and feature requests are welcome: open an [issue](https://github.com/tobiweisss/40c3-magic-badge/issues) with your idea, or a pull request.
 
-| Before | Now |
-| --- | --- |
-| `badge --pattern random` | `badge life` |
-| `badge --pattern gun` | `badge life gun` |
-| `badge --pattern sand --text "Hello"` | `badge text "Hello" --collapse sand` |
-| `badge --pattern sand --text "Hello" --rewind` | `badge text "Hello" --collapse sand --rise sand` |
-| `badge --pattern timeline --timeline FILE` | `badge show FILE` |
+- Run the tests with `uv run pytest` (it also runs the JavaScript tests in `tests/studio/web`, if node is installed). The tests are laid out like the code in `src/badge_magic`.
+- [CONTEXT.md](CONTEXT.md) explains the words used in the code (block, look lane, playing field, ...), and [docs/adr](docs/adr) the main design decisions.
+- A new effect or transition needs no JavaScript: declare its settings in `show/settings.py`, draw it in a new file in `drawing/effects/` or `drawing/transitions/`, and give its options labels in `studio/catalogue.py`; Badge Studio builds its options from them. A new kind of block is declared in `show/kinds.py`.
 
-`--hold` now counts frames instead of seconds.
-
-## Good to know
-
-- **Bluetooth mode is short.** The badge is only visible for a few seconds after you press its button.
-- **Messages and frames.** The badge stores up to 8 *messages*. An animation message holds at most **42 frames** (single 44×11 pictures); longer ones make the badge blink instead of playing.
-- **Long shows.** Shows longer than 42 frames are split into several messages. Press the badge button until it briefly shows `M1-8`: then it plays each message once and moves on without a pause, so the split is invisible. In manual mode the button can instead switch between the messages.
-- **Memory.** The whole show must fit into 8 KB, about 123 frames.
-
-## Project layout
+<details>
+<summary><b>Project layout</b></summary>
 
 ```
 src/badge_magic/
-  protocol.py   badge data format and paced BLE upload
-  usb.py        USB upload
-  font.py       bitmap fonts
-  effects.py    moving letters, falling and rising pictures, outline, border, inversion
-  patterns.py   Game of Life, glider scenes
-  games.py      Pong and Snake that play themselves
-  generators.py Matrix rain, starfield, fireworks, equalizer
-  creatures.py  eyes, the Nyan cat and other animals
-  timeline.py   blocks and look lanes -> frames
-  show.py       a show -> frames, badge messages and the exact payload
-  uploader.py   getting a payload onto the badge: USB or Bluetooth, waiting, retries
-  catalogue.py  options, labels, limits and defaults that the web app offers
-  samples.py    ready-made shows and the previews in the block picker
-  cli.py        `badge` command
-  server.py     `badge-web` backend (FastAPI)
-  web/          Badge Studio frontend (plain HTML/CSS/JS modules, no build step)
-    model.js    the show model without the page: blocks, looks, saving, undo, timing
-    menu.js     right-click menus and the menus of buttons
-    thumbs.js   the small animations in the block picker and the ready-made shows
-    app.js      the page
-tests/          run them with `uv run pytest` (also runs tests/js with node, if installed)
-udev/           USB access on Linux
+  cli.py            `badge` command
+  device/           talking to the badge
+    protocol.py       the badge's data format: the payload of messages
+    ble.py, usb.py    uploads over Bluetooth (paced) and USB
+    uploader.py       getting a payload onto the badge: USB or Bluetooth, waiting, retries
+  drawing/          how frames are drawn
+    picture.py        the display, pictures and the playing field
+    seeds.py          how a seed decides what is random
+    font.py           bitmap fonts
+    text.py           text blocks: letters laid out in a font, and how they move
+    transitions/      one file per kind: the plain ones (wipe, push, morph, ...), sand and snow, juggle, letter rain
+    glitches.py       glitching texts and the glitch transition
+    looks.py          look lanes: border, inversion, blink, and a text's outline
+    patterns.py       Game of Life, glider scenes
+    games/            Pong and Snake that play themselves, one file each
+    effects/          Matrix rain, starfield and fireworks (particles), equalizer, eyes, the Nyan cat, animals
+  show/             a show: its file, its settings, and how it becomes frames
+    showfile.py       the show file shared by Badge Studio and the command line: format version, opening it
+    settings.py       the settings of every block and look, and parsing a show
+    kinds.py          every kind of block: its name, which neighbours it takes, when its seed matters, how it draws
+    timeline.py       resolves what each block takes from its neighbours: blocks and look lanes -> frames
+    compile.py        a show -> frames, badge messages and the exact payload
+  studio/           Badge Studio
+    server.py         `badge-web` backend (FastAPI)
+    catalogue.py      options, labels, limits and defaults that Badge Studio offers
+    samples.py        ready-made shows and the previews in the block picker
+    web/              the frontend (plain HTML/CSS/JS modules, no build step)
+      model.js          the show model without the page: blocks, looks, saving, undo, timing
+      api.js            every request to the server
+      track.js          where frames and blocks are on the timeline track
+      editor.js         the pixel editor
+      menu.js           right-click menus and the menus of buttons
+      thumbs.js         the small animations in the block picker and the ready-made shows
+      state.js          the page's state: the show, selection, clipboard, names from the server, saving, undo
+      compile.js        asking the server for the frames, and the memory and frame budget
+      preview.js        the LEDs, the preview of the badge and playback
+      timeline.js       drawing the timeline: blocks, frames, look lanes, playhead, zoom
+      timeline-input.js dragging blocks, their ends, looks and the playhead
+      edit.js           selecting, moving, copying, adding and deleting blocks and looks
+      picker.js         the block picker
+      inspector.js      the settings of the selected block
+      look-panel.js     the settings of the selected look
+      context-menus.js  right-click menus
+      files.js          the File menu: import, export, ready-made shows
+      timing.js         timing the badge's speed
+      keys.js           keyboard shortcuts
+      upload.js         choosing the badge and uploading
+      app.js            what happens after a change, and starting the page
+tests/              uv run pytest
+udev/               USB access on Linux
+docs/               ADRs and the pictures of this README
 ```
+
+</details>
 
 ## Credits
 
