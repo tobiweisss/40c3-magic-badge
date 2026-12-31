@@ -1,12 +1,9 @@
 /* The settings of the selected look, and where it is shown. */
 import {blockName, coveredBlocks, edgeOf, endAtFrame, endMoved, freeFrames} from './model.js';
-import {$, BORDERS, BORDER_DIRECTIONS, BORDER_PRESETS, BORDER_SIDES, INVERSIONS, blocks, edit, esc, looks, selSegment, show, state} from './state.js';
+import {$, BORDERS, BORDER_DIRECTIONS, BORDER_PRESETS, BORDER_SIDES, INVERSIONS, blocks, edit, esc, selSegment, state} from './state.js';
 import {plan} from './compile.js';
-import {attached, blockLabel, blockSpan, drag, invisible, lookFrames, otherLooks, overlaps, sidesOf, spans} from './timeline.js';
-import {select} from './edit.js';
+import {attached, blockLabel, blockSpan, invisible, lookFrames, otherLooks, overlaps, sidesOf, spans} from './timeline.js';
 import {field, framesField, group, num, numberField, options, renderInspector, secs, selectField} from './inspector.js';
-import {up} from './upload.js';
-import {changed} from './app.js';
 
 /** Where a block gets its pictures from, in words. */
 export function bindingText(b, i) {
@@ -17,16 +14,16 @@ export function bindingText(b, i) {
   return `<p class="hint">Takes ${parts.join(' and ')}.</p>`;
 }
 
-export const lookOptions = lane => ({border: BORDERS, invert: INVERSIONS, blink: {blink: 'Dark every few frames'}}[lane]);
+const lookOptions = lane => ({border: BORDERS, invert: INVERSIONS, blink: {blink: 'Dark every few frames'}}[lane]);
 /** Something that repeats faster than twice per dash seems to flicker or to move backwards. */
 export const dashHint = c => (c.border_speed * 2 >= Number(c.border_dash) + Number(c.border_gap) ? 'At this speed, dashes this short seem to flicker or to move backwards. Make them longer or slower.'
   : 'The dashes are fitted to the display, so their lengths are approximate.');
-export function sidesField(seg) {
+function sidesField(seg) {
   const chosen = sidesOf(seg), button = ([side, name]) => `<button class="small ${chosen.includes(side) ? 'active' : ''}" data-border-side="${side}" aria-pressed="${chosen.includes(side)}">${name}</button>`;
   return `<div class="field"><span class="name">Sides</span><span class="control sides" role="group" aria-label="Sides of the border">${Object.entries(BORDER_SIDES).map(button).join('')}</span></div>${
     chosen.length ? '' : `<div class="info-box warn"><p>${invisible('border', seg)}</p><button class="ghost small" data-act="allSides">Show all sides</button></div>`}`;
 }
-export function lookSettings(lane, seg) {
+function lookSettings(lane, seg) {
   if (lane === 'blink') return framesField('Blink every', 'blink_every', seg.blink_every);
   if (lane === 'invert') return seg.style === 'blink' ? framesField('Blink every', 'invert_blink', seg.invert_blink)
     : seg.style === 'wipe' ? framesField('Sweep every', 'invert_sweep', seg.invert_sweep) : '';
@@ -37,26 +34,26 @@ export function lookSettings(lane, seg) {
     numberField('Speed', 'border_speed', seg.border_speed, 'pixels per frame', 'step="0.25"')}<p class="hint" id="dashHint">${dashHint(seg)}</p>`;
 }
 /* ---------- where a look is shown: on the whole show, on whole blocks, or on any frames */
-export const frameCount = n => `${n} frame${n === 1 ? '' : 's'}`;
+const frameCount = n => `${n} frame${n === 1 ? '' : 's'}`;
 /** The frames that a look may cover: up to the other looks in its lane, as [first, end). */
-export function roomFor(lane, seg) {
+function roomFor(lane, seg) {
   const total = plan.frames.length, r = lookFrames(seg);
   return freeFrames(Math.min(r.start, total - 1), otherLooks(lane, seg), total) || [r.start, r.start + r.length];
 }
 /** The blocks that a look can cover as a whole, as numbers. */
-export function blocksFor(lane, seg) {
+function blocksFor(lane, seg) {
   const [lo, hi] = roomFor(lane, seg);
   return spans().flatMap((s, i) => (s.length && s.start >= lo && s.start + s.length <= hi ? [i] : []));
 }
 /** How the panel shows a look: "show", "blocks" or "frames". */
-export function lookMode(seg) {
+function lookMode(seg) {
   if (state.lookByFrames === seg.id) return 'frames';
   if (!seg.from && !seg.to) return 'show';
   const whole = (end, side) => !end || (!end.offset && edgeOf(end, side) === (side === 'from' ? 'start' : 'end'));
   return whole(seg.from, 'from') && whole(seg.to, 'to') && coveredBlocks(seg, blocks()) ? 'blocks' : 'frames';
 }
 /** Which frames a look covers and what it stays attached to, in words. */
-export function whereText(seg) {
+function whereText(seg) {
   const r = lookFrames(seg);
   if (!r) return '';
   if (!r.length) return 'Nothing is left of it, since its blocks have changed. Choose anew where it is shown.';
@@ -66,14 +63,14 @@ export function whereText(seg) {
   return `That is ${many}. When blocks move or change their length, each end keeps its distance to the block edge it moves with. A pin in the timeline shows it; drag it to choose another one.`;
 }
 /** Which block edge an end of a look moves with: the nearest one, or one that the user has chosen. */
-export function edgeField(seg, side) {
+function edgeField(seg, side) {
   const end = seg[side], chosen = end?.keep ? `${end.id} ${edgeOf(end, side)}` : '';
   const nearest = !end ? `${side === 'from' ? 'start' : 'end'} of show` : end.keep ? '' : `${edgeOf(end, side)} of ${blocks().findIndex(b => b.id === end.id) + 1}`;
   const names = {'': nearest ? `Nearest: ${nearest}` : 'Nearest block edge'};
   blocks().forEach((b, i) => { for (const edge of ['start', 'end']) names[`${b.id} ${edge}`] = `${edge === 'start' ? 'Start' : 'End'} of ${i + 1}: ${esc(blockLabel(b))}`; });
   return field('Moves with', `<select data-look-edge="${side}">${options(names, chosen)}</select>`);
 }
-export function whereFields(lane, seg) {
+function whereFields(lane, seg) {
   if (!lookFrames(seg)) return '';
   const mode = lookMode(seg), r = lookFrames(seg), total = plan.frames.length, [lo, hi] = roomFor(lane, seg), fits = blocksFor(lane, seg);
   const button = (key, name, why) => `<button class="small ${mode === key ? 'active' : ''}" data-look-on="${key}" aria-pressed="${mode === key}" ${why && mode !== key ? `disabled title="${why}"` : ''}>${name}</button>`;
@@ -107,7 +104,7 @@ export function setLookMode(lane, seg, mode) {
   if (!under.length) under = fits.slice(0, 1);
   return edit(() => coverBlocks(seg, under[0], under.at(-1)));
 }
-export const coverBlocks = (seg, first, last) => Object.assign(seg, {from: {id: blocks()[first].id, edge: 'start', offset: 0}, to: {id: blocks()[last].id, edge: 'end', offset: 0}});
+const coverBlocks = (seg, first, last) => Object.assign(seg, {from: {id: blocks()[first].id, edge: 'start', offset: 0}, to: {id: blocks()[last].id, edge: 'end', offset: 0}});
 /** A field of whereFields() was changed. */
 export function setWhere(lane, seg, el) {
   const r = lookFrames(seg);

@@ -6,7 +6,7 @@
 import * as api from './api.js';
 import {INFO, newProject, projectFrom} from './model.js';
 import {renderEditor, renderEditorPanel, setTool, setupEditor} from './editor.js';
-import {$, $$, RANGES, STAMPS, STORAGE_KEY, UNREADABLE_KEY, applyInfo, edit, esc, pushUndo, redo, scheduleSave, selBlock, show, state, undo, updateHistory} from './state.js';
+import {$, $$, RANGES, STAMPS, STORAGE_KEY, UNREADABLE_KEY, applyInfo, edit, esc, pushUndo, redo, scheduleSave, selBlock, state, undo, updateHistory} from './state.js';
 import {scheduleCompile, updateMemory} from './compile.js';
 import {applyAccent, drawThumb, previewTick, pv, rebuildPlaylist, setupColor, togglePlay, toggleRehearse, updatePreviewInfo} from './preview.js';
 import {renderTimeline, view} from './timeline.js';
@@ -16,7 +16,7 @@ import {fixSelection} from './edit.js';
 import {renderInspector, setupInspector} from './inspector.js';
 import {openReadyMade, setupExtras, setupReadyMade} from './files.js';
 import {setupKeys} from './keys.js';
-import {setupDevice, setupUpload, upload} from './upload.js';
+import {setupDevice, setupUpload} from './upload.js';
 
 /* ================================================================ device & upload */
 export function showStatus(msg, kind = '', autoHideMs = 0) {
@@ -43,7 +43,7 @@ export function changed({compile = true, inspector = true, timeline = true, dela
   scheduleSave();
 }
 /** After the pixel editor changed a picture. Lighter than changed(), so drawing stays smooth; the editor redraws itself. */
-export function pictureEdited() {
+function pictureEdited() {
   scheduleCompile(); scheduleSave(); updateMemory(); updateHistory(); pv.lastKey = '';
 }
 export function renderAll() {
@@ -63,7 +63,7 @@ export function afterProjectLoad() {
   scheduleSave();
 }
 
-export async function boot() {
+async function boot() {
   applyInfo(await api.info());
   $$('[data-info]').forEach(el => { el.textContent = INFO[el.dataset.info]; });
   [$('#showSpeed').min, $('#showSpeed').max] = RANGES.speed;

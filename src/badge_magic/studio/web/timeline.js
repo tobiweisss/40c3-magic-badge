@@ -2,14 +2,11 @@
 import {INFO, blockName, newSegment, segmentBounds, edgeOf, lookSpan, endAtFrame, endMoved, freeFrames} from './model.js';
 import {selectDrawFrame} from './editor.js';
 import {ZOOMS, NORMAL_ZOOM, GUTTER, layout, boundaryX, spanBox, placeCss, place, sizeClass} from './track.js';
-import {$, $$, BLOCK_INFO, BORDERS, BORDER_SIDES, INVERSIONS, LANES, LIFE_STARTS, SCENE_FRAMES, ZOOM_KEY, blocks, edit, esc, fps, looks, selBlock, selIndices, selSegment, show, state} from './state.js';
+import {$, $$, BLOCK_INFO, BORDERS, BORDER_SIDES, INVERSIONS, LANES, LIFE_STARTS, SCENE_FRAMES, ZOOM_KEY, blocks, edit, esc, fps, looks, selBlock, selIndices, selSegment, state} from './state.js';
 import {plan, problems, renderFixes} from './compile.js';
 import {drawThumb, pv, seekSelection, selectedRanges, togglePlay} from './preview.js';
-import {setupTimeline} from './timeline-input.js';
 import {select} from './edit.js';
-import {field} from './inspector.js';
 import {refreshWhere} from './look-panel.js';
-import {up} from './upload.js';
 
 /* ================================================================ timeline UI */
 /** The compiled frames of block i; null while the last result does not match the blocks. */
@@ -46,10 +43,10 @@ export function blockLabel(b) {
   return blockName(b);
 }
 /** Blocks that lead from one block to another: transitions and pauses. */
-export const isBetween = b => INFO.changes.includes(b.type) || b.type === 'hold';
+const isBetween = b => INFO.changes.includes(b.type) || b.type === 'hold';
 /** The sides of the display that a border has, in the usual order. */
 export const sidesOf = seg => Object.keys(BORDER_SIDES).filter(side => seg.border_sides.includes(side));
-export function lookLabel(lane, seg) {
+function lookLabel(lane, seg) {
   if (lane === 'border') {
     const sides = sidesOf(seg), all = Object.keys(BORDER_SIDES).length;
     const which = sides.length === all ? '' : `: ${sides.map(s => BORDER_SIDES[s].toLowerCase()).join(', ') || 'no side chosen'}`;
@@ -60,7 +57,7 @@ export function lookLabel(lane, seg) {
 }
 /** Why nothing is to be seen of a look, if so. */
 export const invisible = (lane, seg) => (lane === 'border' && !sidesOf(seg).length ? 'No side is chosen for this border, so there is nothing to see.' : '');
-export const NEEDS_TEXT = {previous: 'the end of the block before', next: 'the start of the block after'};
+const NEEDS_TEXT = {previous: 'the end of the block before', next: 'the start of the block after'};
 export const issueText = seg => `It cannot get ${NEEDS_TEXT[seg.issue]}: the blocks wait for each other in a circle. Put a block with a picture of its own between them, or change what one of them shows.`;
 
 /** Redraws wait while the mouse button is down: replacing the element under it would end the click or drag.
@@ -80,11 +77,11 @@ export function releaseRedraw() {
 /* The track: its geometry comes from track.js. */
 export const view = {zoom: NORMAL_ZOOM, layout: null, playhead: 0, holdUntil: 0, offset: 0, scrolled: 0, jumped: false, reveal: false};
 
-export function layoutTimeline(fw) {
+function layoutTimeline(fw) {
   return layout(fw, blocks().map((_, i) => blockSpan(i)), (plan?.parts || []).map(p => p.start), state.picker?.at);
 }
 /** Width of a frame at the chosen zoom; "fit" shows the whole show at once if possible. */
-export function frameWidth() {
+function frameWidth() {
   if (view.zoom !== 'fit') return view.zoom;
   const fixed = layoutTimeline(0), n = Object.keys(fixed.frames).length;
   return Math.max(6, Math.min(ZOOMS.at(-1), Math.floor(($('#trackScroll').clientWidth - fixed.end - 60) / Math.max(1, n))));
@@ -116,7 +113,7 @@ export function lookBox(seg, at) {
 
 export const overlaps = (a, b) => a.start < b.start + b.length && b.start < a.start + a.length;
 
-export function blockElement(b, i, box) {
+function blockElement(b, i, box) {
   const seg = blockSpan(i), n = seg?.length || 0, selected = selIndices().includes(i);
   const meta = n ? `${n} frame${n === 1 ? '' : 's'} · ${(n / fps()).toFixed(1)} s` : '…';
   const needs = seg?.needs || [];
@@ -132,12 +129,12 @@ export function blockElement(b, i, box) {
     <span class="block-label"><span class="block-name">${seg?.issue ? '! ' : ''}${esc(blockLabel(b))}</span><span class="block-meta">${meta}</span></span>${del}</div>`;
 }
 /** The end of a block, to change its length by dragging. */
-export function grip(b, i, {left, right}) {
+function grip(b, i, {left, right}) {
   const width = Math.min(10, (right - left) / 3);
   return blockSpan(i) ? `<span class="grip" data-grip="${i}" style="left:${right - width}px;width:${width}px" title="Drag to change how long block ${i + 1} lasts"></span>` : '';
 }
 /** A button before a block, or after the last one, that inserts a block there. */
-export function joint(i, at) {
+function joint(i, at) {
   const n = blocks().length;
   if (!n) return state.picker ? '' : `<button class="empty-track" data-insert="0" style="left:${GUTTER + 1}px">The timeline is empty. Add a block</button>`;
   const left = i < n ? at.blocks[i].left : at.blocks[n - 1].right + 16;
@@ -147,14 +144,14 @@ export function joint(i, at) {
   return `<button class="joint ${tight ? 'tight' : ''}" data-insert="${i}" style="left:${left}px" title="Add a block ${where}" aria-label="Add a block ${where}">+</button>`;
 }
 /** Where the new block will go, while the picker is open. */
-export function ghostElement(at) {
+function ghostElement(at) {
   const pick = state.picker?.pick;
   return at.ghost ? `<div class="block ghost-block" id="ghostBlock" style="${placeCss(at.ghost)};--block-color:${pick?.color || '#8b90a0'}" title="The new block goes here">
     <span class="block-label"><span class="block-name">${esc(pick?.name || 'New block')}</span><span class="block-meta">goes here</span></span>
     <button class="block-del" data-cancel-pick title="Do not add a block (Esc)" aria-label="Do not add a block">×</button></div>` : '';
 }
-export const LANE_HINTS = {border: 'Drag here to add a border', invert: 'Drag here to invert the display', blink: 'Drag here to let the display blink'};
-export function lookElement(lane, seg, at) {
+const LANE_HINTS = {border: 'Drag here to add a border', invert: 'Drag here to invert the display', blink: 'Drag here to let the display blink'};
+function lookElement(lane, seg, at) {
   const box = lookBox(seg, at);
   if (!box || !Number.isFinite(box.left + box.right)) return '';
   const selected = state.sel.kind === 'look' && state.sel.id === seg.id, label = lookLabel(lane, seg);
@@ -166,12 +163,12 @@ export function lookElement(lane, seg, at) {
 }
 
 /** Pins at the block edges that the ends of a look move with, each with a line to its end. `box`: where the look is. */
-export const PIN_INSET = 8;
+const PIN_INSET = 8;
 export function pinX(at, end, side) {
   const i = blocks().findIndex(b => b.id === end.id), {left, right} = at.blocks[i], inset = Math.min(PIN_INSET, (right - left) / 3);
   return edgeOf(end, side) === 'start' ? left + inset : right - inset;
 }
-export function pins(lane, ends, box, at) {
+function pins(lane, ends, box, at) {
   const both = ends.from && ends.to && ends.from.id === ends.to.id && edgeOf(ends.from, 'from') === edgeOf(ends.to, 'to');
   const down = Object.keys(LANES).indexOf(lane) * ($('.lane[data-lane=invert]').offsetTop - $('.lane[data-lane=border]').offsetTop) + 14; // to the upper side of the look
   return ['from', 'to'].filter(side => ends[side] && at.blocks[blocks().findIndex(b => b.id === ends[side].id)]).map(side => {

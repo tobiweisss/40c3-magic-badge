@@ -8,19 +8,18 @@ import {drag, goToFrame} from './timeline.js';
 import {openSelectionMenu} from './context-menus.js';
 import {closePicker, openPicker} from './picker.js';
 import {copySelection, deleteSelection, duplicateSelection, moveSelection, paste, select} from './edit.js';
-import {readyMade} from './files.js';
 
 /* ================================================================ keys */
 /** The frame that the preview shows. */
 export const hereNow = () => Math.min(state.playing ? pv.idx : state.pausedFrame ?? 0, Math.max(0, (plan?.frames.length || 0) - 1));
 /** Whether a key belongs to the control that has the focus instead of being a shortcut. */
-export function belongsTo(el, e) {
+function belongsTo(el, e) {
   const control = el.closest('input, select, textarea');
   if (!control || control.type === 'checkbox') return false;
   if (control.matches('select, [type=radio], [type=range]')) return !(e.key === 'Delete' || e.ctrlKey || e.metaKey);
   return true;
 }
-export const modalOpen = () => !$('#uploadModal').hidden || $('#readyMade').open;
+const modalOpen = () => !$('#uploadModal').hidden || $('#readyMade').open;
 export function setupKeys() {
   document.addEventListener('pointerdown', e => { state.inEditor = !!e.target.closest('#editorPanel'); }, true);
   // The space bar plays and pauses wherever the focus is, except where one types a text. Buttons, check boxes and

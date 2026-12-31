@@ -1,12 +1,11 @@
 /* What the pointer does on the timeline: dragging blocks, their ends, looks and the playhead. */
 import {edgeOf, endMoved, freeFrames, withLength} from './model.js';
 import {ZOOMS, NORMAL_ZOOM, frameX, spanBox, boundaryNear, frameUnder, placeCss} from './track.js';
-import {$, $$, ZOOM_KEY, blocks, edit, findSegment, fps, pushUndo, selIndices, selSegment, show, state} from './state.js';
+import {$, $$, ZOOM_KEY, blocks, edit, findSegment, fps, pushUndo, selIndices, selSegment, state} from './state.js';
 import {togglePlay} from './preview.js';
 import {addLook, addLookOver, attached, blockLabel, blockSpan, drag, drawPins, edgeText, endText, lookBox, lookFrames, markCovered, otherLooks, pinX, redraw, releaseRedraw, renderTimeline, selectFrame, setZoom, showTip, spans, stretcher, view, zoomBy} from './timeline.js';
 import {closePicker, openPicker} from './picker.js';
 import {clickBlock, deleteBlock, deleteSegment, moveTo, select} from './edit.js';
-import {group} from './inspector.js';
 import {changed} from './app.js';
 
 export function setupTimeline() {

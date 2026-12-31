@@ -1,6 +1,6 @@
 /* Timing the badge: the user taps along, so the preview plays as fast as the badge. */
 import {INFO} from './model.js';
-import {$, FPS_KEY, fps, fpsText, show} from './state.js';
+import {$, FPS_KEY, fpsText, show} from './state.js';
 import {plan} from './compile.js';
 import {pv, rebuildPlaylist, updatePreviewInfo} from './preview.js';
 import {renderAll} from './app.js';
@@ -9,7 +9,7 @@ import {renderAll} from './app.js';
 // The badge cannot tell how fast it plays, so the user taps along. Kept in the browser, not in the project.
 export const timing = {fps: {}, taps: [], speed: 0};
 /** Frames per second according to the taps, or null. */
-export function tappedFps() {
+function tappedFps() {
   const {taps} = timing, n = plan?.frames.length || 0;
   return taps.length > 1 && n ? n * (taps.length - 1) * 1000 / (taps[taps.length - 1] - taps[0]) : null;
 }

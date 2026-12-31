@@ -1,14 +1,14 @@
 /* Drawing the LEDs, the preview of the badge and playing the show, and the color of the LEDs. */
 import {W, H, blank, gw, gridKey} from './model.js';
-import {$, $$, blocks, fps, fpsText, scheduleSave, selIndices, selSegment, show, state} from './state.js';
+import {$, $$, fps, fpsText, scheduleSave, selIndices, selSegment, show, state} from './state.js';
 import {plan} from './compile.js';
 import {blockSpan, lookFrames, movePlayhead, view} from './timeline.js';
 import {renderTiming} from './timing.js';
 import {renderAll} from './app.js';
 
 /* ================================================================ LED rendering */
-export const ledSprites = {};
-export function ledSprite(color, size) {
+const ledSprites = {};
+function ledSprite(color, size) {
   const key = `${color}-${size}`;
   if (ledSprites[key]) return ledSprites[key];
   const c = document.createElement('canvas');
@@ -18,7 +18,7 @@ export function ledSprite(color, size) {
   x.fillStyle = grd; x.fillRect(0, 0, size * 2, size * 2);
   return (ledSprites[key] = c);
 }
-export function drawLeds(canvas, g) {
+function drawLeds(canvas, g) {
   const dpr = window.devicePixelRatio || 1, cssW = canvas.clientWidth || 704;
   const pitch = (cssW * dpr) / W, wpx = Math.round(pitch * W), hpx = Math.round(pitch * H);
   if (canvas.width !== wpx || canvas.height !== hpx) { canvas.width = wpx; canvas.height = hpx; }
@@ -49,7 +49,7 @@ export function drawThumb(canvas, g, scale = 2) {
 
 /* ================================================================ preview */
 export const pv = {t0: performance.now(), lastKey: '', idx: 0, at: null}; // at: the place of the playhead
-export let playlist = {items: [], total: 0}; // badge messages in playback order, with durations
+let playlist = {items: [], total: 0}; // badge messages in playback order, with durations
 
 export function rebuildPlaylist() {
   let t = 0;
@@ -71,7 +71,7 @@ export function selectedRanges() {
   return out;
 }
 /** What the preview plays: the show, or only the selected part. */
-export function nowPlaying() {
+function nowPlaying() {
   const ranges = state.rehearse ? selectedRanges() : [];
   if (!ranges.length) return playlist;
   let total = 0;
@@ -79,7 +79,7 @@ export function nowPlaying() {
   return {items, total};
 }
 /** Continue the preview at a frame. */
-export function seek(frame) {
+function seek(frame) {
   const it = nowPlaying().items.find(x => frame >= x.start && frame < x.start + x.length);
   const at = !it ? 0 : it.t0 + (frame - it.start) / fps() + 0.001;
   pv.t0 = performance.now() - at * 1000;
@@ -128,7 +128,7 @@ export function previewTick(now) {
   requestAnimationFrame(previewTick);
 }
 /** What plays now, in the corner of the timeline. */
-export function updateNow() {
+function updateNow() {
   const parts = state.rehearse ? selectedRanges() : [], n = plan?.frames.length || 0;
   $('#nowText').textContent = !n ? '' : !state.playing ? `Paused at ${Math.min((state.pausedFrame ?? 0) + 1, n)}`
     : parts.length ? `Looping ${parts.map(r => `${r.start + 1}–${r.start + r.length}`).slice(0, 3).join(', ')}${parts.length > 3 ? ', …' : ''}` : `Frame ${pv.idx + 1}`;

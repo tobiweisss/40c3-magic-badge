@@ -2,12 +2,10 @@
 import * as api from './api.js';
 import {INFO, fromRows, blockName, newBlock, segmentBounds, removeBlock, removeBlocks, moveBlocks, copyBlocks, pasteBlocks} from './model.js';
 import {OPS, renderEditorPanel} from './editor.js';
-import {place} from './track.js';
 import {$, LANES, blocks, edit, findSegment, looks, pending, selBlock, selIndices, selSegment, selectionOf, show, state} from './state.js';
 import {seekSelection, updatePreviewInfo} from './preview.js';
 import {blockSpan, renderTimeline, spans, view} from './timeline.js';
 import {renderInspector} from './inspector.js';
-import {up} from './upload.js';
 import {showStatus} from './app.js';
 
 /** After the selected block, or after the last block of the selected look. */
@@ -103,7 +101,7 @@ export function deleteSelection() {
     deletedNote(`${indices.length} blocks`, 'them');
   }
 }
-export const deletedNote = (what, them = 'it') => showStatus(`${what} deleted. Ctrl+Z brings ${them} back.`, '', 3000);
+const deletedNote = (what, them = 'it') => showStatus(`${what} deleted. Ctrl+Z brings ${them} back.`, '', 3000);
 export function deleteBlock(i) {
   const kept = blocks()[state.sel.index]?.id, name = `Block ${i + 1} (${blockName(blocks()[i])})`;
   edit(() => {

@@ -8,11 +8,10 @@ import {$, $$, blocks, esc, pushUndo, redo, serialize, show, state, undo} from '
 import {fixes} from './compile.js';
 import {drawThumb} from './preview.js';
 import {insertCopies} from './edit.js';
-import {upload} from './upload.js';
 import {afterProjectLoad, showStatus} from './app.js';
 
 /* ================================================================ extras */
-export let importedImage = null;
+let importedImage = null;
 export function setupExtras() {
   const tl = () => { $('#thresholdLabel').textContent = $('#imageThreshold').value; };
   $('#imageThreshold').addEventListener('input', tl); tl();
@@ -86,7 +85,7 @@ export function setupExtras() {
 }
 
 /* ---------- ready-made shows */
-export let readyMade = [];
+let readyMade = [];
 export async function openReadyMade() {
   const dialog = $('#readyMade'), list = $('#readyMadeList');
   list.textContent = 'Loading…';

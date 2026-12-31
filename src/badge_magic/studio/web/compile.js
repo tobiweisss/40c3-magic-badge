@@ -50,9 +50,9 @@ export function problems() {
 }
 /** Frames of each block, even if the show is too long to be computed; null if unknown. */
 export const blockLengths = () => (plan?.lengths?.length === blocks().length ? plan.lengths : spans()?.map(s => s.length) || null);
-export const sum = list => list.reduce((a, b) => a + b, 0);
+const sum = list => list.reduce((a, b) => a + b, 0);
 /** By how many frames the show is too long for the badge. */
-export function excess() {
+function excess() {
   const lengths = blockLengths();
   if (!lengths) return 0;
   const bytes = plan.lengths ? 0 : plan.bytes - INFO.maxBytes;
@@ -75,7 +75,7 @@ export const circleFixes = i => conflictFixes(blocks(), i).map(fix => ({label: f
   edit(() => { state.sel = {kind: 'block', index: applyFix(show(), fix, spans())}; state.picker = null; });
   showStatus(`Done: ${fix.label[0].toLowerCase()}${fix.label.slice(1)}. Ctrl+Z brings it back.`, 'ok', 5000);
 }}));
-export async function fitToBadge() {
+async function fitToBadge() {
   const before = sum(blockLengths()), show0 = JSON.stringify(show());
   pushUndo();
   for (let round = 0; round < 5 && excess(); round++) { // some lengths are only estimated

@@ -5,16 +5,16 @@ import {plan, problems, updateMemory} from './compile.js';
 import {setupPopup} from './preview.js';
 import {showStatus} from './app.js';
 
-export const savedAddress = () => localStorage.getItem(ADDRESS_KEY) || '';
+const savedAddress = () => localStorage.getItem(ADDRESS_KEY) || '';
 export const connection = () => localStorage.getItem(CONNECTION_KEY) || 'auto';
-export function setConnection(kind, address) {
+function setConnection(kind, address) {
   localStorage.setItem(CONNECTION_KEY, kind);
   if (address) localStorage.setItem(ADDRESS_KEY, address);
   else if (address === '') localStorage.removeItem(ADDRESS_KEY);
 }
 export const CONNECTION_NAMES = {auto: 'USB if plugged in, else Bluetooth', usb: 'USB', ble: 'Bluetooth'};
-export let nearby = []; // Bluetooth badges that the last search found
-export function renderDevices(devices = nearby) {
+let nearby = []; // Bluetooth badges that the last search found
+function renderDevices(devices = nearby) {
   nearby = devices;
   const saved = savedAddress(), known = new Set(devices.map(d => d.address));
   const opts = [['auto', 'Automatic', CONNECTION_NAMES.auto], ['usb', 'USB', ''], ['ble', 'Bluetooth', 'The first badge found']];
@@ -60,15 +60,15 @@ export function setupDevice() {
 }
 
 
-export const up = {ws: null, timer: null, usb: false};
-export function uploadStep(step, failed = false) {
+const up = {ws: null, timer: null, usb: false};
+function uploadStep(step, failed = false) {
   const order = ['wait', 'send'], idx = order.indexOf(step);
   $$('.steps li').forEach(li => {
     const i = order.indexOf(li.dataset.step);
     li.className = i < idx ? 'done' : i === idx ? (failed ? 'failed' : 'active') : '';
   });
 }
-export function uploadFinished(kind, message = '') {
+function uploadFinished(kind, message = '') {
   clearInterval(up.timer);
   state.uploading = false;
   updateMemory();
@@ -80,14 +80,14 @@ export function uploadFinished(kind, message = '') {
   $('#uploadClose').hidden = $('#uploadRetry').hidden = $('#uploadError').hidden = false;
   $('#uploadError').textContent = message || 'The upload failed for an unknown reason.';
 }
-export function uploadNote() {
+function uploadNote() {
   const n = plan.parts.length;
   if (n === 1) return showStatus('Uploaded. The badge now plays your show.', 'ok', 6000);
   showStatus(`Uploaded as ${n} badge messages. ` + (show().messages === 'manual' // stays, because there is something to do
     ? 'Press the badge button to switch between them, or until it briefly shows "M1-8" to play them all in a row.'
     : 'Press the badge button until it briefly shows "M1-8": then it plays the whole show in a row.'), 'ok');
 }
-export async function upload() {
+async function upload() {
   if (state.uploading) return;
   state.uploading = true;
   updateMemory();

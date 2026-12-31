@@ -12,7 +12,7 @@ import {hereNow} from './keys.js';
 
 /* ---------- right-click menus */
 /** What one can do with the selected blocks. `frame` is the one under the pointer. */
-export function blockMenu(frame) {
+function blockMenu(frame) {
   const indices = selIndices(), i = state.sel.index, seg = blockSpan(i), many = indices.length > 1, n = frame - seg?.start;
   const cut = !many && seg && canSplit(blocks()[i]), inside = n > 0 && n < seg?.length;
   return [
@@ -33,7 +33,7 @@ export function blockMenu(frame) {
     {label: many ? `Delete ${indices.length} blocks` : 'Delete', key: 'Del', danger: true, run: deleteSelection},
   ];
 }
-export function lookMenu(frame) {
+function lookMenu(frame) {
   const seg = selSegment(), {lane} = state.sel, r = lookFrames(seg), where = spans();
   const put = (a, b) => edit(() => Object.assign(seg, {from: endAtFrame(blocks(), where, a, 'from'), to: endAtFrame(blocks(), where, b, 'to')}));
   const total = plan.frames.length, [lo, hi] = freeFrames(r.start, otherLooks(lane, seg), total) || [0, total], end = r.start + r.length;
@@ -52,7 +52,7 @@ export function lookMenu(frame) {
     {label: 'Delete', key: 'Del', danger: true, run: deleteSelection},
   ];
 }
-export function laneMenu(lane, frame) {
+function laneMenu(lane, frame) {
   const what = {border: 'a border', invert: 'an inversion', blink: 'blinking'}[lane], i = spans().findIndex(s => frame >= s.start && frame < s.start + s.length);
   return [
     {label: `Add ${what} over this block`, run: () => addLookOver(lane, [i], frame)},

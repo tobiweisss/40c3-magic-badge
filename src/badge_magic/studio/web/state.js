@@ -1,12 +1,8 @@
 /* The page's state: the show, the selection and the clipboard, the names and options from the server,
  * and saving and undo. */
 import {init, showToJSON as showJSON, serialize as serializeProject, History, fpsAt} from './model.js';
-import {problems} from './compile.js';
-import {attached, spans} from './timeline.js';
 import {fixSelection} from './edit.js';
-import {field} from './inspector.js';
 import {timing} from './timing.js';
-import {connection} from './upload.js';
 import {changed} from './app.js';
 
 export const $ = (s, el = document) => el.querySelector(s);
@@ -70,7 +66,7 @@ export const fpsText = (value = fps()) => String(Math.round(value * 10) / 10);
 /* ---------- saving (model.js) */
 export const showToJSON = (s = show()) => showJSON(s);
 export const serialize = (p = state.project) => serializeProject(p);
-export let saveTimer = null;
+let saveTimer = null;
 export function scheduleSave() {
   clearTimeout(saveTimer);
   saveTimer = setTimeout(() => {
@@ -79,8 +75,8 @@ export function scheduleSave() {
 }
 
 /* ---------- undo / redo. Snapshots keep the ids, so look segments stay attached to their blocks. */
-export function snapshot() { return JSON.stringify({show: show(), sel: state.sel, drawFrame: state.drawFrame}); }
-export function restore(snap) {
+function snapshot() { return JSON.stringify({show: show(), sel: state.sel, drawFrame: state.drawFrame}); }
+function restore(snap) {
   const d = JSON.parse(snap);
   state.project.show = d.show;
   state.sel = d.sel;
@@ -89,7 +85,7 @@ export function restore(snap) {
 }
 export function pushUndo() { state.history.push(snapshot()); }
 /** Whether a snapshot has the show as it is now: then only a field or another block was selected. */
-export function sameShow() {
+function sameShow() {
   const now = `{"show":${JSON.stringify(show())},"sel":`;
   return snap => snap.startsWith(now);
 }

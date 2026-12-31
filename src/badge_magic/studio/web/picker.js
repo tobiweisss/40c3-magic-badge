@@ -10,7 +10,7 @@ import {insertionIndex} from './edit.js';
 import {renderInspector} from './inspector.js';
 
 /* ---------- live previews in the block picker */
-export const previews = {key: '', frames: null};
+const previews = {key: '', frames: null};
 /** Show every entry between the pictures that the new block would lie between. */
 export async function loadPreviews() {
   const n = blocks().length, where = spans(), {at} = state.picker;

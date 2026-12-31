@@ -1,21 +1,20 @@
 /* The inspector: the settings of the selected block, and the panel on the right. */
 import {INFO, randSeed, isRandom, isTransition, blockName, optionMatters, flashFrames, withLength, conflicts} from './model.js';
-import {$, BLOCK_INFO, BORDER_PRESETS, BORDER_SIDES, FONTS, LANES, LIFE_STARTS, MOTIONS, MOVES, OUTLINES, PAUSE_SHOWS, PICKS, RANGES, RISE_OPTIONS, SCENE_FRAMES, SECOND_TEXTS, TEXT_OPTIONS, TRANS_OPTIONS, blocks, edit, esc, fps, fpsText, looks, pending, pushUndo, selBlock, selIndices, selSegment, show, state} from './state.js';
+import {$, BLOCK_INFO, BORDER_PRESETS, BORDER_SIDES, FONTS, LANES, LIFE_STARTS, MOTIONS, MOVES, OUTLINES, PAUSE_SHOWS, PICKS, RANGES, RISE_OPTIONS, SCENE_FRAMES, SECOND_TEXTS, TEXT_OPTIONS, TRANS_OPTIONS, blocks, edit, esc, fps, fpsText, pending, pushUndo, selBlock, selIndices, selSegment, show, state} from './state.js';
 import {blockLengths, circleFixes} from './compile.js';
 import {pv} from './preview.js';
 import {blockSpan, issueText, lookFrames, postponed, sidesOf} from './timeline.js';
 import {closePicker, loadPreviews, openPicker} from './picker.js';
-import {addBlock, randomizeLife, select} from './edit.js';
+import {addBlock, randomizeLife} from './edit.js';
 import {bindingText, dashHint, lookFields, setLookMode, setWhere} from './look-panel.js';
 import {renderTiming, setupTiming, timing} from './timing.js';
-import {openReadyMade, readyMade} from './files.js';
-import {up, upload} from './upload.js';
+import {openReadyMade} from './files.js';
 import {changed} from './app.js';
 
 /* ================================================================ inspector */
 export const num = (v, lo, hi, d) => Math.max(lo, Math.min(hi, Number.isFinite(Number(v)) && v !== '' ? Number(v) : d));
 export const secs = n => `≈ ${(n / fps()).toFixed(1)} s`;
-export const duration = n => `<span class="time">${secs(n)}</span>`;
+const duration = n => `<span class="time">${secs(n)}</span>`;
 
 export const options = (names, value) => Object.entries(names).map(([k, v]) => `<option value="${k}" ${String(value) === k ? 'selected' : ''}>${v}</option>`).join('');
 /** One line of the inspector: name, control, and what follows it (a unit, a duration or a button). */
@@ -25,38 +24,38 @@ export const selectField = (label, k, names, value, after) => field(label, `<sel
 export const numberField = (label, k, value, unit = '', extra = '', lo = RANGES[k][0], hi = RANGES[k][1]) =>
   field(label, `<input type="number" data-k="${k}" min="${lo}" max="${hi}" value="${value}" ${extra}>`, unit);
 export const framesField = (label, k, value, lo, hi) => numberField(label, k, value, `frames ${duration(value)}`, '', lo, hi);
-export const textField = (c, max, label = 'Text', k = 'text') => field(label, `<input type="text" data-k="${k}" value="${esc(c[k])}" maxlength="${max}">`);
-export const checkField = (k, on, label) => `<label class="check"><input type="checkbox" data-k="${k}" ${on ? 'checked' : ''}> ${label}</label>`;
+const textField = (c, max, label = 'Text', k = 'text') => field(label, `<input type="text" data-k="${k}" value="${esc(c[k])}" maxlength="${max}">`);
+const checkField = (k, on, label) => `<label class="check"><input type="checkbox" data-k="${k}" ${on ? 'checked' : ''}> ${label}</label>`;
 export const group = (title, ...fields) => `<div class="group"><h3>${title}</h3>${fields.join('')}</div>`;
-export const marginField = b => numberField('Playing field', 'margin', b.margin ?? 0, 'pixels in from the edge');
+const marginField = b => numberField('Playing field', 'margin', b.margin ?? 0, 'pixels in from the edge');
 
-export const SEED_HINT = 'The seed decides everything random: the same seed always gives the same animation. It can be a number or any text.';
-export const seedInput = (b, button) => field('Seed', `<input type="text" data-k="seed" value="${esc(b.seed)}" maxlength="40" placeholder="none" title="${SEED_HINT}">`, button);
+const SEED_HINT = 'The seed decides everything random: the same seed always gives the same animation. It can be a number or any text.';
+const seedInput = (b, button) => field('Seed', `<input type="text" data-k="seed" value="${esc(b.seed)}" maxlength="40" placeholder="none" title="${SEED_HINT}">`, button);
 /** The seed of a block, if anything about it is random. */
-export const seedField = b => (isRandom(b) ? seedInput(b, `<button class="ghost small" data-act="reseed" title="Take a new random seed. ${SEED_HINT}">Shuffle</button>`) : '');
+const seedField = b => (isRandom(b) ? seedInput(b, `<button class="ghost small" data-act="reseed" title="Take a new random seed. ${SEED_HINT}">Shuffle</button>`) : '');
 /** Settings that only some motions of a text have. */
-export function motionFields(b) {
+function motionFields(b) {
   if (b.motion === 'wave') return selectField('Runs to the', 'from', {right: 'Left', left: 'Right'}, b.from) + numberField('Wave height', 'wave_height', b.wave_height, 'pixels', 'placeholder="auto"')
     + numberField('Wave length', 'wave_length', b.wave_length, 'pixels') + framesField('A wave every', 'wave_every', b.wave_every);
   if (b.motion === 'glitch') return framesField('Glitch every', 'glitch_every', b.glitch_every)
     + selectField(TEXT_OPTIONS.glitch_strength[0], 'glitch_strength', TEXT_OPTIONS.glitch_strength[1], b.glitch_strength);
   return '';
 }
-export function fontFields(c) {
+function fontFields(c) {
   const onGround = c.motion === 'jump' || c.motion === 'pixels';
   if (c.second === 'line') return numberField('Letter gap', 'gap', c.gap, 'pixels', 'placeholder="auto"');
   return [selectField('Font', 'font', FONTS, c.font), numberField('Letter gap', 'gap', c.gap, 'pixels', 'placeholder="auto"'),
     onGround ? '' : numberField('Raise by', 'raise', c.raise, 'pixels')].join('');
 }
-export const TURNS_HINT = 'The texts take turns while they stand still, so let them stand for longer than one swap.';
-export function secondTextFields(c) {
+const TURNS_HINT = 'The texts take turns while they stand still, so let them stand for longer than one swap.';
+function secondTextFields(c) {
   if (c.second === 'none') return selectField('Second text', 'second', SECOND_TEXTS, c.second);
   const pick = selectField('Second text', 'second', SECOND_TEXTS, c.second) + textField(c, INFO.maxText, c.second === 'line' ? 'Line 2' : 'Text 2', 'text2');
   if (c.second === 'line') return `${pick}<p class="hint">Two lines fill the display from top to bottom, so there is no outline, and a border covers their edges.</p>`;
   return pick + framesField('Swap every', 'swap', c.swap) + (['scroll_in', 'typewriter', 'run'].includes(c.motion) ? `<p class="hint">${TURNS_HINT}</p>` : '');
 }
 
-export function blockFields(b) {
+function blockFields(b) {
   if (b.type === 'text') {
     const scrolls = b.motion.startsWith('scroll');
     return group('Text', textField(b, INFO.maxText, b.second === 'line' ? 'Line 1' : 'Text'), secondTextFields(b), fontFields(b),
@@ -115,21 +114,21 @@ export function blockFields(b) {
   return ''; // a kind of block without settings of its own
 }
 
-export function transitionOptionFields(t) {
+function transitionOptionFields(t) {
   return Object.entries(INFO.transitionOptions[t.type] || {}).filter(([key]) => optionMatters(t, key)).map(([key, [standard, choices]]) => {
     const [label, names] = (t.way === 'rises' && RISE_OPTIONS[key]) || TRANS_OPTIONS[key], chosen = String(t[key] ?? standard);
     return field(label, `<select data-k="${key}">${choices.map(v => `<option value="${v}" ${v === chosen ? 'selected' : ''}>${names[v]}</option>`).join('')}</select>`);
   }).join('');
 }
 /** Change the type of a transition, and keep only the settings that the new type has, too. */
-export function setTransitionType(t, type) {
+function setTransitionType(t, type) {
   const fresh = INFO.blockDefaults[type], known = INFO.transitionOptions[type] || {};
   for (const key of Object.keys(TRANS_OPTIONS)) if (!known[key]?.[1].includes(t[key])) delete t[key];
   for (const [key, [standard]] of Object.entries(known)) if (!(key in t)) t[key] = standard;
   Object.assign(t, {type, frames: fresh.frames});
 }
 
-export function transitionFields(t) {
+function transitionFields(t) {
   const info = BLOCK_INFO[t.type], kinds = INFO.changes.includes(t.type) ? INFO.changes : [];
   const types = kinds.length ? `<div class="type-grid">${kinds.map(k =>
     `<button class="${t.type === k ? 'active' : 'ghost'}" data-trans-type="${k}" title="${esc(BLOCK_INFO[k].description)}">${BLOCK_INFO[k].name}</button>`).join('')}</div>` : '';
@@ -140,14 +139,14 @@ export function transitionFields(t) {
 }
 
 /* ---------- what every block has, below its own settings */
-export const hasPlayingField = b => 'margin' in INFO.blockDefaults[b.type] && !(b.type === 'text' && b.second === 'line');
+const hasPlayingField = b => 'margin' in INFO.blockDefaults[b.type] && !(b.type === 'text' && b.second === 'line');
 /** How long the selected blocks last: one number, or '' if they differ or are still being computed. */
-export function chosenLength() {
+function chosenLength() {
   const all = blockLengths(), [n, ...rest] = all ? selIndices().map(i => all[i]) : [];
   return rest.every(x => x === n) ? n ?? '' : '';
 }
 /** Why the selected block does not get longer or shorter, if so. */
-export function lengthHint() {
+function lengthHint() {
   const b = selBlock(), n = chosenLength();
   if (!b || state.sel.also || !n) return '';
   const longer = withLength(b, n, n + 1), shorter = withLength(b, n, n - 1);
@@ -155,7 +154,7 @@ export function lengthHint() {
   return n > 1 && shorter.frames >= n && !shorter.about ? `${shorter.note || 'It cannot be shorter'}.` : '';
 }
 /** Settings that all blocks have in common, or all of the selected ones. */
-export function commonFields(many) {
+function commonFields(many) {
   const list = many.map(i => blocks()[i]), b = selBlock(), several = many.length > 1, n = chosenLength();
   return group(several ? 'All of them' : 'General',
     field('Length', `<input type="number" data-each min="1" max="${INFO.maxShowFrames}" value="${n}" placeholder="${blockLengths() ? 'mixed' : '…'}">`, `frames${several ? ' each' : ''} <span class="time">${n ? secs(n) : ''}</span>`),
@@ -175,7 +174,7 @@ export function updateLength() {
   $('#lengthHint').textContent = lengthHint();
 }
 /** Let these blocks last for so many frames, as far as they can. */
-export function setLengths(ids, target) {
+function setLengths(ids, target) {
   const lengths = blockLengths();
   if (!lengths) return;
   blocks().forEach((b, i) => { if (ids.includes(b.id)) Object.assign(b, withLength(b, lengths[i], target).changes); });
@@ -184,11 +183,11 @@ export function setLengths(ids, target) {
 
 /** What the inspector shows. A field that disappears while it has the focus still reports its value afterwards;
  * that must not end up in the block that is selected by then. */
-export let inspected = '';
-export const inspectedNow = () => (state.picker ? 'picker' : state.sel.kind === 'look' ? `look ${state.sel.id}` : `block ${blocks()[state.sel.index]?.id} ${state.sel.also || ''}`);
+let inspected = '';
+const inspectedNow = () => (state.picker ? 'picker' : state.sel.kind === 'look' ? `look ${state.sel.id}` : `block ${blocks()[state.sel.index]?.id} ${state.sel.also || ''}`);
 
 /** The block picker: every kind of block, by group, to insert at state.picker.at. */
-export function pickerHtml() {
+function pickerHtml() {
   const n = blocks().length, at = state.picker.at;
   const where = at >= n ? 'at the end of the show' : at === 0 ? 'at the start of the show' : `between block ${at} and block ${at + 1}`;
   const card = pick => `<button class="pick" data-thumb data-add="${PICKS.indexOf(pick)}" style="--block-color:${pick.color}" title="${esc(pick.description)}" aria-label="${esc(`${pick.name}. ${pick.description}`)}"><canvas width="132" height="33"></canvas><b>${pick.name}</b></button>`;
@@ -198,8 +197,8 @@ export function pickerHtml() {
 }
 
 /** The problem of a block, with buttons that repair it. */
-export let offered = [];
-export function issueBox(seg, i) {
+let offered = [];
+function issueBox(seg, i) {
   const all = conflicts(blocks()), k = seg.issue === 'next' ? i : (i - 1 + blocks().length) % blocks().length;
   offered = all.length ? circleFixes(all.includes(k) ? k : all[0]) : [];
   return `<div class="info-box warn"><p>${issueText(seg)}</p>${offered.map((fix, f) => `<button class="ghost small" data-fix="${f}">${esc(fix.label)}</button>`).join('')}</div>`;
