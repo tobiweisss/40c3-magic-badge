@@ -1,4 +1,4 @@
-/* The server's interface for the web app (badge_magic/server.py). Every request goes through here.
+/* The server's interface for the web app (badge_magic/studio/server.py). Every request goes through here.
  * A request that fails throws: a ServerError if the server answered with an error, any other error if
  * it could not be reached or its answer could not be read. */
 
@@ -20,7 +20,7 @@ async function call(path, body) {
 
 /** Names, options, limits and defaults of the editor (catalogue.py). */
 export const info = () => call('/api/info');
-/** The show compiled: frames as rows of '0'/'1', segments, badge messages, bytes and problems (show.py). */
+/** The show compiled: frames as rows of '0'/'1', block spans, badge messages, bytes and problems (compile.py). */
 export const render = show => call('/api/render', {show});
 /** For each entry of the block picker, its frames between two pictures (rows), or without them on its own. */
 export const previews = between => call('/api/previews', between);

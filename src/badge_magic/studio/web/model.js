@@ -1,6 +1,6 @@
 /* The show model of Badge Studio, without the page: grids, new blocks and look segments, saving and
  * loading, undo, and timing. Everything it knows about the badge comes from the server (/api/info,
- * badge_magic/catalogue.py) through init(); it keeps no copies of it. Tested with node --test.
+ * badge_magic/studio/catalogue.py) through init(); it keeps no copies of it. Tested with node --test.
  *
  * In the editor, each end of a look segment is attached to the start or end of a block by the block's id,
  * so it moves along when blocks are rearranged (`keep`: the user chose this block edge, so it stays the one); saved shows use block numbers, as the server and the
@@ -151,7 +151,7 @@ export function coveredBlocks(seg, blocks) {
 /* The compiled show tells where the blocks are: `spans` is a list of {start, length} in frames, one per block. */
 /** The frame at boundary k. */
 export const boundaryFrame = (spans, k) => (k < spans.length ? spans[k].start : spans.at(-1).start + spans.at(-1).length);
-/** The frames of a look, as the server places it (see _anchor in timeline.py); null if it is on a missing block. */
+/** The frames of a look, as the server places it (see _anchor in looks.py); null if it is on a missing block. */
 export function lookSpan(seg, blocks, spans) {
   const total = boundaryFrame(spans, spans.length), at = (end, side) => {
     if (!end) return side === 'from' ? 0 : total;
