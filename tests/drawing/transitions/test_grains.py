@@ -2,11 +2,11 @@
 
 import pytest
 from badge_magic.drawing.transitions import MATERIALS
-from badge_magic.show import settings
 from badge_magic.drawing.picture import H, W
 from show_helpers import (
     BLANK, change, fall, frames_of, lit, pause, picture, plan, rise, text,
 )  # fmt: skip
+from .helpers import middle
 
 
 @pytest.mark.parametrize("kind", MATERIALS)
@@ -33,15 +33,6 @@ def test_a_collapse_stays_in_its_playing_field(margin):
     assert any(pile[H - 1 - margin]) and not any(map(any, pile[H - margin :]))
     assert not any(row[x] for row in pile for x in [*range(margin), *range(W - margin, W)])
     assert lit(pile) == lit(frames_of(result, 1)[0])  # sand keeps every grain of the field
-
-
-OPTIONS = [(kind, key, value) for kind, options in settings.TRANSITION_OPTIONS.items()
-           for key, (_, choices) in options.items() for value in choices]  # fmt: skip
-
-
-def middle(frame):
-    columns = [x for row in frame for x, v in enumerate(row) if v]
-    return sum(columns) / len(columns)
 
 
 @pytest.mark.parametrize("kind", MATERIALS)

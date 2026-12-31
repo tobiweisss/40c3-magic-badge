@@ -2,11 +2,11 @@
 
 import pytest
 from badge_magic.drawing.transitions import MATERIALS
-from badge_magic.show import settings
 from badge_magic.drawing.picture import W
 from show_helpers import (
     BLANK, block, change, differences, fall, frames_of, pause, plan, rise, text,
 )  # fmt: skip
+from .helpers import middle
 
 
 @pytest.mark.parametrize("kind", MATERIALS)
@@ -24,15 +24,6 @@ def test_juggling_turns_one_pile_into_the_next(kind, margin):
         assert differences(hops[0], frames_of(result, down)[-1]) <= 12
         assert not result.problems
     assert frames_of(paused, 3) == [frames_of(paused, 4)[0]] * 2
-
-
-OPTIONS = [(kind, key, value) for kind, options in settings.TRANSITION_OPTIONS.items()
-           for key, (_, choices) in options.items() for value in choices]  # fmt: skip
-
-
-def middle(frame):
-    columns = [x for row in frame for x, v in enumerate(row) if v]
-    return sum(columns) / len(columns)
 
 
 @pytest.mark.parametrize("path", ["mixed", "near", "across"])

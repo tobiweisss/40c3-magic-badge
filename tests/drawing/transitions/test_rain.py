@@ -11,15 +11,7 @@ from badge_magic.drawing.picture import H, W
 from show_helpers import (
     BLANK, change, lit, picture, plan, text, whole,
 )  # fmt: skip
-
-
-OPTIONS = [(kind, key, value) for kind, options in settings.TRANSITION_OPTIONS.items()
-           for key, (_, choices) in options.items() for value in choices]  # fmt: skip
-
-
-def middle(frame):
-    columns = [x for row in frame for x, v in enumerate(row) if v]
-    return sum(columns) / len(columns)
+from .helpers import middle
 
 
 def parts_of(frame):

@@ -2,15 +2,8 @@
 
 import pytest
 from badge_magic.drawing.effects import eyes
-from badge_magic.show.timeline import compile_timeline
-
-
-def frames(**options):
-    return compile_timeline({"timeline": {"blocks": [{"type": "generator"} | options]}})[0]
-
-
-def lit(frame):
-    return sum(map(sum, frame))
+from .helpers import frames
+from show_helpers import lit
 
 
 @pytest.mark.parametrize("kind", eyes.EYES)
