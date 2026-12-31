@@ -106,7 +106,7 @@ def show_event(event: dict) -> None:
 
 def send(payload: bytes, connection: str, address: str | None) -> None:
     asyncio.run(upload_to_badge(payload, connection, address, show_event))
-    print(f"Uploaded {len(payload)} bytes.")
+    print(f"\rUploaded {len(payload)} bytes.")  # over the last percentage: the badge may drop the link before 100 %
 
 
 # ---------------------------------------------------------------- arguments

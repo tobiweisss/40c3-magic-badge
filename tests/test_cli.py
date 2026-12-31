@@ -124,3 +124,12 @@ def test_after_the_upload(monkeypatch, capsys):
     monkeypatch.setattr(cli, "send", interrupted)
     with pytest.raises(SystemExit, match="Cancelled"):
         cli.main(["text", "HI"])
+
+
+def test_an_upload_that_ends_before_100_percent_ends_its_line(monkeypatch, capsys):
+    async def dropped_after_the_data(payload, connection, address, on_event):
+        on_event(uploader.progress(len(payload) - 64, len(payload), 0))  # the badge has all real data and drops the link
+
+    monkeypatch.setattr(cli, "upload_to_badge", dropped_after_the_data)
+    cli.main(["text", "HI", "-c", "ble"])
+    assert capsys.readouterr().out.split("\n")[-2].split("\r")[-1].startswith("Uploaded ")
