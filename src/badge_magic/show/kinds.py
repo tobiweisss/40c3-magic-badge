@@ -3,7 +3,7 @@ when its seed matters, and how it draws its frames.
 
 A kind's settings are declared in settings.SETTINGS, because they are part of the show file's format (see ADR
 0002). Adding a kind of block takes: its settings there, a Kind here, its place in the block picker and the
-labels of its options in catalogue.py, and its form in the editor's inspector (web/app.js).
+labels of its options in catalogue.py, and its form in the editor's inspector (studio/web/inspector.js).
 
 The inspector's forms are written by hand, not built from the settings: they show settings only when others make
 them matter, change labels and hints with the settings, and have buttons of their own (see ADR 0003). The options

@@ -1,6 +1,6 @@
 /* The pixel editor: draws the picture of the selected block, a frame of a drawing or the start picture of
  * Game of Life, with pen, eraser, line, rectangle, fill and stamps. It changes the picture in place and
- * tells the page through app.pictureChanged(); undo steps, selection and the rest of the page stay in app.js. */
+ * tells the page through app.pictureChanged(); undo steps, selection and the rest of the page stay in the other modules. */
 import * as api from './api.js';
 import {H, W, blank, centerInto, clone, flipH, flipV, floodFill, fromRows, gw, linePoints, patternFromRows, rectPoints} from './model.js';
 
@@ -214,7 +214,7 @@ export const OPS = {
   },
 };
 
-/** Start the editor. `app`: the page's state, the selected block, its undo steps and refreshes (see app.js). */
+/** Start the editor. `app`: the page's state, the selected block, its undo steps and refreshes (see boot() in app.js). */
 export function setupEditor(app) {
   ({state, selBlock, pushUndo, edit, undo, redo, showStatus, drawThumb, stamps: STAMPS, pictureChanged: onChange} = app);
   $$('[data-tool]').forEach(b => b.addEventListener('click', () => setTool(b.dataset.tool)));

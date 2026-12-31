@@ -164,7 +164,21 @@ src/badge_magic/
       editor.js         the pixel editor
       menu.js           right-click menus and the menus of buttons
       thumbs.js         the small animations in the block picker and the ready-made shows
-      app.js            the page: timeline, inspector, preview and upload, and how they work together
+      state.js          the page's state: the show, selection, clipboard, names from the server, saving, undo
+      compile.js        asking the server for the frames, and the memory and frame budget
+      preview.js        the LEDs, the preview of the badge and playback
+      timeline.js       drawing the timeline: blocks, frames, look lanes, playhead, zoom
+      timeline-input.js dragging blocks, their ends, looks and the playhead
+      edit.js           selecting, moving, copying, adding and deleting blocks and looks
+      picker.js         the block picker
+      inspector.js      the settings of the selected block
+      look-panel.js     the settings of the selected look
+      context-menus.js  right-click menus
+      files.js          the File menu: import, export, ready-made shows
+      timing.js         timing the badge's speed
+      keys.js           keyboard shortcuts
+      upload.js         choosing the badge and uploading
+      app.js            what happens after a change, and starting the page
 tests/              uv run pytest
 udev/               USB access on Linux
 docs/               ADRs and the pictures of this README

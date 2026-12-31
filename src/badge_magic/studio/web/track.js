@@ -1,6 +1,6 @@
 /* The geometry of the timeline track: where its frames and blocks are, in pixels from its left side.
  * One layout places the badge messages, the blocks, the frames and the look lanes, so every block encloses
- * its own frames and everything scrolls together. Pure: app.js draws the track from it. */
+ * its own frames and everything scrolls together. Pure: timeline.js draws the track from it. */
 
 export const ZOOMS = [14, 26, 48, 70, 92], NORMAL_ZOOM = 48; // width of a frame; its picture is 4 pixels narrower
 export const WAITING_W = 110, MESSAGE_GAP = 10; // WAITING_W: a block whose frames are not computed yet

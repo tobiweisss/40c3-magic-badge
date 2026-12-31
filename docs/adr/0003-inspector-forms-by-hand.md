@@ -4,5 +4,5 @@ An architecture review proposed building the editor's forms for blocks from the 
 
 ## Consequences
 
-- A new kind of block gets its form in `web/app.js` (`blockFields`).
+- A new kind of block gets its form in `studio/web/inspector.js` (`blockFields`).
 - If a new kind with a simple form comes along, declared forms can be built then, fitted to that kind; Pause, Pong and Snake are the existing kinds that could follow, once the forms can express conditions and hints per choice.
