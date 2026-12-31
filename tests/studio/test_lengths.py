@@ -23,7 +23,7 @@ def length(block: dict) -> int:
 def predict(tmp_path: Path, cases: list[dict]) -> list[dict]:
     info = tmp_path / "info.json"
     info.write_text(json.dumps(catalogue.info()))
-    run = subprocess.run(["node", str(Path(__file__).parent / "js" / "lengths.mjs")], input=json.dumps(cases),
+    run = subprocess.run(["node", str(Path(__file__).parent / "web" / "lengths.mjs")], input=json.dumps(cases),
                          env={"BADGE_INFO": str(info), "PATH": os.environ["PATH"]}, capture_output=True, text=True, timeout=60)  # fmt: skip
     assert run.returncode == 0, run.stderr[:1500].replace("\n", " | ")
     return json.loads(run.stdout)

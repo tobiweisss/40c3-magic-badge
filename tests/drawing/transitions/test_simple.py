@@ -1,4 +1,4 @@
-"""The shapes of a wipe: straight, diagonal, jagged, soft, arrow, chevron and Pac-Man."""
+"""Wipes in every shape (straight, diagonal, jagged, soft, arrow, chevron, Pac-Man) and flashes (drawing/transitions/simple.py)."""
 
 import itertools
 
@@ -6,6 +6,8 @@ import pytest
 from badge_magic.show import settings
 from badge_magic.show import timeline as tl
 from badge_magic.drawing.picture import H, W
+from show_helpers import change, lit
+from show_helpers import picture as text_picture
 
 DARK, FULL = [[0] * W for _ in range(H)], [[1] * W for _ in range(H)]
 SHAPES, FRONTS, _, CLEARANCES = (choices for _, choices in settings.TRANSITION_OPTIONS["wipe"].values())
@@ -127,3 +129,9 @@ def test_a_solid_chevron_is_filled():
     assert len({s[0] for s in spans}) == 1 and len(spans[0]) > len(spans[H // 2]) >= 3
     line = wipe(DARK, DARK, 20, edge="chevron", front="line")[9]
     assert sum(map(sum, line)) < 0.6 * sum(map(sum, f))
+
+
+@pytest.mark.parametrize("flashes", range(1, 6))
+def test_number_of_flashes(flashes):
+    bright = [lit(f) > W * H / 2 for f in change("flash", text_picture("A"), text_picture("B"), 12, flashes=flashes)]
+    assert sum(now and not before for before, now in zip([False, *bright], bright)) == flashes

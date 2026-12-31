@@ -1,7 +1,4 @@
-from unittest import mock
-
 import pytest
-from badge_magic.device import usb
 from badge_magic.show.compile import compile_show
 from badge_magic.device.protocol import FRAME_W, MAX_BYTES, H, Message, W, build_payload
 
@@ -24,20 +21,3 @@ def test_all_44_columns_are_visible():
 @pytest.mark.parametrize("percent, code", [(25, 0x30), (50, 0x20), (75, 0x10), (100, 0x00)])
 def test_brightness(percent, code):
     assert compile_show({"brightness": percent, "timeline": {"blocks": [{"type": "text"}]}}).payload[5] == code
-
-
-def test_usb_upload():
-    endpoint, device = mock.Mock(bEndpointAddress=1), mock.Mock()
-    endpoint.write.side_effect = lambda chunk, timeout: len(chunk)
-    device.is_kernel_driver_active.return_value = True
-    payload, done = bytes(range(64)) * 5, []
-    with (
-        mock.patch("usb.util.find_descriptor", side_effect=[mock.Mock(bInterfaceNumber=0), endpoint]),
-        mock.patch("usb.util.claim_interface"),
-        mock.patch("usb.util.dispose_resources"),
-        mock.patch("time.sleep"),
-    ):
-        usb.upload(payload, device, lambda sent, total: done.append(sent))
-    assert b"".join(c.args[0] for c in endpoint.write.call_args_list) == payload
-    assert done == [64, 128, 192, 256, 320]
-    device.attach_kernel_driver.assert_called_once_with(0)

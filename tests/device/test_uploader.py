@@ -1,7 +1,7 @@
 import asyncio
 
 import pytest
-from badge_magic.device import ble, protocol, uploader
+from badge_magic.device import uploader
 from badge_magic.device.protocol import Message, build_payload
 from badge_magic.device.uploader import Policy, UploadError, upload_to_badge
 
@@ -114,20 +114,3 @@ def test_cancel_frees_the_badge_for_the_next_upload():
         assert not uploader._lock.locked()
 
     asyncio.run(scenario())
-
-
-def test_a_drop_after_all_data_counts_as_success(monkeypatch):
-    real = protocol.data_length(PAYLOAD)
-
-    def dropping_at(byte):
-        async def once(payload, target, progress=None):
-            progress(byte, len(payload))
-            raise RuntimeError("link dropped")
-
-        return once
-
-    monkeypatch.setattr(ble, "_upload_once", dropping_at(real))  # only padding was missing
-    asyncio.run(ble.upload(PAYLOAD, "badge"))
-    monkeypatch.setattr(ble, "_upload_once", dropping_at(real - 16))
-    with pytest.raises(RuntimeError, match="link dropped"):
-        asyncio.run(ble.upload(PAYLOAD, "badge"))

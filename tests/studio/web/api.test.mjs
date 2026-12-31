@@ -1,7 +1,7 @@
 // Tests of the web app's server client (src/badge_magic/studio/web/api.js), against a fake fetch.
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import * as api from '../../src/badge_magic/studio/web/api.js';
+import * as api from '../../../src/badge_magic/studio/web/api.js';
 
 /** Answer every request with `status` and `data`, and remember the requests. */
 function serve(status, data, statusText = '') {

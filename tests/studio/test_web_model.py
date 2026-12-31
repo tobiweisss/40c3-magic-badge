@@ -1,4 +1,4 @@
-"""Runs the tests of the web app's show model (tests/js) with node, against the real catalogue."""
+"""Runs the tests of the web app's show model (tests/studio/web) with node, against the real catalogue."""
 
 import json
 import os
@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 from badge_magic.studio import catalogue
 
-TESTS = Path(__file__).parent / "js"
+TESTS = Path(__file__).parent / "web"
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="needs node")

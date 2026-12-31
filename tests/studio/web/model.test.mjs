@@ -1,9 +1,9 @@
-// Tests of the web app's show model (src/badge_magic/studio/web/model.js). Run by tests/test_web_model.py,
+// Tests of the web app's show model (src/badge_magic/studio/web/model.js). Run by tests/studio/test_web_model.py,
 // which hands over the server's /api/info in the file named by BADGE_INFO.
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {test} from 'node:test';
-import * as M from '../../src/badge_magic/studio/web/model.js';
+import * as M from '../../../src/badge_magic/studio/web/model.js';
 
 const INFO = JSON.parse(readFileSync(process.env.BADGE_INFO, 'utf8'));
 M.init(INFO);

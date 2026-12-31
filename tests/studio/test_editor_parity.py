@@ -29,10 +29,10 @@ BLOCKS = [
 
 
 def editor(tmp_path: Path, rule: str, **ask) -> list:
-    """What a rule of the editor says, see tests/js/editor_rules.mjs."""
+    """What a rule of the editor says, see tests/studio/web/editor_rules.mjs."""
     info = tmp_path / "info.json"
     info.write_text(json.dumps(catalogue.info()))
-    run = subprocess.run(["node", str(Path(__file__).parent / "js" / "editor_rules.mjs")], input=json.dumps({"rule": rule} | ask),
+    run = subprocess.run(["node", str(Path(__file__).parent / "web" / "editor_rules.mjs")], input=json.dumps({"rule": rule} | ask),
                          env={"BADGE_INFO": str(info), "PATH": os.environ["PATH"]}, capture_output=True, text=True, timeout=60)  # fmt: skip
     assert run.returncode == 0, run.stderr[:1500].replace("\n", " | ")
     return json.loads(run.stdout)

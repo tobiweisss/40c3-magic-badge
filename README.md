@@ -122,7 +122,7 @@ uv run badge text "Hello" --dry-run             # preview in the terminal, no up
 
 Contributions and feature requests are welcome: open an [issue](https://github.com/tobiweisss/40c3-magic-badge/issues) with your idea, or a pull request.
 
-- Run the tests with `uv run pytest` (it also runs the JavaScript tests in `tests/js`, if node is installed).
+- Run the tests with `uv run pytest` (it also runs the JavaScript tests in `tests/studio/web`, if node is installed). The tests are laid out like the code in `src/badge_magic`.
 - [CONTEXT.md](CONTEXT.md) explains the words used in the code (block, look lane, playing field, ...), and [docs/adr](docs/adr) the main design decisions.
 - A new effect or transition needs no JavaScript: declare its settings in `show/settings.py`, draw it in a new file in `drawing/effects/` or `drawing/transitions/`, and give its options labels in `studio/catalogue.py`; Badge Studio builds its options from them. A new kind of block is declared in `show/kinds.py`.
 
