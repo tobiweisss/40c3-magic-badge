@@ -18,7 +18,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from . import catalogue
 
 from . import samples
-from ..show import settings
+from ..show import showfile
 
 from ..device import uploader
 from ..device.uploader import UploadError, find_badges, upload_to_badge
@@ -63,9 +63,9 @@ def random_picture(body: dict):
 @app.post("/api/open")
 def open_file(body: dict):
     """A show file as the editor opens it: {"file": its JSON} -> {"version", "ledColor", "show"}, of this format
-    version, with every setting the show leaves out written (see settings.complete)."""
+    version, with every setting the show leaves out written (see showfile.complete)."""
     try:
-        return settings.open_file(body.get("file"))
+        return showfile.open_file(body.get("file"))
     except ValueError as e:
         raise HTTPException(400, str(e)) from e
 

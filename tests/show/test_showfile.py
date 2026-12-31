@@ -1,9 +1,9 @@
 """Show files: their format version, the file that the web app and the command line share, and what a show
-leaves out (showfile.py, settings.complete and settings.open_file)."""
+leaves out (showfile.py)."""
 
 import pytest
 from badge_magic.show import showfile
-from badge_magic.show.settings import complete, open_file
+from badge_magic.show.showfile import complete, open_file
 from badge_magic.show.compile import compile_show
 
 

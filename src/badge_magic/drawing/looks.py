@@ -4,14 +4,27 @@ A look lane is a list of look segments, each from an edge of a block to an edge 
 Animated looks run on smoothly as long as consecutive frames have the same look, also across the loop.
 
 Each lane is declared once, in LANE_KINDS: the look its segments draw, how it is drawn, and whether a transition
-that takes the looks along puts it into its pictures. Its settings are declared in settings.LOOK_SETTINGS.
+that takes the looks along puts it into its pictures. The styles of each lane are named here too (BORDERS, INVERSIONS…);
+the settings of the segments are declared in settings.LOOK_SETTINGS.
 """
 
 from collections.abc import Callable
 from typing import NamedTuple
 
 from .picture import H, W, Grid, Pixels, blank
-from ..show.settings import BORDER_PRESETS, BORDER_SIDES, BORDERS, INVERSIONS, LANES  # noqa: F401  (the vocabulary of looks)
+
+
+# ---------------------------------------------------------------- the look names; settings.LOOK_SETTINGS builds the settings from them
+BORDERS = ("solid", "dashes", "blink")
+# Names for certain moving dashes: their settings are the defaults of a segment with this style.
+BORDER_PRESETS = {
+    "ants": {"border_dash": 2, "border_gap": 2, "border_speed": 1},
+    "chase": {"border_dash": 16, "border_gap": 37, "border_speed": 3.25},
+}
+BORDER_SIDES = ("top", "bottom", "left", "right")  # that solid and blinking borders can have
+BORDER_DIRECTIONS = ("clockwise", "counterclockwise")
+INVERSIONS = ("solid", "blink", "wipe")
+LANES = ("border", "invert", "blink")
 
 
 # ---------------------------------------------------------------- styles

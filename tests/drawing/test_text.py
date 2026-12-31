@@ -2,7 +2,7 @@
 import itertools
 
 import pytest
-from badge_magic.show.settings import BORDERS, INVERSIONS
+from badge_magic.drawing.looks import BORDERS, INVERSIONS
 from badge_magic.show.settings import OUTLINES
 from badge_magic.show import settings
 from badge_magic.drawing.font import FONTS, render_letters

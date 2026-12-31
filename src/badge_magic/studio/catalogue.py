@@ -14,7 +14,8 @@ from ..drawing.patterns import GOSPER_GUN, SCENES, random_start
 from ..drawing.picture import to_rows
 from ..show import showfile
 from ..show.kinds import KINDS
-from ..show.settings import BORDER_DIRECTIONS, BORDER_PRESETS, BORDER_SIDES, BORDERS, INVERSIONS, LANES, look_defaults
+from ..drawing.looks import BORDER_DIRECTIONS, BORDER_PRESETS, BORDER_SIDES, BORDERS, INVERSIONS, LANES
+from ..show.settings import look_defaults
 from ..device.protocol import (
     ANIMATION_FPS, BRIGHTNESS, FRAME_W, H, MAX_ANIMATION_FRAMES, MAX_BYTES, MAX_MESSAGES, W, animation_frames_that_fit,
 )  # fmt: skip

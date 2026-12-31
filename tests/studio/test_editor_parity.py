@@ -16,7 +16,8 @@ from pathlib import Path
 import pytest
 from badge_magic.studio import catalogue
 from badge_magic.drawing.looks import frame_looks, read_lanes
-from badge_magic.show.settings import open_file, parse_looks
+from badge_magic.show.settings import parse_looks
+from badge_magic.show.showfile import open_file
 from badge_magic.show.compile import compile_show
 from golden import SHOWS
 

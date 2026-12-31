@@ -1,7 +1,7 @@
 """Look lanes: where looks are shown, borders, inversion and blinking (looks.py)."""
 
 import pytest
-from badge_magic.show.settings import BORDERS, BORDER_PRESETS
+from badge_magic.drawing.looks import BORDERS, BORDER_PRESETS
 from badge_magic.drawing.picture import H, W
 from show_helpers import (
     block, fall, frames_of, lit, plan, rise, ring, text, whole,

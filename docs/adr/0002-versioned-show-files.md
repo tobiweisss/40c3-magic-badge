@@ -4,7 +4,7 @@ Show files are meant to be exported, shared and imported. Before, the web app wr
 
 - There is one **show file**, `{"version", "ledColor", "show"}`, which the web app saves, imports and exports and the command line plays (`showfile.py`).
 - The **version belongs to the file**, not to the show, so a later format can hold more than one show (e.g. one per badge, `{"version": 2, "shows": [...]}`), reached from version 1 by a migration step. A missing version means 1; a newer one is refused.
-- The server opens every file for the editor (`/api/open`, `settings.open_file`) and writes out every setting the show leaves out with the value a missing setting means; the editor applies its settings for new blocks only to blocks the user adds.
+- The server opens every file for the editor (`/api/open`, `showfile.open_file`) and writes out every setting the show leaves out with the value a missing setting means; the editor applies its settings for new blocks only to blocks the user adds.
 - **Unknown settings are refused**, at every level of the file (a block, a look segment, its ends, the show, the file), naming the block and the key: a typo such as `"hodl"` would otherwise be ignored without a word. The editor writes only the settings a block has (a generator only those of its effect), and no ids of blocks: they name blocks only while the editor runs, and look ends are saved as block numbers. `keep` on look ends is the editor's and is known.
 - Format 1 starts clean: there were no saved files to keep, so the older block types of collapses and rises are no longer read.
 

@@ -6,7 +6,7 @@ import json
 import os
 import sys
 
-from .show import settings
+from .show import settings, showfile
 from .studio import samples
 from .device.protocol import BRIGHTNESS
 from .device.uploader import CONNECTIONS, UploadError, upload_to_badge
@@ -15,7 +15,8 @@ from .drawing.patterns import SCENES, random_start
 from .drawing.picture import Grid, to_rows
 from .drawing.transitions import MATERIALS
 from .show.compile import compile_show
-from .show.settings import BORDER_DIRECTIONS, BORDER_PRESETS, BORDER_SIDES, BORDERS, INVERSIONS, OUTLINES
+from .drawing.looks import BORDER_DIRECTIONS, BORDER_PRESETS, BORDER_SIDES, BORDERS, INVERSIONS
+from .show.settings import OUTLINES
 
 SPEED = {"text": 7, "life": 6}
 BORDER_SETTINGS = ("border_dash", "border_gap", "border_speed", "border_direction", "border_blink", "border_sides")
@@ -62,7 +63,7 @@ def life_show(args) -> dict:
 def file_show(args) -> dict:
     try:
         with open(args.file) as f:
-            return settings.open_file(json.load(f))["show"]  # a show file, e.g. exported from the web app
+            return showfile.open_file(json.load(f))["show"]  # a show file, e.g. exported from the web app
     except (OSError, ValueError) as e:
         raise SystemExit(f"Cannot read {args.file}: {e}")
 

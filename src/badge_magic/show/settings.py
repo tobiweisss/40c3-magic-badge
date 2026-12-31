@@ -13,12 +13,12 @@ Parsing is idempotent: a parsed show parses to itself.
 
 from dataclasses import dataclass
 
-from .showfile import migrate
 from ..device.protocol import BRIGHTNESS
 from ..drawing.font import FONTS
 from ..drawing.games.common import ENDINGS, LOSERS
 from ..drawing.effects import GENERATOR_OPTIONS, GENERATORS
 from ..drawing.glitches import GLITCHES
+from ..drawing.looks import BORDER_DIRECTIONS, BORDER_PRESETS, BORDER_SIDES, BORDERS, INVERSIONS, LANES
 from ..drawing.patterns import SCENES
 from ..drawing.picture import H, W, from_rows
 from ..drawing.transitions import MATERIALS
@@ -337,16 +337,6 @@ def effect_defaults() -> dict[str, dict]:
 
 
 # ---------------------------------------------------------------- the settings of look segments
-BORDERS = ("solid", "dashes", "blink")
-# Names for certain moving dashes: their settings are the defaults of a segment with this style.
-BORDER_PRESETS = {
-    "ants": {"border_dash": 2, "border_gap": 2, "border_speed": 1},
-    "chase": {"border_dash": 16, "border_gap": 37, "border_speed": 3.25},
-}
-BORDER_SIDES = ("top", "bottom", "left", "right")  # that solid and blinking borders can have
-BORDER_DIRECTIONS = ("clockwise", "counterclockwise")
-INVERSIONS = ("solid", "blink", "wipe")
-LANES = ("border", "invert", "blink")
 EDGES = ("start", "end")  # where an end of a look segment is attached to its block
 
 # Lengths in pixels, border_speed in pixels per frame, the rest in frames per blink or sweep. The style of a
@@ -446,55 +436,3 @@ def parse_show(show, empty: bool = False) -> dict:
         "messages": choice(show, "messages", MESSAGES, "auto"),
         "timeline": {"blocks": blocks, "looks": parse_looks(timeline.get("looks"), len(blocks))},
     }
-
-
-# ---------------------------------------------------------------- show files
-_PLAYBACK = {"speed": 4, "brightness": 100, "messages": "auto"}  # what parse_show reads when they are missing
-
-
-def _filled(d: dict, known: dict, given: dict | None = None) -> dict:
-    """d with every setting it leaves out written as the value a missing setting means."""
-    return d | {key: (given or {}).get(key, s.first()) for key, s in known.items() if key not in d}
-
-
-def complete(show) -> dict:
-    """A show with every setting it leaves out written with the value that a missing setting means. It makes the
-    same frames as the show itself, and it plays the same wherever it is opened: the editor fills in nothing on its
-    own. Broken parts are left as they are, for parse_show to name."""
-    if not isinstance(show, dict) or not isinstance(show.get("timeline"), dict):
-        return show
-    timeline = show["timeline"]
-    blocks = timeline.get("blocks")
-    if isinstance(blocks, list):
-        out = []
-        for b in blocks:
-            try:
-                out.append(_filled(b, settings_of(b)) if isinstance(b, dict) and b.get("type") in BLOCK_TYPES else b)
-            except ValueError:  # e.g. an unknown effect: its settings are not known
-                out.append(b)
-        timeline = timeline | {"blocks": out}
-    looks = timeline.get("looks")
-    if isinstance(looks, dict):
-        filled = {}
-        for lane, segments in looks.items():
-            if lane not in LOOK_SETTINGS or not isinstance(segments, list):
-                filled[lane] = segments
-                continue
-            filled[lane] = []
-            for seg in segments:
-                preset = BORDER_PRESETS.get(seg.get("style"), {}) if lane == "border" and isinstance(seg, dict) else {}
-                filled[lane].append(_filled(seg, LOOK_SETTINGS[lane], preset) if isinstance(seg, dict) else seg)
-        timeline = timeline | {"looks": filled}
-    return _filled(show, {}) | {key: show.get(key, value) for key, value in _PLAYBACK.items()} | {"timeline": timeline}
-
-
-def open_file(data) -> dict:
-    """A show file (see showfile.py) as one of this version, {"version", "ledColor", "show"}, with the show
-    completed (see complete()) and checked. ledColor is None if the file has none."""
-    file = migrate(data)
-    only_known(file, ("version", "ledColor", "show"), "entry of the file")
-    show = complete(file["show"])
-    parse_show(show, empty=True)  # what is wrong is named now, not after the editor opened it
-    color = file.get("ledColor")
-    return {"version": file["version"], "ledColor": color if isinstance(color, str) else None, "show": show}
-

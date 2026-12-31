@@ -148,8 +148,8 @@ src/badge_magic/
     games/            Pong and Snake that play themselves, one file each
     effects/          Matrix rain, starfield and fireworks (particles), equalizer, eyes, the Nyan cat, animals
   show/             a show: its file, its settings, and how it becomes frames
-    showfile.py       the show file shared by Badge Studio and the command line, and its format version
-    settings.py       the settings of every block and look, parsing and opening a show
+    showfile.py       the show file shared by Badge Studio and the command line: format version, opening it
+    settings.py       the settings of every block and look, and parsing a show
     kinds.py          every kind of block: its name, which neighbours it takes, when its seed matters, how it draws
     timeline.py       resolves what each block takes from its neighbours: blocks and look lanes -> frames
     compile.py        a show -> frames, badge messages and the exact payload
