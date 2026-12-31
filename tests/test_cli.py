@@ -84,3 +84,43 @@ def test_a_random_start_can_be_repeated(capsys):
     seed = out.split("--seed ")[1].split()[0]
     cli.main(["life", "--seed", seed, "--dry-run"])
     assert capsys.readouterr().out == out
+
+
+def test_blink_makes_the_whole_show_blink(monkeypatch):
+    shown = []
+    real = cli.compile_show
+    monkeypatch.setattr(cli, "compile_show", lambda show: shown.append(real(show)) or shown[-1])
+    cli.main(["text", "HELLO", "-n"])
+    cli.main(["text", "HELLO", "--blink", "4", "-n"])
+    dark = [sum(map(sum, f)) == 0 for f in shown[1].frames]
+    assert not any(sum(map(sum, f)) == 0 for f in shown[0].frames) and any(dark) and not all(dark)
+
+
+def test_the_upload_is_reported(capsys):
+    for event in (uploader.waiting(15, None, 1, 3), uploader.waiting(15, "The link dropped.", 2, 3), uploader.connecting("usb", None),
+                  uploader.connecting("ble", "AA:BB:CC:DD:EE:FF"), uploader.progress(64, 128, 1), uploader.progress(128, 128, 0)):  # fmt: skip
+        cli.show_event(event)
+    out = capsys.readouterr().out
+    assert out.count("Looking for the badge over Bluetooth for 15 s") == 2 and "The link dropped. (attempt 2 of 3)" in out
+    assert "Uploading over USB" in out and "Uploading to the badge at AA:BB:CC:DD:EE:FF" in out
+    assert "\r50 %" in out and out.endswith("\r100 %\n")
+
+
+@pytest.mark.parametrize("args, error", [(["--blink", "99"], "must be between 2 and 60"), (["--border-sides", "top,middle"], "unknown side 'middle'")])
+def test_wrong_arguments_are_explained(args, error, capsys):
+    with pytest.raises(SystemExit):
+        cli.main(["text", "HI", *args, "-n"])
+    assert error in capsys.readouterr().err
+
+
+def test_after_the_upload(monkeypatch, capsys):
+    monkeypatch.setattr(cli, "send", lambda payload, connection, address: None)
+    cli.main(["life", "--seed", "1", "-F", "100"])  # more than one badge message
+    assert "Press the badge button until it shows M1-8" in capsys.readouterr().out
+
+    def interrupted(payload, connection, address):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(cli, "send", interrupted)
+    with pytest.raises(SystemExit, match="Cancelled"):
+        cli.main(["text", "HI"])

@@ -114,3 +114,11 @@ def test_cancel_frees_the_badge_for_the_next_upload():
         assert not uploader._lock.locked()
 
     asyncio.run(scenario())
+
+
+def test_a_usb_search_that_fails_means_no_badge_on_usb(monkeypatch):
+    def broken():
+        raise OSError("libusb is missing")
+
+    monkeypatch.setattr(uploader.usb, "find", broken)
+    assert asyncio.run(uploader.UsbTransport().find()) is None

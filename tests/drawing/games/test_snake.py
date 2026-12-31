@@ -1,6 +1,7 @@
 """Snake: it eats, grows and does not crash by itself, until it should (drawing/games/snake.py)."""
 
 import random
+from collections import deque
 
 from badge_magic.drawing.games import snake
 from badge_magic.drawing.games.common import MIN_BLINK
@@ -80,3 +81,13 @@ def test_the_snake_does_not_always_turn_the_same_way():
         game.food = (x + 5, y + 3)
         first_moves.add(game.choose())
     assert first_moves == {(1, 0), (0, 1)}
+
+
+def test_a_trapped_snake_takes_the_move_with_the_most_room():
+    # ....H.   It can reach neither food (there is none) nor its tail T, which is shut in by its body #.
+    # ....##   To the right is room for one move, to the left for many: it turns left, the way with the most room.
+    # ....##
+    # ....#T
+    game = snake._Snake(6, 4, 2, random.Random(0))
+    game.body, game.heading, game.food = deque([(4, 0), (4, 1), (5, 1), (5, 2), (4, 2), (4, 3), (5, 3)]), (0, -1), None
+    assert game.choose() == (-1, 0)

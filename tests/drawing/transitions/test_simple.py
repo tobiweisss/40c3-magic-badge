@@ -135,3 +135,13 @@ def test_a_solid_chevron_is_filled():
 def test_number_of_flashes(flashes):
     bright = [lit(f) > W * H / 2 for f in change("flash", text_picture("A"), text_picture("B"), 12, flashes=flashes)]
     assert sum(now and not before for before, now in zip([False, *bright], bright)) == flashes
+
+
+@pytest.mark.parametrize("direction", ["up", "down"])
+def test_push_up_and_down_slides_both_pictures_whole(direction):
+    a, b = text_picture("A"), text_picture("B")
+    both = a + b if direction == "up" else b + a
+    offsets = []
+    for frame in change("push", a, b, 12, direction=direction):
+        offsets.append(next(k for k in range(H + 1) if both[k : k + H] == frame))  # a window onto the two pictures
+    assert offsets == sorted(offsets, reverse=direction == "down") and offsets[-1] == (H if direction == "up" else 0)

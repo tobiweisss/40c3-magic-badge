@@ -21,3 +21,13 @@ def test_all_44_columns_are_visible():
 @pytest.mark.parametrize("percent, code", [(25, 0x30), (50, 0x20), (75, 0x10), (100, 0x00)])
 def test_brightness(percent, code):
     assert compile_show({"brightness": percent, "timeline": {"blocks": [{"type": "text"}]}}).payload[5] == code
+
+
+@pytest.mark.parametrize(
+    "messages, error",
+    [([], "need 1..8 messages"), ([Message(bytes(H))] * 9, "need 1..8 messages"), ([Message(bytes(H), speed=0)], "speed must be 1..8"),
+     ([Message(bytes(H), speed=9)], "speed must be 1..8"), ([Message(bytes(MAX_BYTES))], f"exceeds {MAX_BYTES} B")],
+)  # fmt: skip
+def test_payloads_the_badge_cannot_take_are_refused(messages, error):
+    with pytest.raises(ValueError, match=error):
+        build_payload(messages)
