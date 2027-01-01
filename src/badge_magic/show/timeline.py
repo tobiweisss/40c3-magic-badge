@@ -49,7 +49,8 @@ A "seed" decides everything random in a block; the same seed always makes the sa
 or any other text.
 
 A "pong" or "snake" block is a game that plays itself (see drawing/games/). With "ending": "fails" the player
-fails at the end of the block. A "generator" block makes Matrix rain, a starfield, fireworks, an
+fails at the end of the block. "breakout", "tetris" and "dino" are games, too; "sorting" and "maze" show algorithms at
+work. They last exactly "length" frames. A "generator" block makes Matrix rain, a starfield, fireworks, an
 equalizer, eyes or animals that loop without a jump (see drawing/effects/).
 
 A show is a timeline plus playback settings; compile.py turns it into badge messages.

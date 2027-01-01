@@ -7,7 +7,8 @@ labels of its options in catalogue.py, and its form in the editor's inspector (s
 
 The inspector's forms are written by hand, not built from the settings: they show settings only when others make
 them matter, change labels and hints with the settings, and have buttons of their own (see ADR 0003). The options
-of effects and transitions are built from their settings, so a new effect or transition needs no form.
+of effects, transitions and the simulations in settings.SIMULATION_OPTIONS are built from their settings, so a new
+one needs no form.
 
 Rules such as "takes the previous block's end" are given as cases: the rule holds for a block if all settings of
 one of the cases are as there. ALWAYS holds for every block of the kind; no cases: for none. The editor reads the
@@ -18,9 +19,9 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 from .settings import CHANGES, SETTINGS
-from ..drawing import effects, text, transitions
+from ..drawing import effects, maze, sorting, text, transitions
 from ..drawing.effects import GENERATORS
-from ..drawing.games import pong, snake
+from ..drawing.games import breakout, dino, pong, snake, tetris
 from ..drawing.patterns import life_frames
 from ..drawing.picture import Grid, blank, from_rows
 
@@ -73,6 +74,18 @@ CONTENT = {
     "snake": Kind("Snake", "A snake that hunts for food by itself.",
                   lambda b, a, z, margin: snake.frames(b, b["length"], b["every"], margin, start_length=b["start_length"]),
                   random=ALWAYS, own_seed=True),
+    "breakout": Kind("Breakout", "A ball breaks the picture before, a text or a wall, pixel by pixel.",
+                     lambda b, a, z, margin: breakout.frames(b, margin, a),
+                     previous=({"bricks": "previous"},), random=ALWAYS, own_seed=True),
+    "tetris": Kind("Tetris", "Plays by itself on a board that lies on its side.",
+                   lambda b, a, z, margin: tetris.frames(b, margin), random=ALWAYS, own_seed=True),
+    "dino": Kind("Dino run", "The dinosaur of the offline browser jumps over cacti and ducks under birds.",
+                 lambda b, a, z, margin: dino.frames(b, margin), random=ALWAYS, own_seed=True),
+    "sorting": Kind("Sorting", "Bars get sorted, by quicksort, heapsort, bubble sort and others.",
+                    lambda b, a, z, margin: sorting.frames(b, margin),
+                    random=({"order": "random"}, {"order": "nearly"}), own_seed=True),
+    "maze": Kind("Maze", "A maze builds itself, then the way through is found.",
+                 lambda b, a, z, margin: maze.frames(b, margin), random=ALWAYS, own_seed=True),
     "generator": Kind("Effect", "Matrix rain, fireworks, eyes, animals and more.",
                       lambda b, a, z, margin: effects.generate(b, b["length"], margin),
                       random=(*({"effect": effect} for effect in GENERATORS if effect != "animals"), {"effect": "animals", "scenery": "on"}),

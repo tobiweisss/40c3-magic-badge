@@ -33,6 +33,7 @@ def test_a_rule_holds_if_one_of_its_cases_does():
     ({"type": "wipe"}, (True, True)), ({"type": "grains"}, (True, False)), ({"type": "grains", "way": "rises"}, (False, True)),
     ({"type": "hold"}, (True, False)), ({"type": "hold", "show": "next"}, (False, True)),
     ({"type": "life", "start": "previous"}, (True, False)), ({"type": "life"}, (False, False)), ({"type": "text"}, (False, False)),
+    ({"type": "breakout"}, (True, False)), ({"type": "breakout", "bricks": "wall"}, (False, False)), ({"type": "maze"}, (False, False)),
 ])  # fmt: skip
 def test_which_neighbours_a_block_takes(block, takes):
     assert needs(settings.parse_block(block)) == takes

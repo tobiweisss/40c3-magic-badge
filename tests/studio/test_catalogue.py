@@ -31,7 +31,7 @@ def test_the_picker_has_three_groups_with_one_color_each():
     names = {title: [entry["name"] for entry in entries] for title, entries in picker.items()}
     assert names == {
         "Content": ["Drawing", "Text", "Matrix rain", "Fireworks", "Starfield", "Equalizer", "Eyes", "Nyan cat", "Animals"],
-        "Simulations": ["Game of Life", "Pong", "Snake", "Sand and snow"],
+        "Simulations": ["Game of Life", "Pong", "Snake", "Breakout", "Tetris", "Dino run", "Sorting", "Maze", "Sand and snow"],
         "Between blocks": ["Transition", "Pause"],
     }
     colors = [{entry["color"] for entry in entries} for entries in picker.values()]
@@ -49,11 +49,11 @@ def test_every_entry_of_the_picker_makes_a_block():
 
 
 def _matters(kind, key, chosen):
-    """Whether the editor shows a setting of a transition."""
+    """Whether the editor shows a setting of a transition or simulation."""
     return any(when.items() <= chosen.items() for when in catalogue.OPTION_WHEN.get(kind, {}).get(key, [{}]))
 
 
-@pytest.mark.parametrize("kind", catalogue.OPTION_WHEN)
+@pytest.mark.parametrize("kind", [k for k in catalogue.OPTION_WHEN if k in settings.TRANSITIONS])
 def test_the_editor_hides_settings_that_do_nothing(kind):
     options = settings.TRANSITION_OPTIONS[kind]
     a, b = (compile_show({"timeline": {"blocks": [{"type": "text", "text": t}]}}).frames[0] for t in ("HELLO", "BADGE"))
@@ -66,6 +66,21 @@ def test_the_editor_hides_settings_that_do_nothing(kind):
             assert (len(looks) > 1) == _matters(kind, key, chosen), (key, values)
 
 
+@pytest.mark.parametrize("kind", settings.SIMULATION_OPTIONS)
+def test_the_editor_hides_settings_of_simulations_that_do_nothing(kind):
+    options = settings.SIMULATION_OPTIONS[kind]
+    choices = {key: values for key, (_, values) in options.items()} | ({"text": ("AB", "XY")} if kind == "breakout" else {})
+    deciding = sorted({k for cases in catalogue.OPTION_WHEN.get(kind, {}).values() for when in cases for k in when})
+    for values in itertools.product(*(choices[key] for key in deciding)):
+        chosen = {k: default for k, (default, _) in options.items()} | dict(zip(deciding, values))
+        for key in choices.keys() - set(deciding):
+            blocks = [{"type": kind, "seed": "3", "text": "HELLO"} | chosen | {key: v} for v in choices[key]]
+            known = settings.SETTINGS[kind].keys() | {"type"}
+            looks = {str(compile_show({"timeline": {"blocks": [{"type": "text", "text": "HELLO"}, {k: v for k, v in b.items() if k in known}]}}).frames)
+                     for b in blocks}  # fmt: skip
+            assert (len(looks) > 1) == _matters(kind, key, chosen), (key, chosen)
+
+
 def _variants(kind):
     """The settings of a block type that could decide whether it is random, each changed alone."""
     if kind == "text":
@@ -74,6 +89,8 @@ def _variants(kind):
         options = {"effect": GENERATORS, "scenery": ("off",)}
     elif kind in ("pong", "snake"):
         options = {"ending": ENDINGS}
+    elif kind in settings.SIMULATION_OPTIONS:
+        options = {key: choices for key, (_, choices) in settings.SIMULATION_OPTIONS[kind].items()}
     else:
         options = {key: choices for key, (_, choices) in settings.TRANSITION_OPTIONS.get(kind, {}).items()}
     alone = {"effect": "animals"} if kind == "generator" else {}
@@ -130,7 +147,7 @@ def test_stamps_are_rectangles():
 
 def test_page_knows_what_the_blocks_take_from_their_neighbours():
     for kind in settings.BLOCK_TYPES:
-        for chosen in ({}, {"way": "falls"}, {"way": "rises"}, {"show": "previous"}, {"show": "next"}, {"start": "previous"}, {"start": "own"}):
+        for chosen in ({}, {"way": "falls"}, {"way": "rises"}, {"show": "previous"}, {"show": "next"}, {"start": "previous"}, {"start": "own"}, {"bricks": "text"}):
             block = catalogue.BLOCK_DEFAULTS[kind] | {"type": kind} | chosen
             told = tuple(
                 any(all(block.get(k) == v for k, v in case.items()) for case in catalogue.NEEDS_WHEN[side].get(kind, []))

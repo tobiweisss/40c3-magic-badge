@@ -7,7 +7,7 @@ from ..drawing.patterns import GOSPER_GUN, SCENES
 from ..drawing.picture import H, W, Grid, from_rows, to_rows
 from ..show.compile import compile_show
 from ..show.showfile import complete
-from ..show.settings import CHANGES
+from ..show.settings import CHANGES, SIMULATION_OPTIONS
 
 
 def _text(text: str, **settings) -> dict:
@@ -87,7 +87,8 @@ PREVIEW_TRANSITIONS = [
     {"type": "wipe", "edge": "pacman", "frames": 16, "direction": "right"}, {"type": "push", "frames": 6}, {"type": "glitch", "frames": 8, "seed": "1"},
 ]  # fmt: skip
 # Settings that show at a glance what a block can do.
-PREVIEW_SETTINGS = {"text": {"motion": "jump", "hold": 4}, "snake": {"length": 40}, "pong": {"length": 40}, "hold": {"frames": 1}}
+PREVIEW_SETTINGS = {"text": {"motion": "jump", "hold": 4}, "snake": {"length": 40}, "pong": {"length": 40}, "hold": {"frames": 1},
+                    **{kind: {"length": 48} for kind in SIMULATION_OPTIONS}}
 
 
 def _frames(*blocks: dict) -> list[Grid]:

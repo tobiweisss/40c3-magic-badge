@@ -83,3 +83,9 @@ def hop(step: float, duration: float, height: int) -> int:
     """Height above the ground of something that started to hop `step` frames ago."""
     u = step / duration
     return round(4 * height * u * (1 - u)) if 0 < u < 1 else 0
+
+
+def sampled(states: list, n: int) -> list:
+    """`n` of the states of something that was computed step by step, evenly spread, with the first and the last one.
+    With fewer states than that, some are repeated."""
+    return [states[round(k * (len(states) - 1) / max(1, n - 1))] for k in range(n)] if n > 1 else states[-1:] * n

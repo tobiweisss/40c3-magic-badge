@@ -95,7 +95,7 @@ export const blockName = b => {
   const label = key => INFO.transitionOptionLabels[key][1][b[key]];
   return `${label('way')}: ${label('material')}`;
 };
-/** Whether a setting of a transition does something, given the other ones. */
+/** Whether a setting of a transition or simulation does something, given the other ones. */
 export const optionMatters = (b, key) => isCase(INFO.optionWhen[b.type]?.[key] || [{}], b);
 
 export function newBlock(type, settings = {}) {
@@ -313,6 +313,7 @@ export function conflictFixes(blocks, i) {
     if (b.type === 'grains') change(k, {way: side === 'previous' ? 'rises' : 'falls'}, `Let block ${k + 1} ${side === 'previous' ? 'rise' : 'collapse'} instead`);
     if (b.type === 'hold') change(k, {show: side === 'previous' ? 'next' : 'previous'}, `Let the pause (block ${k + 1}) show the block ${side === 'previous' ? 'after' : 'before'}`);
     if (b.type === 'life') change(k, {start: 'squadron'}, `Let block ${k + 1} (Game of Life) start with gliders`);
+    if (b.type === 'breakout') change(k, {bricks: 'wall'}, `Let block ${k + 1} (Breakout) break a wall`);
   }
   out.push({label: n === 1 ? 'Add a text' : `Put a text between block ${i + 1} and block ${j + 1}`, insert: i + 1});
   if (n > 1) for (const k of [j, i]) out.push({label: `Delete ${name(k)}`, remove: k});

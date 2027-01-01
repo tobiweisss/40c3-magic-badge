@@ -35,7 +35,8 @@ export function scheduleCompile(delay = 120) {
     const finish = () => {
       rebuildPlaylist();
       renderTimeline(); updateLength(); updateMemory(); updatePreviewInfo();
-      if (state.sel.kind === 'block' && blockSpan(state.sel.index)?.issue !== undefined) renderInspector(); // show the problem
+      const issue = blockSpan(state.sel.index)?.issue;
+      if (state.sel.kind === 'block' && (issue || $('#selBody [data-issue]'))) renderInspector(); // show the problem, or that it is gone
       pv.lastKey = '';
       pending.waiting.splice(0).forEach(done => done());
     };
