@@ -6,3 +6,4 @@ An architecture review proposed building the editor's forms for blocks from the 
 
 - A new kind of block gets its form in `studio/web/inspector.js` (`blockFields`).
 - If a new kind with a simple form comes along, declared forms can be built then, fitted to that kind; Pause, Pong and Snake are the existing kinds that could follow, once the forms can express conditions and hints per choice.
+- This happened for the simulations whose settings are all choices, whole numbers or switches (Breakout, Tetris, Dino run, Sorting, Maze): they declare them as `OPTIONS`, like effects and transitions, the catalogue has their labels, hints and conditions, and `simulationFields` builds one form for all of them. Pong, Snake and Game of Life keep their forms.

@@ -38,6 +38,7 @@ export function blockLabel(b) {
   if (b.type === 'text') return `“${b.text || ' '}”`;
   if (b.type === 'hold') return `Pause (${b.show === 'next' ? 'next start' : 'previous end'})`;
   if (b.type === 'life') return SCENE_FRAMES[b.start] ? LIFE_STARTS[b.start] : `Life${b.start === 'previous' ? ' (goes on)' : ''}`;
+  if (b.type === 'sorting') return INFO.simulationOptionLabels.sorting.algorithm[1][b.algorithm].replace(/ \(.*/, '');
   if (b.effect === 'eyes' && b.type === 'generator') return `Eyes: ${INFO.generatorOptionLabels.eyes[1][b.eyes]}`;
   if (b.effect === 'animals' && b.type === 'generator') return INFO.generatorOptionLabels.animal[1][b.animal];
   return blockName(b);

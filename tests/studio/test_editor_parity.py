@@ -77,6 +77,7 @@ KINDS = [
     {"type": "hold", "show": "next", "frames": 2},
     {"type": "life", "start": "previous", "generations": 3},
     {"type": "life", "start": "squadron", "generations": 3},
+    {"type": "breakout", "bricks": "previous", "length": 20},
 ]
 
 

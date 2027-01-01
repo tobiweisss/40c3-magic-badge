@@ -14,7 +14,9 @@ Parsing is idempotent: a parsed show parses to itself.
 from dataclasses import dataclass
 
 from ..device.protocol import BRIGHTNESS
+from ..drawing import maze, sorting
 from ..drawing.font import FONTS
+from ..drawing.games import breakout, dino, tetris
 from ..drawing.games.common import ENDINGS, LOSERS
 from ..drawing.effects import GENERATOR_OPTIONS, GENERATORS
 from ..drawing.glitches import GLITCHES
@@ -39,8 +41,13 @@ RANGES = {
     "density": (0.05, 0.8),  # share of living cells of a random start picture
 }  # fmt: skip
 
-GAMES = ("pong", "snake")
-MADE = (*GAMES, "generator")  # blocks that make their frames by themselves from a few settings
+# Settings of simulations, apart from length, seed, margin and the text of Breakout, by type: name -> (default, choices), or
+# for a whole number name -> (default, (lowest, highest)), or for a switch name -> (default, (False, True))
+SIMULATION_OPTIONS = {
+    "breakout": breakout.OPTIONS, "tetris": tetris.OPTIONS, "dino": dino.OPTIONS, "sorting": sorting.OPTIONS, "maze": maze.OPTIONS,
+}  # fmt: skip
+RANGES |= {key: span for options in SIMULATION_OPTIONS.values() for key, (default, span) in options.items() if type(default) is int}
+MADE = ("pong", "snake", *SIMULATION_OPTIONS, "generator")  # blocks that make their frames by themselves from a few settings
 CONTENT_TYPES = ("text", "drawing", "life", "hold", *MADE)
 SIDES = ("left", "right")  # where a text comes from
 OUTLINES = ("solid", "ants", "blink")  # of the letters of a text (see looks.outline)
@@ -265,8 +272,12 @@ class Sides:
         return list(BORDER_SIDES)
 
 
-def _options(known: dict[str, tuple[str, tuple[str, ...]]]) -> dict[str, Choice]:
-    return {key: Choice(choices, default) for key, (default, choices) in known.items()}
+def _options(known: dict[str, tuple]) -> dict[str, Choice | Number | Flag]:
+    """The settings that a module declares: numbers have a range in RANGES."""
+    def setting(key: str, default, choices: tuple) -> Choice | Number | Flag:
+        return Flag(default) if isinstance(default, bool) else Number(default, key) if isinstance(default, int) else Choice(choices, default)
+
+    return {key: setting(key, *option) for key, option in known.items()}
 
 
 # ---------------------------------------------------------------- the settings of every kind of block
@@ -304,6 +315,9 @@ SETTINGS: dict[str, dict] = {
     # and the settings of its effect: GENERATOR_OPTIONS
     "generator": {"effect": Choice(GENERATORS, "matrix"), "length": Number(40, "length"), "seed": Seed(), **_FIELD},
 } | {
+    kind: {"length": Number(60, "length"), **_options(options), "seed": Seed(), **_FIELD}
+    for kind, options in SIMULATION_OPTIONS.items()
+} | {
     kind: {
         "frames": Number(DEFAULT_TRANSITION_FRAMES[kind], "transition_frames"), "direction": Choice(DIRECTIONS, "left"),
         "seed": Seed(new=1), **(_FIELD if kind in IN_FIELD else {}), "take_looks": Flag(False),
@@ -311,6 +325,7 @@ SETTINGS: dict[str, dict] = {
     }
     for kind in TRANSITIONS
 }  # fmt: skip
+SETTINGS["breakout"]["text"] = Text("", new="HELLO")  # the bricks, with "bricks": "text"
 EFFECT_SETTINGS = {effect: _options(options) for effect, options in GENERATOR_OPTIONS.items()}
 # Numbers that are chosen automatically unless they are set; the editor writes "" for them.
 AUTO_NUMBERS = sorted({key for known in SETTINGS.values() for key, s in known.items() if isinstance(s, Number) and s.default is None})

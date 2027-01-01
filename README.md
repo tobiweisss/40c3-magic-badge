@@ -66,6 +66,11 @@ You build one **show**: a row of **blocks** on a timeline, with **look lanes** b
 | **Drawing** | Your own frames, drawn pixel by pixel, with lines, rectangles, fill, stamps and text. |
 | **Game of Life** | From your own or a random start picture, from the last picture of the block before, or one of three streams of gliders. Several generations per frame, or backwards. |
 | **Pong and Snake** | Games that play themselves. Optionally a player fails shortly before the end of the block, and the loser blinks. |
+| **Breakout** | The ball eats the picture before pixel by pixel, or a text, or a wall, and is done just when the block ends. Or the paddle misses it. |
+| **Tetris** | For a badge that is held upright: the board lies on its side. An endless game that loops, one that is won (from an empty board to an empty board), or one that is lost (the pieces pile up to the top). At the top you see the next piece. |
+| **Dino run** | The dinosaur of the offline browser jumps over cacti and ducks under birds, in a seamless loop or until it runs into one. |
+| **Sorting** | Bars that get sorted by one of eight algorithms, from quicksort to bubble sort. |
+| **Maze** | A maze that builds itself in front of your eyes, and then somebody finds the way through. Either the walls are lit or the ways. |
 | **Effects** | Matrix rain, fireworks, a starfield, an equalizer, eyes that look around and blink, a Nyan cat and other animals that cross the display. Each loops without a jump. |
 | **Sand and snow** | The picture before collapses into a pile, or the next picture rises from its pile. Fast sand, slow sand or snow, with wind if you like. |
 | **Transitions** | Wipe, push, dissolve, morph, juggle (the pixels hop to their new places), blinds, iris, flash, glitch, or letter rain. Most have settings, e.g. the edge of a wipe: straight, jagged, soft, an arrow, or Pac-Man, who eats the old picture. |
@@ -73,7 +78,7 @@ You build one **show**: a row of **blocks** on a timeline, with **look lanes** b
 
 Transitions, sand and snow take their pictures from the blocks next to them (the marks < and > on a block show which), so they can follow each other directly: text, sand collapse, juggle, sand rise and back to the text needs no pauses in between.
 
-Texts, games and effects can keep up to 3 pixels away from the edge (the **playing field**), for example to leave room for a border. Whatever is random in a block is decided by its **seed**: the same seed and settings always give the same animation, and *Shuffle* takes a new one.
+Texts, simulations and effects can keep up to 3 pixels away from the edge (the **playing field**), for example to leave room for a border. Whatever is random in a block is decided by its **seed**: the same seed and settings always give the same animation, and *Shuffle* takes a new one.
 
 ### Look lanes
 
@@ -124,7 +129,7 @@ Contributions and feature requests are welcome: open an [issue](https://github.c
 
 - Run the tests with `uv run pytest` (it also runs the JavaScript tests in `tests/studio/web`, if node is installed). The tests are laid out like the code in `src/badge_magic`.
 - [CONTEXT.md](CONTEXT.md) explains the words used in the code (block, look lane, playing field, ...), and [docs/adr](docs/adr) the main design decisions.
-- A new effect or transition needs no JavaScript: declare its settings in `show/settings.py`, draw it in a new file in `drawing/effects/` or `drawing/transitions/`, and give its options labels in `studio/catalogue.py`; Badge Studio builds its options from them. A new kind of block is declared in `show/kinds.py`.
+- A new effect or transition needs no JavaScript: declare its settings in `show/settings.py`, draw it in a new file in `drawing/effects/` or `drawing/transitions/`, and give its options labels in `studio/catalogue.py`; Badge Studio builds its options from them. The same goes for a simulation whose settings are all choices, whole numbers or switches. Every kind of block is declared in `show/kinds.py`.
 
 <details>
 <summary><b>Project layout</b></summary>
@@ -145,7 +150,9 @@ src/badge_magic/
     glitches.py       glitching texts and the glitch transition
     looks.py          look lanes: border, inversion, blink, and a text's outline
     patterns.py       Game of Life, glider scenes
-    games/            Pong and Snake that play themselves, one file each
+    sorting.py        sorting algorithms at work
+    maze.py           a maze that builds itself and is solved
+    games/            games that play themselves, one file each: Pong, Snake, Breakout, Tetris, the dinosaur
     effects/          Matrix rain, starfield and fireworks (particles), equalizer, eyes, the Nyan cat, animals
   show/             a show: its file, its settings, and how it becomes frames
     showfile.py       the show file shared by Badge Studio and the command line: format version, opening it

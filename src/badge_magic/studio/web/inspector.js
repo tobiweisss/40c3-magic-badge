@@ -55,6 +55,19 @@ function secondTextFields(c) {
   return pick + framesField('Swap every', 'swap', c.swap) + (['scroll_in', 'typewriter', 'run'].includes(c.motion) ? `<p class="hint">${TURNS_HINT}</p>` : '');
 }
 
+/** The form of a simulation that declares its settings: built from them, those that do something now. A number has its
+    unit where a choice has the names of the choices, and a switch is a check box. */
+function simulationFields(b) {
+  const labels = INFO.simulationOptionLabels[b.type], hints = INFO.simulationHints[b.type];
+  const control = (key, [label, names]) => (typeof b[key] === 'boolean' ? checkField(key, b[key], label)
+    : typeof names === 'string' ? numberField(label, key, b[key], names) : selectField(label, key, names, b[key]));
+  const pick = key => (optionMatters(b, key) ? control(key, labels[key])
+    + (key === 'bricks' && optionMatters(b, 'text') ? textField(b, INFO.maxText) : '') : '');
+  const keys = Object.keys(INFO.simulationOptions[b.type]), hint = `<p class="hint">${hints[b.ending] ?? hints}</p>`;
+  const settings = [...keys.filter(key => key !== 'ending').map(pick), seedField(b)], name = BLOCK_INFO[b.type].name;
+  return 'ending' in b ? group(name, ...settings) + group('Course', pick('ending'), hint) : group(name, ...settings, hint);
+}
+
 function blockFields(b) {
   if (b.type === 'text') {
     const scrolls = b.motion.startsWith('scroll');
@@ -95,6 +108,7 @@ function blockFields(b) {
           : pong ? 'The rally goes on forever and the block loops without a jump. Its length is rounded to whole rounds of the ball (there and back).'
           : 'The game simply stops when the block is over. A snake that gets stuck starts again.'}</p>`);
   }
+  if (INFO.simulationOptions[b.type]) return simulationFields(b);
   if (b.type === 'generator') {
     const settings = Object.entries(INFO.generatorOptions[b.effect]).map(([k, [standard]]) => {
       const [label, names] = INFO.generatorOptionLabels[k];
@@ -201,7 +215,7 @@ let offered = [];
 function issueBox(seg, i) {
   const all = conflicts(blocks()), k = seg.issue === 'next' ? i : (i - 1 + blocks().length) % blocks().length;
   offered = all.length ? circleFixes(all.includes(k) ? k : all[0]) : [];
-  return `<div class="info-box warn"><p>${issueText(seg)}</p>${offered.map((fix, f) => `<button class="ghost small" data-fix="${f}">${esc(fix.label)}</button>`).join('')}</div>`;
+  return `<div class="info-box warn" data-issue><p>${issueText(seg)}</p>${offered.map((fix, f) => `<button class="ghost small" data-fix="${f}">${esc(fix.label)}</button>`).join('')}</div>`;
 }
 export function renderInspector() {
   if (postponed(renderInspector)) return;

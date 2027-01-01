@@ -59,8 +59,8 @@ _Avoid_: Hold (the name in the data), still
 The group of blocks that lead from one block to another: transitions and pauses. The block picker has three groups, each with one color; the other two are **content** (texts, drawings, effects, eyes, animals) and **simulations**.
 
 **Simulation**:
-A block that computes its pictures step by step from rules: Game of Life, Pong, Snake, and sand and snow.
-_Avoid_: Game (only Pong and Snake are games)
+A block that computes its pictures step by step from rules: Game of Life, the games that play themselves (Pong, Snake, Breakout, Tetris, Dino run), sorting, the maze, and sand and snow.
+_Avoid_: Game (only some of them are games)
 
 **Seed**:
 A number or text that decides everything random in a block. The same seed and settings always give the same frames.

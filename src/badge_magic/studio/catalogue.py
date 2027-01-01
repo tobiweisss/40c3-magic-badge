@@ -21,7 +21,7 @@ from ..device.protocol import (
 )  # fmt: skip
 from ..show.settings import (
     BLOCK_TYPES, CHANGES, OUTLINES, LIFE_STARTS, MAX_BLOCKS, MAX_TEXT, RANGES, SECOND_TEXTS, TEXT_MOTIONS,
-    TEXT_OPTIONS, TRANSITION_OPTIONS, TRANSITIONS, AUTO_NUMBERS, editor_defaults, effect_defaults,
+    SIMULATION_OPTIONS, TEXT_OPTIONS, TRANSITION_OPTIONS, TRANSITIONS, AUTO_NUMBERS, editor_defaults, effect_defaults,
 )  # fmt: skip
 from ..drawing.transitions import MATERIALS
 
@@ -61,7 +61,8 @@ PICKER = [
     ("Content", [("drawing", {}), ("text", {}),
                  *(("generator", {"effect": effect}) for effect in ("matrix", "fireworks", "starfield", "equalizer", "eyes")),
                  ("generator", {"effect": "nyan", "path": "stays"}), ("generator", {"effect": "animals"})]),
-    ("Simulations", [("life", {}), ("pong", {}), ("snake", {}), ("grains", {})]),
+    ("Simulations", [("life", {}), ("pong", {}), ("snake", {}), ("breakout", {}), ("tetris", {}), ("dino", {}),
+                     ("sorting", {}), ("maze", {}), ("grains", {})]),
     ("Between blocks", [("wipe", {}), ("hold", {})]),
 ]  # fmt: skip
 ANY_TRANSITION = ("Transition", "Leads from the block before into the one after. Choose afterwards how: wipe, push, morph, juggle and more.")
@@ -111,7 +112,7 @@ TRANSITION_OPTION_LABELS = {
     "stays": ("Puddle", {"little": "Small", "medium": "Medium", "all": "Everything stays"}),
 }  # fmt: skip
 _DRAWN = ("straight", "diagonal", "jagged", "arrow", "chevron")  # shapes of a wipe whose edge can be drawn
-# When a setting of a transition does something, if not always: if all settings of one of the cases are as here.
+# When a setting of a transition or simulation does something, if not always: if all settings of one of the cases are as here.
 OPTION_WHEN = {
     "wipe": {
         "front": [{"edge": edge} for edge in _DRAWN],
@@ -120,6 +121,15 @@ OPTION_WHEN = {
     },
     "grains": {"start": [{"material": "sand_slow"}, {"material": "snow"}], "stays": [{"material": "snow"}]},
     "rain": {"bounces": [{"by": "letters"}]},
+    "breakout": {
+        "text": [{"bricks": "text"}],
+        "hits": [{"bricks": "previous"}, {"bricks": "text"}],  # a wall breaks brick by brick
+    },
+    "tetris": {
+        "filled": [{"ending": "plays_on"}],
+        "inverted": [{"panel": panel} for panel in ("rounded", "frame", "box")],
+        "pieces": [{"ending": "plays_on"}, {"ending": "clears"}, {"block_size": 2}],  # else it takes more than can be set
+    },
 }
 # Rising sand and snow uses some settings the other way round.
 RISE_OPTION_LABELS = {
@@ -151,6 +161,88 @@ GAME_ENDING_LABELS = {
     "pong": {"fails": "A paddle misses the ball", "plays_on": "Keeps playing"},
     "snake": {"fails": "The snake crashes", "plays_on": "Keeps playing"},
 }
+_TEMPO_LABELS = {"slow": "Slow", "medium": "Medium", "fast": "Fast"}
+_MAZE_PLACES = {
+    "left": "Left side", "right": "Right side", "top": "Top side", "bottom": "Bottom side", "top_left": "Top left corner",
+    "bottom_left": "Bottom left corner", "top_right": "Top right corner", "bottom_right": "Bottom right corner", "middle": "Middle",
+}  # fmt: skip
+# Labels of the settings in SIMULATION_OPTIONS, by type: name -> (label, {choice: label}), or for a whole number (label, unit),
+# or for a switch (label, "")
+SIMULATION_OPTION_LABELS = {
+    "breakout": {
+        "bricks": ("Bricks", {"previous": "End of the previous block", "text": "A text", "wall": "A wall"}),
+        "side": ("Paddle", {"bottom": "At the bottom", "left": "On the left", "right": "On the right"}),
+        "hits": ("Each hit breaks", {"small": "A few pixels", "medium": "Some pixels", "large": "Many pixels"}),
+        "ending": ("At the end", {"clears": "Everything is broken", "fails": "The paddle misses the ball"}),
+    },
+    "tetris": {
+        "pieces": ("Pieces", "in all"),
+        "block_size": ("Block size", "pixels"),
+        "filled": ("Pile", {"some": "Stays low", "half": "Stays high"}),
+        "at_once": ("In the air", "pieces at once"),
+        "panel": ("Next piece", {"rounded": "In a rounded frame", "frame": "In a square frame", "box": "In a small box", "none": "Not shown"}),
+        "inverted": ("Invert the next piece", ""),
+        "falls": ("Pieces fall", {"left": "To the left", "right": "To the right"}),
+        "ending": ("Game", {"plays_on": "Endless loop", "clears": "Won: ends empty", "fails": "Lost: fills up"}),
+    },
+    "dino": {
+        "obstacles": ("Obstacles", {"cacti": "Cacti", "mixed": "Cacti and birds"}),
+        "amount": ("Amount", _AMOUNT_LABELS),
+        "tempo": ("Tempo", _TEMPO_LABELS),
+        "scenery": ("Cloud", {"on": "Shown", "off": "Hidden"}),
+        "ending": ("At the end", {"plays_on": "Keeps running", "fails": "Runs into a cactus"}),
+    },
+    "sorting": {
+        "algorithm": ("Algorithm", {
+            "quick": "Quicksort", "merge": "Merge sort", "heap": "Heapsort", "shell": "Shellsort", "insertion": "Insertion sort",
+            "selection": "Selection sort", "bubble": "Bubble sort", "cocktail": "Cocktail sort (both ways)",
+        }),
+        "order": ("Order at first", {"random": "Random", "nearly": "Nearly sorted", "reversed": "Reversed"}),
+        "bar_width": ("Bar width", "pixels"),
+        "drawn": ("Drawn as", {"bars": "Bars", "dots": "Dots"}),
+        "ending": ("At the end", {"shuffles": "Goes back to the first order", "stays": "Stays sorted"}),
+    },
+    "maze": {
+        "way_width": ("Way width", "pixels"),
+        "lit": ("Lit are", {"ways": "The ways", "walls": "The walls"}),
+        "pause": ("Pause", "frames before the search"),
+        "enter": ("Start", _MAZE_PLACES),
+        "leave": ("Exit", _MAZE_PLACES),
+        "build": ("It is built by", {"digger": "One digger", "everywhere": "Digging everywhere", "walls": "Walls that divide it",
+                                     "finished": "Nobody, it is there"}),
+        "solver": ("The way is found by", {"searches": "Searching, with wrong turns", "floods": "Flooding it", "knows": "Somebody who knows it"}),
+    },
+}  # fmt: skip
+_TETRIS_HINT = "Hold the badge upright to see it the usual way. Of blocks of 2 pixels, there is room for 3 pieces in the air at most."
+# What is good to know about a simulation; by ending, if it has several.
+SIMULATION_HINTS = {
+    "breakout": {
+        "clears": "The last pixel breaks just before the block ends, so in a short block each hit breaks more. Letters in the small font leave "
+                  "the ball the most room. If there is nothing to break, it gets a wall.",
+        "fails": "The paddle misses the ball shortly before the end, then it blinks until the block is over.",
+    },
+    "tetris": {
+        "plays_on": f"{_TETRIS_HINT} It loops without a jump, so the rows must come out even: blocks of 1 pixel take 11, 22, 33 or 44 "
+                    "pieces, blocks of 2 pixels 5, 10, 15 and so on. The nearest number is played.",
+        "clears": f"{_TETRIS_HINT} The board can only be empty again after 11, 22, 33 or 44 pieces, with blocks of 2 pixels after 5, 10, 15 "
+                  "and so on. The nearest number is played.",
+        "fails": f"{_TETRIS_HINT} Some bad luck and some mistakes, until the pile is at the top. That takes at least about 20 "
+                 "pieces with blocks of 2 pixels, and about 75 with 1 pixel. If they fall too fast, make the block longer, or let more of them be in "
+                 "the air at once.",
+    },
+    "dino": {
+        "plays_on": "It loops without a jump: the last frame leads smoothly into the first.",
+        "fails": "It runs into the last cactus shortly before the end, then it blinks until the block is over.",
+    },
+    "sorting": {
+        "shuffles": "All is sorted shortly before the end, however long the block is: a longer block shows more of the steps. Then the bars move "
+                    "back, so it loops without a jump.",
+        "stays": "All is sorted at the end, however long the block is: a longer block shows more of the steps.",
+    },
+    "maze": "The wider the ways, the easier it is to see. Lit ways leave room for one more row. It is built and solved within the block: a longer "
+            "block is a slower one. On a side, the seed decides the exact place. If start and exit are the same place, the exit moves as far "
+            "away as possible.",
+}  # fmt: skip
 LOSER_LABELS = {"random": "Whichever fits best", "left": "Left paddle", "right": "Right paddle"}
 PAUSE_SHOW_LABELS = {"previous": "End of the previous block", "next": "Start of the next block"}
 
@@ -243,6 +335,9 @@ def info() -> dict:
         "pauseShows": PAUSE_SHOW_LABELS,
         "gameEndings": GAME_ENDING_LABELS,
         "losers": LOSER_LABELS,
+        "simulationOptions": SIMULATION_OPTIONS,
+        "simulationOptionLabels": SIMULATION_OPTION_LABELS,
+        "simulationHints": SIMULATION_HINTS,
         "generators": GENERATOR_INFO,
         "generatorOptions": GENERATOR_OPTIONS,
         "effectDefaults": effect_defaults(),  # the settings a new generator block of each effect gets
@@ -278,6 +373,7 @@ def check() -> list[str]:
         ("life starts", set(LIFE_STARTS), set(LIFE_START_LABELS)),
         ("pong endings", set(ENDINGS), set(GAME_ENDING_LABELS["pong"])),
         ("snake endings", set(ENDINGS), set(GAME_ENDING_LABELS["snake"])),
+        ("simulations", set(SIMULATION_OPTIONS), set(SIMULATION_OPTION_LABELS) & set(SIMULATION_HINTS)),
         ("losers", set(LOSERS), set(LOSER_LABELS)),
         ("group colors", {title for title, _ in PICKER}, set(GROUP_COLORS)),
         ("generators", set(GENERATORS), set(GENERATOR_INFO)),
@@ -287,6 +383,13 @@ def check() -> list[str]:
     ]
     out = [f"{name}: {sorted(a ^ b)}" for name, a, b in pairs if a != b]
     out += [f"text option {key}" for key, (_, choices) in TEXT_OPTIONS.items() if set(choices) != set(TEXT_OPTION_LABELS[key][1])]
+    for kind, options in SIMULATION_OPTIONS.items():
+        labels, hints = SIMULATION_OPTION_LABELS[kind], SIMULATION_HINTS[kind]
+        out += [f"simulation option {kind}.{key}" for key in options.keys() ^ labels.keys()]
+        out += [f"simulation option {kind}.{key}" for key in options.keys() & labels.keys() if isinstance(options[key][0], int) != isinstance(labels[key][1], str)
+                or isinstance(options[key][0], str) and set(options[key][1]) != set(labels[key][1])]
+        if "ending" in options and set(hints) != set(options["ending"][1]):
+            out.append(f"simulation hints {kind}")
     for kind, options in GENERATOR_OPTIONS.items():
         for key, (_, choices) in options.items():
             if key not in GENERATOR_OPTION_LABELS or set(choices) - set(GENERATOR_OPTION_LABELS[key][1]):

@@ -20,5 +20,5 @@ def test_saved_shows_keep_their_frames():
 def test_there_are_saved_shows_of_every_kind():
     kinds = {b["type"] for case in CASES for b in case["show"]["timeline"]["blocks"]}
     lanes = {lane for case in CASES for lane, segments in case["show"]["timeline"].get("looks", {}).items() if segments}
-    assert len(CASES) > 200 and {"text", "drawing", "life", "hold", "pong", "snake", "generator", "grains", "wipe"} <= kinds
+    assert len(CASES) > 200 and {"text", "drawing", "life", "hold", "pong", "snake", "breakout", "tetris", "dino", "sorting", "maze", "generator", "grains", "wipe"} <= kinds
     assert lanes == {"border", "invert", "blink"}

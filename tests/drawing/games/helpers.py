@@ -1,4 +1,4 @@
-"""Helpers shared by the tests of Pong and Snake."""
+"""Helpers shared by the tests of the games."""
 
 from badge_magic.drawing.games.common import MIN_BLINK
 from badge_magic.show.timeline import compile_timeline
